@@ -24,7 +24,7 @@ _Warunek wstępny w oryginale: T1, aktywna organizacja WSB Merito._
 
 Expected:
 
-- Toast „Talia utworzona”; talia z plakietką grupy „O1G1”.
+- Toast „Talia utworzona”; talia z awatarem grupy „O1G1” (przycisk „Usuń udostępnianie: … — grupa …” dla edytującego, statyczna etykieta „Udostępniono grupie O1G1” dla podglądu).
 - student1 widzi nową talię z etykietą „Podgląd” (bez możliwości edycji).
 - student2 (inna organizacja) i student3 (bez organizacji) NIE widzą tej talii.
 

@@ -31,7 +31,7 @@ Własna talia (utwórz tymczasową).
   „Więcej akcji: <nazwa talii>”; its destructive entry „Usuń” opens the dialog
   „Usunąć talię?” with the description „To trwale usunie talię. Tej akcji nie można
   cofnąć.” and the buttons „Anuluj” / „Usuń”. After deletion the toast „Talia
-  usunięta” appears and the counter reads „0 talii”.
+  usunięta” appears and the list shows its empty state (no counter line).
 
 ## Steps
 

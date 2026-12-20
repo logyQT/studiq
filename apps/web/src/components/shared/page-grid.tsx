@@ -49,14 +49,18 @@ export function PageGrid({
   onClearFilters,
   children,
 }: PageGridProps & NoResultsProps) {
-  const gridCols =
-    cols === 4
-      ? 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
-      : 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3';
+  // `auto-fill` reads the grid's own content width, not the viewport: a sidebar
+  // that opens or collapses, or a narrower main column, drops a column cleanly.
+  // The 3-column variant keeps a wider minimum so it never turns into four.
+  const minColumnWidth = cols === 4 ? '18rem' : '20rem';
+  const gridStyle = {
+    gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${minColumnWidth}), 1fr))`,
+  };
+  const gridCols = 'grid gap-5';
 
   if (isLoading && skeleton) {
     return (
-      <div className={gridCols}>
+      <div className={gridCols} style={gridStyle}>
         {Array.from({ length: skeletonCount }).map((_, i) => (
           <div key={i}>{skeleton}</div>
         ))}
@@ -67,14 +71,14 @@ export function PageGrid({
   // A failed first load has no rows to keep on screen: say so instead of drawing an empty list.
   if (isError && onRetry && isEmpty) {
     return (
-      <div className={gridCols}>
+      <div className={gridCols} style={gridStyle}>
         <ErrorState onRetry={onRetry} className="col-span-full" />
       </div>
     );
   }
 
   return (
-    <div className={gridCols}>
+    <div className={gridCols} style={gridStyle}>
       {children}
       {hasNextPage &&
         isFetchingNextPage &&
@@ -110,10 +114,7 @@ export function CollectionCardSkeleton() {
     <Card className="flex flex-col h-full max-sm:py-0 min-w-0 p-0">
       <div className="flex items-center gap-3 p-4 sm:hidden">
         <Skeleton className="h-10 w-10 rounded-xl shrink-0" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="h-3 w-1/4" />
-        </div>
+        <Skeleton className="h-4 w-1/2 flex-1" />
         <Skeleton className="h-7 w-7 rounded-md shrink-0" />
       </div>
       <div className="hidden sm:flex flex-col h-full p-5 space-y-4">
@@ -126,7 +127,10 @@ export function CollectionCardSkeleton() {
           <Skeleton className="h-4 w-4/5" />
         </div>
         <div className="flex items-center justify-between pt-4 mt-auto">
-          <Skeleton className="h-6 w-16 rounded-full" />
+          <div className="flex -space-x-2">
+            <Skeleton className="size-6 rounded-full" />
+            <Skeleton className="size-6 rounded-full" />
+          </div>
           <Skeleton className="h-8 w-24 rounded-md" />
         </div>
       </div>

@@ -38,8 +38,7 @@ The case was written against the legacy manual seed (`student1@dev.local`, passw
 
 ## Observed during the suite walk (shared app 3010 / DB 54421, pl, worker qa-env-2)
 
-- Lista `/app/questions`: karta banku pokazuje nazwę, licznik „2 pytania” i akcję
-  „Zarządzaj”. Menu „Więcej akcji: <nazwa banku>” zawiera „Edytuj”, „Zarządzaj”, „Usuń”.
+- Lista `/app/questions`: karta banku pokazuje nazwę i akcję „Zarządzaj” (bez licznika). Menu „Więcej akcji: <nazwa banku>” zawiera „Edytuj”, „Zarządzaj”, „Usuń”.
 - Szczegóły banku `/app/questions/<id>`: nagłówek z nazwą banku, „Utwórz pytanie” oraz tabela
   Pytanie / Typ / Tematy / Odpowiedzi / Akcje. Wiersz pytania ma jedno menu
   „Więcej akcji pytania” z „Edytuj” i „Usuń” (oraz akcją zgłoszenia, gdy wiersz może

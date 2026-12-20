@@ -54,7 +54,7 @@ bun scripts/qa-tenant.ts AUT-09 --profile content --fresh
 - Logowanie przez formularz (konto studenta tenanta) kończy się dokładnie na
   `/app/flashcards` (bez query stringa); strona renderuje breadcrumb
   „Moja Nauka › Fiszki”, filtr „Wszystkie / Dowolna grupa” i przycisk
-  „Nowa talia”, a lista talii jest pusta („0 talii”).
+  „Nowa talia”, a lista talii jest pusta (bez wiersza licznika; widoczny stan pusty z przyciskiem „Nowa talia”).
 - Zalogowany użytkownik otwierający `/login?next=%2Fapp%2Fflashcards` również
   trafia na `/app/flashcards` — proxy respektuje `next` także dla sesji, która
   już istnieje (#458), więc odświeżenie/cofnięcie po logowaniu nie gubi celu.

@@ -22,7 +22,7 @@ import {
   type ReactNode,
 } from 'react';
 import { DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@studiq/ui';
-import { CheckSquare, Eye, Pencil, Trash2 } from 'lucide-react';
+import { ChartColumn, CheckSquare, Eye, Pencil, Share2, Trash2 } from 'lucide-react';
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -208,6 +208,29 @@ describe('action menu order', () => {
     expect(order).toEqual(['Select Cards', '|', 'Edit', '|', 'Suspend', '|', 'Delete']);
   });
 
+  it('renders Share and Stats after edit with their icons', () => {
+    const tree = ActionMenu({
+      t,
+      srLabel: { k: 'more_actions_for' },
+      select: selectSlot,
+      edit: editSlot,
+      share: { label: 'Share', onSelect: noop },
+      stats: { label: 'Stats', onSelect: noop },
+      deleteAction: { label: 'Delete', onSelect: noop },
+    });
+
+    const elements = segments(childrenOf(required(tree, DropdownMenuContent)));
+    const order = elements.map((element) =>
+      element.type === DropdownMenuSeparator ? '|' : labelOf(element),
+    );
+    const share = elements.find((element) => labelOf(element) === 'Share');
+    const stats = elements.find((element) => labelOf(element) === 'Stats');
+
+    expect(order).toEqual(['Select Cards', '|', 'Edit', 'Share', 'Stats', '|', 'Delete']);
+    expect(share ? propsOf(share).icon : undefined).toBe(Share2);
+    expect(stats ? propsOf(stats).icon : undefined).toBe(ChartColumn);
+  });
+
   it('keeps destructive last behind a separator when the middle groups are empty', () => {
     const tree = ActionMenu({
       t,
@@ -255,7 +278,7 @@ describe('action menu item', () => {
   });
 
   it('gives every item icon one size', () => {
-    for (const icon of [CheckSquare, Pencil, Eye, Trash2]) {
+    for (const icon of [CheckSquare, Pencil, Share2, ChartColumn, Eye, Trash2]) {
       const item = ActionMenuItem({ icon, onSelect: noop, children: 'Label' });
       expect(iconOf(item).props.className).toBe('size-4');
     }

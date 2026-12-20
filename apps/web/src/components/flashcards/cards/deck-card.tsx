@@ -4,7 +4,6 @@ import type { Deck } from '@studiq/server/models/flashcard-deck.model';
 import { Badge, Card } from '@studiq/ui';
 import { Eye, EyeOff, FileDown } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
 import {
   ActionMenuItem,
@@ -14,23 +13,18 @@ import {
 import { CardOpenButton } from '@/components/shared/card-open-button';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
-import { GroupNameBadges } from '@/components/shared/group-name-badges';
+import {
+  ShareMenuSubmenu,
+  SharedGroupAvatars,
+  sameShareCardState,
+  type CollectionCardBaseProps,
+} from '@/components/sharing/share-card-controls';
 
-interface DeckCardProps {
+interface DeckCardProps extends CollectionCardBaseProps {
   deck: Deck;
-  isSelecting: boolean;
-  isSelected: boolean;
-  onToggleSelect: () => void;
   basePath: string;
-  t: ReturnType<typeof useTranslations>;
-  canUpdate: boolean;
-  canDelete: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
   onExport: () => void;
-  onSelect: () => void;
   onToggleSuspend: () => void;
-  groupNames?: string[];
 }
 
 export const DeckCard = memo(
@@ -44,11 +38,12 @@ export const DeckCard = memo(
     canUpdate,
     canDelete,
     onEdit,
+    share,
+    onStats,
     onDelete,
     onExport,
     onSelect,
     onToggleSuspend,
-    groupNames,
   }: DeckCardProps) {
     const router = useRouter();
     const menu: Omit<CardActionMenuProps, 'placement' | 'hidden'> = {
@@ -57,6 +52,16 @@ export const DeckCard = memo(
       onSelect,
       onToggleSelect,
       edit: canUpdate ? onEdit : undefined,
+      shareSubmenu: canUpdate ? (
+        <ShareMenuSubmenu
+          onOpenShare={share.onOpenShare}
+          recentGroups={share.recentGroups}
+          sharedGroupIds={deck.groupIds}
+          onShareGroup={share.onShareGroup}
+          pendingGroupId={share.quickSharingGroupId}
+        />
+      ) : undefined,
+      stats: onStats,
       secondary: [
         <ActionMenuItem
           key="suspend"
@@ -71,6 +76,16 @@ export const DeckCard = memo(
       ],
       onDelete: canDelete ? onDelete : undefined,
     };
+
+    const sharedAvatars =
+      share.sharedGroups.length > 0 ? (
+        <SharedGroupAvatars
+          targetName={deck.name}
+          groups={share.sharedGroups}
+          onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+          unshareableGroupIds={share.unshareableGroupIds}
+        />
+      ) : null;
 
     return (
       <Card
@@ -89,7 +104,6 @@ export const DeckCard = memo(
         <CardRow
           id={deck.id}
           title={deck.name}
-          count={t('flashcards_count', { count: deck.flashcard_count })}
           glyph="deck"
           extras={
             <>
@@ -101,12 +115,12 @@ export const DeckCard = memo(
                   {t('suspended')}
                 </Badge>
               )}
-              <GroupNameBadges names={groupNames} size="row" />
               {!canUpdate && (
                 <span className="flex items-center text-[11px] text-muted-foreground/60 gap-0.5 font-medium ml-0.5">
                   <Eye className="h-3 w-3" /> {t('common_view')}
                 </span>
               )}
+              {sharedAvatars}
             </>
           }
           isSelecting={isSelecting}
@@ -125,7 +139,15 @@ export const DeckCard = memo(
           onToggleSelect={onToggleSelect}
           menu={<CardActionMenu {...menu} placement="hover" hidden={isSelecting} />}
         >
-          <div className="mt-3 mb-4 flex-1">
+          <div className="mt-3 mb-4 flex-1 space-y-2">
+            {deck.suspended && (
+              <Badge
+                variant="outline"
+                className="w-fit font-medium px-2.5 py-0.5 border-dashed text-muted-foreground"
+              >
+                {t('suspended')}
+              </Badge>
+            )}
             {deck.description && (
               <p className="text-sm text-muted-foreground/90 leading-relaxed line-clamp-2">
                 {deck.description}
@@ -133,25 +155,8 @@ export const DeckCard = memo(
             )}
           </div>
 
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <Badge
-                variant="secondary"
-                className="bg-secondary/50 text-secondary-foreground hover:bg-secondary/70 border-transparent shadow-none font-medium px-2.5 py-0.5"
-              >
-                {t('flashcards_count', { count: deck.flashcard_count })}
-              </Badge>
-              {deck.suspended && (
-                <Badge
-                  variant="outline"
-                  className="font-medium px-2.5 py-0.5 border-dashed text-muted-foreground"
-                >
-                  {t('suspended')}
-                </Badge>
-              )}
-              <GroupNameBadges names={groupNames} size="card" />
-            </div>
-
+          <div className="mt-auto flex items-center justify-between gap-3 pt-1">
+            <div className="min-w-0">{sharedAvatars}</div>
             <CardOpenButton
               canUpdate={canUpdate}
               manageLabel={t('common_manage')}
@@ -170,11 +175,13 @@ export const DeckCard = memo(
       prev.deck.name === next.deck.name &&
       prev.deck.description === next.deck.description &&
       prev.deck.suspended === next.deck.suspended &&
+      prev.deck.visibility === next.deck.visibility &&
+      prev.deck.groupIds?.join(',') === next.deck.groupIds?.join(',') &&
       prev.canUpdate === next.canUpdate &&
       prev.canDelete === next.canDelete &&
       prev.isSelecting === next.isSelecting &&
       prev.isSelected === next.isSelected &&
-      prev.groupNames?.join(',') === next.groupNames?.join(',') &&
+      sameShareCardState(prev.share, next.share) &&
       // A new translator means the locale changed: re-render the copy (#634).
       prev.t === next.t
     );

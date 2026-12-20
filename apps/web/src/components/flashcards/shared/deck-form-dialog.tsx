@@ -42,6 +42,7 @@ function FormBody({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields = true,
   error,
 }: FormBodyProps) {
   const [formData, setFormData] = useState(
@@ -118,6 +119,7 @@ function FormBody({
             groupsEmptyText,
             groupsRequiredText,
           })}
+          showShareFields={showShareFields}
           error={error}
         />
       </ContentFormBody>
@@ -154,6 +156,7 @@ export function DeckFormDialog({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields,
   error,
   bodyKey,
 }: DeckFormDialogProps) {
@@ -185,6 +188,7 @@ export function DeckFormDialog({
         groupsPlaceholder={groupsPlaceholder}
         groupsEmptyText={groupsEmptyText}
         groupsRequiredText={groupsRequiredText}
+        showShareFields={showShareFields}
         error={error}
       />
     </ContentFormDialogShell>

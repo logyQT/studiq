@@ -1,29 +1,23 @@
 'use client';
 
 import type { Topic } from '@studiq/server/models/topic.model';
-import { Badge, Button, Card } from '@studiq/ui';
+import { Button, Card } from '@studiq/ui';
 import { Eye } from 'lucide-react';
-import type { useTranslations } from 'next-intl';
 import {
   CardActionMenu,
   type CardActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
+import {
+  ShareMenuSubmenu,
+  SharedGroupAvatars,
+  type CollectionCardBaseProps,
+} from '@/components/sharing/share-card-controls';
 
-interface TopicCardProps {
+interface TopicCardProps extends CollectionCardBaseProps {
   topic: Topic;
-  isSelected: boolean;
-  isSelecting: boolean;
   onView: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-  onToggleSelect: () => void;
-  /** Enter selection mode; the menu also selects this card. */
-  onSelect: () => void;
-  canUpdate: boolean;
-  canDelete: boolean;
-  t: ReturnType<typeof useTranslations>;
 }
 
 export function TopicCard({
@@ -32,6 +26,8 @@ export function TopicCard({
   isSelecting,
   onView,
   onEdit,
+  share,
+  onStats,
   onDelete,
   onToggleSelect,
   onSelect,
@@ -46,7 +42,37 @@ export function TopicCard({
     onToggleSelect,
     selectKey: 'select_topics',
     edit: canUpdate ? onEdit : undefined,
+    shareSubmenu: canUpdate ? (
+      <ShareMenuSubmenu
+        onOpenShare={share.onOpenShare}
+        recentGroups={share.recentGroups}
+        sharedGroupIds={topic.groupIds}
+        onShareGroup={share.onShareGroup}
+        pendingGroupId={share.quickSharingGroupId}
+      />
+    ) : undefined,
+    stats: onStats,
     onDelete: canDelete ? onDelete : undefined,
+  };
+
+  const sharedAvatars =
+    share.sharedGroups.length > 0 ? (
+      <SharedGroupAvatars
+        targetName={topic.name}
+        groups={share.sharedGroups}
+        onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+        unshareableGroupIds={share.unshareableGroupIds}
+      />
+    ) : null;
+
+  const cardChrome = {
+    id: topic.id,
+    seed: topic.name,
+    title: topic.name,
+    glyph: 'topic' as const,
+    isSelecting,
+    isSelected,
+    onToggleSelect,
   };
 
   return (
@@ -64,42 +90,24 @@ export function TopicCard({
     >
       {/* Mobile: Compact row */}
       <CardRow
-        id={topic.id}
-        seed={topic.name}
-        title={topic.name}
-        count={t('flashcards_count', { count: topic.flashcard_count })}
-        glyph="topic"
-        isSelecting={isSelecting}
-        isSelected={isSelected}
-        onToggleSelect={onToggleSelect}
+        {...cardChrome}
+        extras={sharedAvatars}
         menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
       />
 
       {/* Desktop: Card grid item */}
       <CardPanel
-        id={topic.id}
-        seed={topic.name}
-        title={topic.name}
-        glyph="topic"
-        isSelecting={isSelecting}
-        isSelected={isSelected}
-        onToggleSelect={onToggleSelect}
+        {...cardChrome}
         menu={<CardActionMenu {...menu} placement="hover" hidden={isSelecting} />}
       >
         <div className="flex-1" />
 
-        <div className="mt-auto flex items-center justify-between pt-1">
-          <Badge
-            variant="secondary"
-            className="bg-secondary/50 text-secondary-foreground hover:bg-secondary/70 border-transparent shadow-none font-medium px-2.5 py-0.5"
-          >
-            {t('flashcards_count', { count: topic.flashcard_count })}
-          </Badge>
-
+        <div className="mt-auto flex items-center justify-between gap-3 pt-1">
+          <div className="min-w-0">{sharedAvatars}</div>
           <Button
             variant="ghost"
             size="sm"
-            className="gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
+            className="ml-auto shrink-0 gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
             onClick={(event) => {
               event.stopPropagation();
               onView();

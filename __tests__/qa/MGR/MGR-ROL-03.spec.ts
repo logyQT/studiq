@@ -628,10 +628,6 @@ async function expectReaderContent(page: Page, context: CaseContext, scope: Scop
 
   // The reader's deck page renders exactly the visible decks.
   await page.goto('/app/flashcards');
-  await expect(
-    page.getByText(new RegExp(`^${expectedDecks.length} (talia|talie|talii)$`)),
-    `deck count ${expectedDecks.length}`,
-  ).toBeVisible();
   for (const deck of expectedDecks) {
     await expect(visibleText(page, deck.name), `visible deck ${deck.name}`).toHaveCount(1);
   }

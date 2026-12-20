@@ -48,6 +48,21 @@ vi.mock('@/hooks/use-permission', () => ({
   usePermission: () => () => true,
 }));
 
+vi.mock('@/hooks/use-collection-dialogs', () => ({
+  useCollectionDialogs: () => ({
+    sharing: { cardControls: () => ({}) },
+    stats: { openDialog: () => {} },
+  }),
+}));
+
+vi.mock('@/components/sharing/collection-dialogs', () => ({
+  CollectionDialogs: () => null,
+}));
+
+vi.mock('@/components/shared/collection-title-menu', () => ({
+  CollectionTitleMenu: () => null,
+}));
+
 vi.mock('@tanstack/react-query', () => ({
   useInfiniteQuery: (options: QueryOptions) => {
     query.options = options;
