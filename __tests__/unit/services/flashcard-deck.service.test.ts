@@ -307,6 +307,22 @@ describe('FlashcardDeckService', () => {
       expect(insertCall).toHaveBeenCalledWith([{ deck_id: 'd-1', group_id: 'g-1' }]);
     });
 
+    it('removes the new deck when its group links cannot be written', async () => {
+      mock.from.mockReturnValueOnce(qb([], null, 0)); // deck count
+      mock.from.mockReturnValueOnce(qb({ id: 'd-1' })); // deck insert
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' })); // deck_groups insert
+      mock.from.mockReturnValueOnce(qb(null)); // deck delete
+
+      const result = await service.create(
+        { name: 'Group Deck', visibility: 'group', groupIds: ['g-1'] },
+        orgCtx,
+      );
+
+      expect(result.success).toBe(false);
+      expect(builderAt(3).delete).toHaveBeenCalled();
+      expect(builderAt(3).eq).toHaveBeenCalledWith('id', 'd-1');
+    });
+
     it('de-duplicates group ids before authorizing and inserting', async () => {
       const mockDeck = { id: 'd-1', name: 'Group Deck', created_by: ctx.userId };
       mock.from.mockReturnValueOnce(qb([], null, 0));

@@ -131,6 +131,7 @@
     }
   },
   "Errors": {
+    "NETWORK_ERROR": "Cannot reach the server. Check your connection and try again.",
     "ERROR_INTERNAL_SERVER": "An unexpected server error occurred. Please try again later.",
     "ERROR_INVALID_INPUT": "The provided data is invalid.",
     "ERROR_VALIDATION_FAILED": "Data validation failed. Please check the form.",
