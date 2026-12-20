@@ -23,6 +23,14 @@ import { listFlashcardsTool } from '@studiq/server/agents/tools/read/list-flashc
 import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-question-banks.tool';
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
 import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
+import { addFlashcardsTool } from '@studiq/server/agents/tools/write/add-flashcards.tool';
+import { createDeckTool } from '@studiq/server/agents/tools/write/create-deck.tool';
+import { deleteDeckTool } from '@studiq/server/agents/tools/write/delete-deck.tool';
+import { deleteFlashcardsTool } from '@studiq/server/agents/tools/write/delete-flashcards.tool';
+import { moveFlashcardsTool } from '@studiq/server/agents/tools/write/move-flashcards.tool';
+import { isWriteToolName } from '@studiq/server/agents/tools/write/names';
+import { updateDeckTool } from '@studiq/server/agents/tools/write/update-deck.tool';
+import { updateFlashcardTool } from '@studiq/server/agents/tools/write/update-flashcard.tool';
 import {
   modelName,
   providerName,
@@ -90,6 +98,29 @@ const BYOK_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 
 function isByokEffort(value: string): value is ByokReasoningEffort {
   return (BYOK_REASONING_EFFORTS as readonly string[]).includes(value);
+}
+
+/**
+ * A trace-safe view of one tool input. Write tools carry user content (card
+ * text, deck names and descriptions), so their trace keeps IDs, counts and
+ * field-presence flags only. Read and generic tool inputs stay as they are.
+ */
+function traceToolInput(toolName: string, input: unknown): string {
+  if (!isWriteToolName(toolName)) return JSON.stringify(input).slice(0, 500);
+  const o = isRecord(input) ? input : {};
+  const summary: Record<string, unknown> = {};
+  for (const key of ['deckId', 'sourceDeckId', 'targetDeckId', 'flashcardId']) {
+    const value = o[key];
+    if (typeof value === 'string') summary[key] = value;
+  }
+  if (toolName === 'add_flashcards') summary.count = Array.isArray(o.cards) ? o.cards.length : 0;
+  if (toolName === 'move_flashcards' || toolName === 'delete_flashcards') {
+    summary.count = Array.isArray(o.flashcardIds) ? o.flashcardIds.length : 0;
+  }
+  for (const key of ['name', 'description', 'front', 'back']) {
+    if (o[key] !== undefined) summary[`has${key.charAt(0).toUpperCase()}${key.slice(1)}`] = true;
+  }
+  return JSON.stringify(summary).slice(0, 500);
 }
 
 async function parseByok(body: unknown): Promise<ByokCredential | null> {
@@ -215,6 +246,13 @@ const chatTools = {
   list_questions: listQuestionsTool,
   get_question: getQuestionTool,
   reveal_question: revealQuestionTool,
+  create_deck: createDeckTool,
+  update_deck: updateDeckTool,
+  delete_deck: deleteDeckTool,
+  add_flashcards: addFlashcardsTool,
+  update_flashcard: updateFlashcardTool,
+  move_flashcards: moveFlashcardsTool,
+  delete_flashcards: deleteFlashcardsTool,
   finish: finishTool,
 };
 
@@ -645,7 +683,7 @@ ${commandInstruction(command)}`
                 data: {
                   stepNumber: step.stepNumber,
                   toolName: tc.toolName,
-                  toolInput: JSON.stringify(tc.input).slice(0, 500),
+                  toolInput: traceToolInput(tc.toolName, tc.input),
                   inputTokens: usage.inputTokens,
                   outputTokens: usage.outputTokens,
                   totalTokens: usage.totalTokens,
