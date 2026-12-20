@@ -33,6 +33,10 @@ interface AttemptEnvelope {
     id: string;
     questions: Array<{ type: string; question_answers: unknown[] }>;
     answers: Record<string, { text_answer: string | null; is_correct?: boolean }>;
+    checkedAnswers?: Record<
+      string,
+      { correct: boolean | null; acceptedAnswers: string[]; explanation: string | null }
+    >;
   };
 }
 
@@ -142,7 +146,29 @@ describe('Spelling question and instant feedback quiz', () => {
       question_id: questionId,
     });
 
-    const submit = createNextRequestWithParams(
+    const { data: checkedRow, error: checkedError } = await createServiceClient()
+      .from('quiz_attempt_checked_answers')
+      .select('selected_option_id, text_answer')
+      .eq('attempt_id', attemptId)
+      .eq('question_id', questionId)
+      .single();
+    expect(checkedError).toBeNull();
+    expect(checkedRow).toEqual({ selected_option_id: null, text_answer: 'hous' });
+
+    const restored = createNextRequestWithParams(`http://localhost/api/v1/quiz/${attemptId}`, {
+      attemptId,
+    });
+    const restoredRes = await attemptGet(restored.request, { params: restored.params });
+    const restoredBody = await json<AttemptEnvelope>(restoredRes);
+    expect(restoredRes.status).toBe(200);
+    expect(restoredBody.data.answers[questionId]?.text_answer).toBe('hous');
+    expect(restoredBody.data.checkedAnswers?.[questionId]).toMatchObject({
+      correct: false,
+      acceptedAnswers: ['house', 'home'],
+      explanation: 'house is the English word for dom.',
+    });
+
+    const changedSubmit = createNextRequestWithParams(
       `http://localhost/api/v1/quiz/${attemptId}`,
       { attemptId },
       {
@@ -153,8 +179,22 @@ describe('Spelling question and instant feedback quiz', () => {
         }),
       },
     );
+    const changedRes = await attemptPost(changedSubmit.request, { params: changedSubmit.params });
+    expect(changedRes.status).toBe(422);
+
+    const submit = createNextRequestWithParams(
+      `http://localhost/api/v1/quiz/${attemptId}`,
+      { attemptId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          answers: [{ questionId, textAnswer: 'hous' }],
+        }),
+      },
+    );
     const submitRes = await attemptPost(submit.request, { params: submit.params });
-    expect(submitRes.status).toBe(200);
+    expect(submitRes.status, await submitRes.clone().text()).toBe(200);
 
     const reviewed = createNextRequestWithParams(`http://localhost/api/v1/quiz/${attemptId}`, {
       attemptId,
@@ -163,8 +203,14 @@ describe('Spelling question and instant feedback quiz', () => {
     const reviewedBody = await json<AttemptEnvelope>(reviewedRes);
 
     expect(reviewedBody.data.questions[0]?.question_answers).toHaveLength(2);
-    expect(reviewedBody.data.answers[questionId]?.text_answer).toBe('HOUSE');
-    expect(reviewedBody.data.answers[questionId]?.is_correct).toBe(true);
+    expect(reviewedBody.data.answers[questionId]?.text_answer).toBe('hous');
+    expect(reviewedBody.data.answers[questionId]?.is_correct).toBe(false);
+  });
+
+  it('keeps the checked-answer table off the student client', async () => {
+    const session = await signInClient(student.user);
+    const { error } = await session.from('quiz_attempt_checked_answers').select('*');
+    expect(error?.code).toBe('42501');
   });
 
   it('does not expose accepted spellings through question_options for a student', async () => {

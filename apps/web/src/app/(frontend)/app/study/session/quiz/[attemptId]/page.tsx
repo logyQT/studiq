@@ -35,6 +35,8 @@ interface AttemptDetails {
   config: { feedbackMode?: 'standard' | 'immediate' } | null;
   questions: Question[];
   answers: Record<string, QuizDraftAnswer>;
+  /** Verdicts of already checked answers, restored after a reload of immediate feedback. */
+  checkedAnswers?: Record<string, CheckFeedback>;
   /** Items a published assessment holds right now; absent when none is held. */
   heldCount?: number;
   heldUntil?: string | null;
@@ -86,6 +88,7 @@ export default function QuizTakingPage() {
         }
         const seeded = seedQuizAnswers(data.questions, data.answers);
         setAnswers(seeded);
+        setFeedback(data.checkedAnswers ?? {});
         // The server has this state already: only a change from it is saved.
         draft.markSaved(data.questions, seeded);
         setAttempt(data);

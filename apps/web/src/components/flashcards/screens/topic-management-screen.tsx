@@ -19,6 +19,7 @@ import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
 import { useCollectionDialogs } from '@/hooks/use-collection-dialogs';
 import { useContentFormError } from '@/hooks/use-content-form-error';
 import { usePermission } from '@/hooks/use-permission';
+import { useViewedTopic } from '@/hooks/use-viewed-topic';
 import { apiGet } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { flashcardKeys, topicKeys } from '@/lib/query-keys';
@@ -39,7 +40,6 @@ const EMPTY_FORM: TopicFormData = { name: '', visibility: 'personal', groupIds: 
 export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
   const permission = usePermission();
   const tErr = useTranslations('Errors');
-  const [viewTopicId, setViewTopicId] = useState<string | null>(null);
   const [formData, setFormData] = useState<TopicFormData>(EMPTY_FORM);
 
   const screen = useCollectionScreen<Topic>({
@@ -57,6 +57,12 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
     groups: screen.shareGroups,
     groupDirectory: screen.groupOptions,
   });
+  const {
+    viewedId: viewTopicId,
+    viewed: viewTopic,
+    view: viewCardsOf,
+    close: closeView,
+  } = useViewedTopic(items);
 
   const { data: topicFlashcardsData } = useInfiniteQuery({
     queryKey: [
@@ -66,16 +72,15 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
     ],
     queryFn: ({ pageParam }) =>
       apiGet<{ items: Flashcard[]; nextCursor: string | null; hasMore: boolean }>(
-        `/api/v1/flashcards?topicIds=${viewTopicId}&limit=50${pageParam ? `&cursor=${pageParam}` : ''}`,
+        `/api/v1/flashcards?topicIds=${encodeURIComponent(viewTopicId ?? '')}&limit=50${pageParam ? `&cursor=${pageParam}` : ''}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     initialPageParam: '',
-    enabled: !!viewTopicId,
+    enabled: !!viewTopic,
     staleTime: Infinity,
   });
 
   const viewFlashcards = topicFlashcardsData?.pages.flatMap((page) => page.items) ?? [];
-  const viewTopic = items.find((topic) => topic.id === viewTopicId);
 
   function resetForm() {
     setFormData(EMPTY_FORM);
@@ -151,7 +156,7 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
           isSelecting={selection.isSelecting}
           onToggleSelect={() => selection.toggleSelect(topic.id)}
           onSelect={() => selection.setIsSelecting(true)}
-          onView={() => setViewTopicId(topic.id)}
+          onView={() => viewCardsOf(topic.id)}
           onEdit={() => openEdit(topic)}
           share={sharing.cardControls(topic)}
           onStats={() => stats.openDialog(topic)}
@@ -199,8 +204,8 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       <TopicViewDialog
         viewTopic={viewTopic}
         viewFlashcards={viewFlashcards}
-        open={!!viewTopicId}
-        onOpenChange={() => setViewTopicId(null)}
+        open={!!viewTopic}
+        onOpenChange={closeView}
         t={t}
       />
     </CollectionScreen>

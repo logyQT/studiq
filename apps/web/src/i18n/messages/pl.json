@@ -1493,6 +1493,7 @@
   },
   "Search": {
     "decks": "Talie",
+    "topics": "Tematy",
     "cards": "{count, plural, one {# fiszka} few {# fiszki} other {# fiszek}}",
     "shared": "udostępniona grupom",
     "personal": "prywatna"
