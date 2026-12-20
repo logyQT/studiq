@@ -960,6 +960,9 @@ describe('question write tool traces and prompt', () => {
     expect(systemPrompt).toContain('create_question_bank for a new personal bank');
     expect(systemPrompt).toContain('add_questions for 1-30 questions');
     expect(systemPrompt).toContain('delete_questions for 1-50 questions');
+    expect(systemPrompt).toContain(
+      'One add_questions call handles 1-30 questions and one delete_questions call handles 1-50 questions',
+    );
     expect(systemPrompt).toContain('CONFLICT');
     expect(systemPrompt).toContain('published assessment');
     expect(systemPrompt).toContain('true_false needs exactly two options and exactly one correct');
