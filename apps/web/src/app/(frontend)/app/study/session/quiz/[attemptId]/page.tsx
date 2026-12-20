@@ -13,6 +13,7 @@ import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
 import { apiGet, apiPost } from '@/lib/api';
+import { questionTypeLabelKey } from '@/lib/question-type-labels';
 import { quizAttemptKeys } from '@/lib/query-keys';
 import {
   type DraftQuestion,
@@ -34,6 +35,8 @@ interface AttemptDetails {
   config: { feedbackMode?: 'standard' | 'immediate' } | null;
   questions: Question[];
   answers: Record<string, QuizDraftAnswer>;
+  /** Verdicts of already checked answers, restored after a reload of immediate feedback. */
+  checkedAnswers?: Record<string, CheckFeedback>;
   /** Items a published assessment holds right now; absent when none is held. */
   heldCount?: number;
   heldUntil?: string | null;
@@ -48,22 +51,12 @@ interface CheckFeedback {
   modelAnswer: string | null;
 }
 
-/** Question types the generator produces; anything else falls back to its raw value. */
-const QUESTION_TYPE_KEYS = {
-  mcq: 'type_mcq',
-  true_false: 'type_true_false',
-  open: 'type_open',
-  spelling: 'type_spelling',
-} as const;
-
-type QuestionTypeKey = keyof typeof QUESTION_TYPE_KEYS;
-
-function isQuestionTypeKey(value: string): value is QuestionTypeKey {
-  return Object.hasOwn(QUESTION_TYPE_KEYS, value);
-}
-
 export default function QuizTakingPage() {
   const t = useTranslations('AppQuizTakingPage');
+  const typeLabelOf = (type: string) => {
+    const key = questionTypeLabelKey(type);
+    return key ? t(key) : type.replace('_', ' ');
+  };
   const params = useParams<{ attemptId: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -95,6 +88,7 @@ export default function QuizTakingPage() {
         }
         const seeded = seedQuizAnswers(data.questions, data.answers);
         setAnswers(seeded);
+        setFeedback(data.checkedAnswers ?? {});
         // The server has this state already: only a change from it is saved.
         draft.markSaved(data.questions, seeded);
         setAttempt(data);
@@ -241,9 +235,7 @@ export default function QuizTakingPage() {
           }}
           labels={{
             questionOf: t('question_of', { current: currentQ + 1, total: questions.length }),
-            typeLabel: isQuestionTypeKey(currentQuestion.type)
-              ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
-              : currentQuestion.type.replace('_', ' '),
+            typeLabel: typeLabelOf(currentQuestion.type),
             submit: t('submit'),
             submitting: t('submitting'),
             answerPlaceholder: t('answer_placeholder'),

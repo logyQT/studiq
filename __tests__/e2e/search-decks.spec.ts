@@ -22,3 +22,43 @@ test('a deck is listed under Decks and Enter opens it', async ({ page, loginAs }
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/app/flashcards/${id}`));
 });
+
+test('a topic is listed under Topics and Enter opens its cards', async ({ page, loginAs }) => {
+  await loginAs('student');
+  const response = await page.request.post('/api/v1/topics', {
+    data: { name: 'Mitochondrium' },
+  });
+  const { id } = (await json<{ data: { id: string } }>(response)).data;
+  const deckResponse = await page.request.post('/api/v1/flashcards/decks', {
+    data: { name: 'Cell biology deck' },
+  });
+  const { id: deckId } = (await json<{ data: { id: string } }>(deckResponse)).data;
+  const cardResponse = await page.request.post('/api/v1/flashcards', {
+    data: {
+      deckId,
+      front: 'Mitochondrial matrix',
+      back: 'ATP production',
+      topicIds: [id],
+    },
+  });
+  expect(cardResponse.ok(), await cardResponse.text()).toBe(true);
+
+  await page.goto('/app');
+  await expect(async () => {
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await page.keyboard.type('mitoch');
+
+  await expect(page.getByRole('option', { name: /Mitochondrium/ })).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/^(Topics|Tematy)$/)).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/app/topics\\?topic=${id}`));
+  const cards = page.getByRole('dialog');
+  await expect(cards.getByRole('heading', { name: 'Mitochondrium' })).toBeVisible();
+  await expect(cards.getByText('Mitochondrial matrix')).toBeVisible();
+
+  // Closing the cards drops the topic from the address, so they stay closed.
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/app\/topics$/);
+});

@@ -1,4 +1,4 @@
-# STU-02 — Checklista „Pierwsze kroki” (student)
+# STU-02 — Lista „Następne kroki” (student)
 
 - id: STU-02
 - priority: P2 ważny
@@ -31,12 +31,12 @@ removes the seeded group membership first. A class member sees other steps (#133
 
 ## Steps
 
-1. Na pulpicie sprawdź kartę „Pierwsze kroki”.
-2. Wykonuj kolejno: utwórz talię, dodaj fiszkę, rozwiąż quiz (jeśli to możliwe), powtórz zaległe fiszki.
+1. Na pulpicie sprawdź kartę „Następne kroki”.
+2. Wykonuj kolejno: utwórz talię, dodaj fiszkę („Dodaj swój materiał”), rozwiąż quiz i sprawdź opcjonalny krok „Dołącz do klasy”.
 3. Po każdym kroku wróć na /app.
 
 ## Expected result
 
-- Kroki: „Utwórz swoją pierwszą talię”, „Dodaj fiszki do talii”, „Rozwiąż swój pierwszy quiz”, „Powtórz zaległe fiszki”.
+- Kroki: „Utwórz swoją pierwszą talię”, „Dodaj swój materiał”, „Rozwiąż swój pierwszy quiz”, „Dołącz do klasy” (krok opcjonalny, z odznaką „Opcjonalne”).
 - Wykonane kroki są odznaczane/przekreślane zgodnie z faktycznym stanem danych.
-- Po ukończeniu wszystkich kart można ukryć („Wykonałeś wszystkie kroki. Możesz ukryć tę kartę.”).
+- Po ukończeniu wymaganych kroków karta pokazuje „Wszystko gotowe” i można ją ukryć („Wszystkie kroki są wykonane. Możesz ukryć tę listę.”).

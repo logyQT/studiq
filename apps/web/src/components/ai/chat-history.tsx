@@ -10,6 +10,7 @@ import type { AiGenerationStatus } from '@/lib/ai-generation-status';
 interface ChatHistoryProps {
   messages: ChatMessageType[];
   onAnswer?: (text: string) => void;
+  onApproval?: (id: string, approved: boolean) => void;
   deckTarget?: DeckTarget | null;
   status?: AiGenerationStatus | null;
 }
@@ -17,6 +18,7 @@ interface ChatHistoryProps {
 export const ChatHistory = memo(function ChatHistoryContent({
   messages,
   onAnswer,
+  onApproval,
   deckTarget,
   status,
 }: ChatHistoryProps) {
@@ -25,7 +27,13 @@ export const ChatHistory = memo(function ChatHistoryContent({
   return (
     <div className="space-y-6">
       {messages.map((msg) => (
-        <ChatMessage key={msg.id} message={msg} onAnswer={onAnswer} deckTarget={deckTarget} />
+        <ChatMessage
+          key={msg.id}
+          message={msg}
+          onAnswer={onAnswer}
+          onApproval={onApproval}
+          deckTarget={deckTarget}
+        />
       ))}
       {status && (
         <p aria-live="polite" className="text-sm text-muted-foreground">

@@ -2079,6 +2079,31 @@ export type Database = {
           },
         ];
       };
+      quiz_attempt_checked_answers: {
+        Row: {
+          attempt_id: string;
+          checked_at: string;
+          question_id: string;
+          selected_option_id: string | null;
+          text_answer: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempt_id: string;
+          checked_at?: string;
+          question_id: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Update: {
+          attempt_id?: string;
+          checked_at?: string;
+          question_id?: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Relationships: [];
+      };
       quiz_attempt_questions: {
         Row: {
           attempt_id: string;
@@ -3466,6 +3491,19 @@ export type Database = {
           deck_name: string;
           front: string;
           id: string;
+          rank: number;
+        }[];
+      };
+      search_topics: {
+        Args: {
+          p_organization_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
           rank: number;
         }[];
       };

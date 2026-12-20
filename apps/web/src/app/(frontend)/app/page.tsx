@@ -30,7 +30,8 @@ import { DueProgressCard } from '@/components/app/dashboard/due-progress-card';
 import { RecentActivityCard } from '@/components/app/dashboard/recent-activity-card';
 import { TodayDate } from '@/components/app/dashboard/today-date';
 import { UpcomingAssignmentsCard } from '@/components/app/dashboard/upcoming-assignments-card';
-import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
+import { AccountType } from '@studiq/authz';
+import { NextStepsChecklist } from '@/components/shared/next-steps-checklist';
 import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -106,7 +107,7 @@ export default function AppOverviewPage() {
 
   return (
     <div className="space-y-8" data-slot="app-overview">
-      <OnboardingChecklist />
+      <NextStepsChecklist persona={AccountType.STUDENT} />
 
       <div>
         <TodayDate locale={locale} />

@@ -62,6 +62,7 @@ export function useGroupOptions(enabled = true) {
   const ready =
     !enabled ||
     (myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched));
+  const isError = myGroupsQuery.isError;
 
-  return { groupsData, options, myGroupIds, groupNameMap, ready };
+  return { groupsData, options, myGroupIds, groupNameMap, ready, isError };
 }
