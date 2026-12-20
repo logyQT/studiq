@@ -74,6 +74,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     hasError,
     clearError,
     retry,
+    respondToApproval,
   } = useAiChat({ enabled: canChat, byok });
   const { user } = useAuth();
   const accountName = useAccountName();
@@ -210,6 +211,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
               <ChatHistory
                 messages={messages}
                 onAnswer={handleAnswer}
+                onApproval={respondToApproval}
                 deckTarget={deckTarget}
                 status={generationStatus}
               />

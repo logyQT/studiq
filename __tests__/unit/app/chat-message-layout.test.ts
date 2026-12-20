@@ -1,8 +1,15 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { ChatMessage } from '@/components/ai/chat-message';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatMessage, chatMessagePropsEqual } from '@/components/ai/chat-message';
 import type { ChatMessage as ChatMessageType } from '@/hooks/use-ai-chat';
+
+vi.mock('next-intl', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next-intl')>();
+  const en = (await import('@/i18n/messages/en.json')).default;
+  const t = actual.createTranslator({ locale: 'en', messages: en, namespace: 'AiChatPage' });
+  return { ...actual, useTranslations: () => t };
+});
 
 /**
  * #1640 — an agent product renders the assistant answer as a document on the
@@ -59,5 +66,92 @@ describe('ChatMessage role layout', () => {
     });
 
     expect(markup).not.toContain('max-w-[80%]');
+  });
+});
+
+describe('ChatMessage write approval controls', () => {
+  const pending = {
+    id: 'm-approval',
+    role: 'tool_call' as const,
+    content: '',
+    status: 'awaiting_approval' as const,
+    toolName: 'add_flashcards',
+    label: 'Add 3 cards to deck deck-1',
+    approval: { id: 'approval-1', decision: 'pending' as const },
+  };
+
+  it('shows Approve and Reject buttons for a pending write approval', () => {
+    const markup = render(pending);
+
+    expect(markup).toContain('This action needs your approval');
+    expect(markup).toContain('Add 3 cards to deck deck-1');
+    expect(markup).toContain('>Approve<');
+    expect(markup).toContain('>Reject<');
+    expect(markup.match(/<button/g)).toHaveLength(2);
+  });
+
+  it('shows no buttons after rejection and states that nothing changed', () => {
+    const markup = render({
+      ...pending,
+      status: 'cancelled',
+      approval: { id: 'approval-1', decision: 'rejected' },
+    });
+
+    expect(markup).toContain('Rejected — no changes were made');
+    expect(markup).not.toContain('<button');
+  });
+
+  it('shows the running state after approval with no buttons', () => {
+    const markup = render({
+      ...pending,
+      status: 'running',
+      approval: { id: 'approval-1', decision: 'approved' },
+    });
+
+    expect(markup).toContain('Approved — running...');
+    expect(markup).not.toContain('<button');
+  });
+});
+
+describe('ChatMessage memo comparator', () => {
+  const message: ChatMessageType = {
+    id: 'm-1',
+    role: 'tool_call',
+    content: '',
+    status: 'awaiting_approval',
+    toolName: 'add_flashcards',
+    label: 'Add 3 cards to deck deck-1',
+    approval: { id: 'approval-1', decision: 'pending' },
+  };
+
+  it('compares approval decision, tool result and args', () => {
+    expect(chatMessagePropsEqual({ message }, { message })).toBe(true);
+    expect(
+      chatMessagePropsEqual(
+        { message },
+        { message: { ...message, approval: { id: 'approval-1', decision: 'rejected' } } },
+      ),
+    ).toBe(false);
+    expect(
+      chatMessagePropsEqual(
+        { message },
+        {
+          message: {
+            ...message,
+            status: 'cancelled',
+            approval: { id: 'approval-1', decision: 'rejected' },
+          },
+        },
+      ),
+    ).toBe(false);
+    expect(
+      chatMessagePropsEqual(
+        { message },
+        { message: { ...message, toolResult: { type: 'cards_added' } } },
+      ),
+    ).toBe(false);
+    expect(
+      chatMessagePropsEqual({ message }, { message: { ...message, args: { deckId: 'deck-1' } } }),
+    ).toBe(false);
   });
 });
