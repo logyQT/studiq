@@ -34,6 +34,8 @@ interface TopicFormDialogProps {
   t: ReturnType<typeof useTranslations>;
   groups?: GroupOption[];
   groupsRequiredText?: string;
+  /** Whether the form edits sharing; list edits leave sharing to the Share flow. */
+  showShareFields?: boolean;
   /** Why the last save was refused; the dialog stays open with the fields intact. */
   error?: string;
 }
@@ -49,6 +51,7 @@ export function TopicFormDialog({
   t,
   groups,
   groupsRequiredText,
+  showShareFields = true,
   error,
 }: TopicFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
@@ -112,6 +115,7 @@ export function TopicFormDialog({
             groupsEmptyText: t('groups_empty'),
             groupsRequiredText,
           })}
+          showShareFields={showShareFields}
           error={error}
         />
       </ContentFormBody>

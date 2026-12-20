@@ -21,13 +21,13 @@ Zalogowany teacher1.
 ## Expected result
 
 - Toasty utworzenia/aktualizacji/usunięcia; pusta nazwa → „Nazwa tematu jest wymagana”.
-- Temat powiązany z fiszkami/pytaniami pokazuje poprawną liczbę fiszek.
+- Temat powiązany z fiszkami ma poprawną liczbę w API (`flashcard_count`) i w podglądzie „2 fiszki w tym temacie”; karta tematu nie pokazuje licznika.
 - Filtry: jeden przycisk „Filtry” z wierszami „Moje” i „Grupy”; brak selecta zakresu i brak opcji „Udostępnione”.
 - Szukanie filtrów: „Grupy” zostawia wiersz wymiaru i panel z grupami obok niego; nazwa grupy pokazuje pasującą grupę jako wiersz. Panel nigdy nie ląduje w rogu ekranu.
 
 ## Observed on the shared app (walk, qa-env-8)
 
-- `/edu/topics` renders the breadcrumb „Panel Nauczyciela › Tematy fiszek”, the search
+- `/edu/topics` renders the breadcrumb „Panel Nauczyciela › Tematy”, the search
   field („Szukaj tematów…”), one filter button „Filtry” (its rows are the dimensions
   „Moje” and „Grupy”; the groups themselves open in a panel beside the list), the sort
   select („Od najnowszych”) and the „Nowy temat” button. The sidebar entry is „Tematy”.
@@ -35,17 +35,15 @@ Zalogowany teacher1.
   the buttons „Anuluj” / „Utwórz”. Submitting the empty field shows the error toast
   „Nazwa tematu jest wymagana”, keeps the dialog open and sends no request.
 - Creating „Algebra” shows „Temat utworzony”, closes the dialog and adds a card with the
-  „0 fiszek” badge and the „Przeglądaj fiszki” action.
+  „Przeglądaj fiszki” action; the card shows no flashcard counter.
 - The card menu is „Więcej akcji: <nazwa>” with „Wybierz Fiszki” / „Edytuj” / „Usuń”.
   „Edytuj” opens „Edytuj temat” / „Zaktualizuj nazwę tematu” prefilled with the current name;
   saving shows „Temat zaktualizowany” and the card takes the new name.
 - „Usuń” asks „Usunąć temat?” / „To trwale usunie temat. Tej akcji nie można cofnąć.”;
   confirming shows „Temat usunięty” and removes the card.
-- Two flashcards assigned to the topic show „2 fiszek” on the card and the preview dialog
-  „Przeglądaj fiszki” lists both with „2 fiszki w tym temacie”. The number is correct; the
-  card badge uses the non-plural message `flashcards_count` („2 fiszek” instead of
-  „2 fiszki”), which is a copy nit (P3), not a wrong count — the spec asserts the number and
-  tolerates the plural form.
+- Two flashcards assigned to the topic are counted by the API and the preview dialog
+  „Przeglądaj fiszki” lists both with „2 fiszki w tym temacie”. The card shows no counter;
+  the spec verifies the count through the API and the preview dialog.
 - The „Filtry” button has exactly two dimension rows, „Moje” and „Grupy”; there is no
   „Udostępnione” and no separate scope select. „Moje” keeps only the educator's own topics.
 - The „Grupy” row selects the educator's groups in one click (the trigger shows a „Grupy”
@@ -79,7 +77,7 @@ version uses the case's own tenant and never the legacy accounts.
   - the topic „EDU-TOP-01 własny” owned by the educator — the row „Moje” still shows after
     the case's own „Algebra” topic is deleted in step 3, since the filter check is step 4;
   - the deck „EDU-TOP-01 talia” with exactly two flashcards assigned to „Algebra” — the
-    counter assertion.
+    count assertion (API and preview dialog).
 - „Algebra” itself (create → rename → delete), its flashcards and both filters go through
   the UI, exactly as the case describes.
 - Not asserted: „pytania” in the expected result. The screen's counter is

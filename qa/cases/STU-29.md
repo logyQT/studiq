@@ -55,8 +55,9 @@ The suite version uses the case's own tenant and never the legacy accounts.
 
 ## Observed during the suite walk (shared app 3010 / DB 54421, pl, worker qa-env-2)
 
-- Lista `/app/flashcards`: talia T1 jest widoczna (nazwa `O1G1T1`, plakietka grupy `G1`,
-  „1 fiszka”), a jej akcja to **„Przeglądaj”** — etykieta trybu tylko do odczytu. To różnica
+- Lista `/app/flashcards`: talia T1 jest widoczna (nazwa `O1G1T1`, statyczny awatar grupy `G1`
+  z etykietą „Udostępniono grupie G1”; karta nie pokazuje licznika fiszek), a jej akcja to
+  **„Przeglądaj”** — etykieta trybu tylko do odczytu. To różnica
   wyłącznie kopii (P3) wobec „Podgląd” z dokumentu testera: produkt od zawsze renderuje
   `Common.common_view` = „Przeglądaj” (klucz `view_deck` = „Podgląd” jest nieużywany); znaczenie
   (podgląd zamiast zarządzania) jest spełnione. „Zarządzaj” pojawia się dopiero u właściciela

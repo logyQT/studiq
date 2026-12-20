@@ -14,6 +14,8 @@ interface ContentFormDialogShellProps {
   title: string;
   description: string;
   children: ReactNode;
+  /** Extra classes for the desktop dialog surface. */
+  contentClassName?: string;
 }
 
 /**
@@ -27,13 +29,14 @@ export function ContentFormDialogShell({
   title,
   description,
   children,
+  contentClassName,
 }: ContentFormDialogShellProps) {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
   if (isDesktop) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
+        <DialogContent className={contentClassName}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>

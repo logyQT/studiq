@@ -27,7 +27,7 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * 1. „Zawieś talię” raises the toast „Talia zawieszona” and the deck leaves the
  *    default list.
  * 2. „Zawieszone” (a row in the list filters) brings
- *    it back with the „Zawieszona” badge and its card counter.
+ *    it back with the „Zawieszona” badge.
  * 3. The deck view carries „Ta talia jest zawieszona. Fiszki z tej talii nie będą
  *    wyświetlane w sesjach nauki ani statystykach.”.
  * 4. The „Ucz się” surface ignores the deck: the learn page shows
@@ -263,12 +263,6 @@ test.describe('@case:STU-17 @area:STU @prio:P2 suspend and restore a deck', () =
     await page.goto('/app/flashcards');
     await expect(page).toHaveURL(/\/app\/flashcards$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
-    await expect(
-      deckCard(page, DECK_NAME).getByText(`${CARD_FRONTS.length} fiszki`, { exact: true }).filter({
-        visible: true,
-      }),
-      'the deck card shows its card counter',
-    ).toHaveCount(1);
 
     // ── Step 1: „Zawieś talię” ─────────────────────────────────────────────
     await toggleSuspendFromList(page, DECK_NAME, COPY.suspendDeck);
@@ -308,12 +302,6 @@ test.describe('@case:STU-17 @area:STU @prio:P2 suspend and restore a deck', () =
     await expect(
       suspendedCard.getByText(COPY.suspendedBadge, { exact: true }).filter({ visible: true }),
       'the suspended deck carries the „Zawieszona” badge',
-    ).toHaveCount(1);
-    await expect(
-      suspendedCard
-        .getByText(`${CARD_FRONTS.length} fiszki`, { exact: true })
-        .filter({ visible: true }),
-      'the badge does not replace the card counter',
     ).toHaveCount(1);
 
     const shownDecks = await listDecks(page, { includeSuspended: true });

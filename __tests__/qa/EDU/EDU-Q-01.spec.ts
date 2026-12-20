@@ -40,8 +40,8 @@ import { tenantId } from '#test/helpers/tenant-seed';
  * Acceptance points (walked on the shared app, worker qa-env-4, before writing):
  * 1. „Nowy bank” → name „Fizyka” → „Grupy” → `G1` → „Utwórz” answers „Bank pytań
  *    utworzony”; the bank is stored `visibility: 'group'` with exactly `[G1]`, and
- *    its card carries the `G1` badge plus „Zarządzaj” for its author.
- * 2. The `G1` student sees the card in ``/app/questions`` with the `G1` badge and
+ *    its card carries the `G1` shared-group avatar plus „Zarządzaj” for its author.
+ * 2. The `G1` student sees the card in ``/app/questions`` with the static `G1` avatar and
  *    „Podgląd banku” (never „Zarządzaj”); the detail page shows the read-only
  *    notice „Podgląd banku. Pytania może dodawać i zmieniać tylko jego autor lub
  *    nauczyciel.” and offers no „Utwórz pytanie”.
@@ -162,14 +162,16 @@ function bankCard(page: Page, name: string): Locator {
     .filter({ has: page.getByRole('heading', { name, exact: true }) });
 }
 
-/**
- * A group badge on a card. Each card renders a mobile and a desktop copy, so the
- * locator is pinned to the one the current breakpoint shows.
- */
-function groupBadge(card: Locator, groupName: string): Locator {
-  return card
-    .locator('[data-slot="badge"]:visible')
-    .filter({ hasText: new RegExp(`^${groupName}$`) });
+/** The unshare trigger on an editable bank card for one shared group. */
+function unshareAvatar(card: Locator, bankName: string, groupName: string): Locator {
+  return card.getByRole('button', {
+    name: `Usuń udostępnianie: ${bankName} — grupa ${groupName}`,
+  });
+}
+
+/** The static labelled avatar a read-only viewer sees for one shared group. */
+function sharedAvatar(card: Locator, groupName: string): Locator {
+  return card.getByRole('img', { name: `Udostępniono grupie ${groupName}` });
 }
 
 async function getData<T>(page: Page, url: string): Promise<T> {
@@ -353,7 +355,7 @@ test.describe('@case:EDU-Q-01 @area:EDU @prio:P2 group question bank', () => {
     const teacherCard = bankCard(page, BANKS.group);
     await expect(teacherCard).toBeVisible();
     await expect(teacherCard).toContainText(DESCRIPTION);
-    await expect(groupBadge(teacherCard, GROUP_1)).toHaveCount(1);
+    await expect(unshareAvatar(teacherCard, BANKS.group, GROUP_1)).toBeVisible();
     await expect(teacherCard.getByRole('button', { name: COPY.manage })).toBeVisible();
 
     const created = await findBank(page, BANKS.group);
@@ -379,7 +381,8 @@ test.describe('@case:EDU-Q-01 @area:EDU @prio:P2 group question bank', () => {
 
       const studentCard = bankCard(studentPage, BANKS.group);
       await expect(studentCard, 'the G1 student sees the shared bank').toBeVisible();
-      await expect(groupBadge(studentCard, GROUP_1)).toHaveCount(1);
+      await expect(sharedAvatar(studentCard, GROUP_1)).toBeVisible();
+      await expect(unshareAvatar(studentCard, BANKS.group, GROUP_1)).toHaveCount(0);
       await expect(studentCard.getByRole('button', { name: COPY.viewBank })).toBeVisible();
       await expect(
         studentCard.getByRole('button', { name: COPY.manage }),

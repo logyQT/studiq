@@ -49,15 +49,15 @@ they are another author's banks — the student owns neither.
 
 ## Expected result
 
-- Widoczne banki „Historia” i „Geografia i Nauka” (grupowe) z licznikiem „N pytań” (4 i 6).
+- Widoczne banki „Historia” i „Geografia i Nauka” (grupowe) ze statycznym awatarem grupy; liczba pytań (4 i 6) jest weryfikowana przez API `question_count` (karty nie pokazują liczników).
 - Wiersz „Grupy” w przycisku „Filtry” zaznacza wszystkie grupy studenta, a pojedyncza grupa wybrana w panelu obok listy zawęża ją do banków udostępnionych tej grupie; brak osobnego selecta zakresu.
 - Etykieta „Podgląd banku” dla banków nauczyciela.
 
 ## Observations from the walk (shared app, Polish UI, 2026-10-29)
 
-- Both group banks render on `/app/questions` with the counters as Polish plurals —
-  „4 pytania” and „6 pytań” — and the group badge (`G1` in the tenant, `Classroom Group`
-  in the legacy seed).
+- Both group banks render on `/app/questions` with a static group avatar („Udostępniono
+  grupie G1” in the tenant); their question counts (4 and 6) are asserted through the
+  API `question_count`, since cards show no counters.
 - The student does not own those banks, so the card's primary action is „Podgląd banku”
   (read-only). A bank the student owns shows „Zarządzaj” instead.
 - The filters live behind one button, „Filtry”; its rows are the dimensions „Moje”
