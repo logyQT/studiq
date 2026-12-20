@@ -888,6 +888,21 @@ describe('question write tool error mapping', () => {
 
     expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
   });
+
+  it('answers INTERNAL_SERVER when update_question returns a non-record response', async () => {
+    const nonRecord = Object.assign(() => {}, {
+      type: 'mcq',
+      content: 'Updated content',
+      bank_id: BANK_ID,
+    });
+    mocks.questionUpdate.mockResolvedValueOnce(ok(nonRecord));
+
+    const result = await withContext(contextA, () =>
+      updateQuestionTool.execute({ questionId: QUESTION_ID, content: 'New' }, options),
+    );
+
+    expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
+  });
 });
 
 describe('question write tool caller identity', () => {
