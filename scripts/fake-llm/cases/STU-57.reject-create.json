@@ -1,0 +1,22 @@
+{
+  "key": "STU-57:reject-create",
+  "case": "STU-57",
+  "match": { "lastUserContains": "STU-57 odrzuć talię", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_create_rejected",
+          "name": "create_deck",
+          "arguments": { "name": "STU-57 Odrzucona Talia" }
+        }
+      ],
+      "usage": { "input": 220, "output": 40 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "content": "Utworzenie talii zostało anulowane.",
+      "usage": { "input": 420, "output": 20 }
+    }
+  ]
+}

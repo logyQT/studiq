@@ -106,5 +106,14 @@ export const SaveQuizAnswersSchema = registry.register(
   }),
 );
 
+export const CheckQuizAnswerSchema = registry.register(
+  'CheckQuizAnswerRequest',
+  z.object({
+    attemptId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }),
+    answer: QuizAnswerEntrySchema,
+  }),
+);
+
 export type SubmitQuizAttemptInput = z.infer<typeof SubmitQuizAttemptSchema>;
 export type SaveQuizAnswersInput = z.infer<typeof SaveQuizAnswersSchema>;
+export type CheckQuizAnswerInput = z.infer<typeof CheckQuizAnswerSchema>;

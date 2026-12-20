@@ -26,6 +26,8 @@ export interface ContentFormDialogProps {
   groupsEmptyText?: string;
   /** Shown under the picker while a group-visible item has no group. */
   groupsRequiredText?: string;
+  /** Whether the form edits sharing; list edits leave sharing to the Share flow. */
+  showShareFields?: boolean;
   /** Bumped on every open, so the form body remounts and seeds from the new row. */
   bodyKey?: number;
   /** Why the last save was refused; the dialog stays open with the fields intact. */

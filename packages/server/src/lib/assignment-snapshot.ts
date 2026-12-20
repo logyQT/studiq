@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { QUESTION_PAYLOAD_SELECT } from '@studiq/server/lib/question-view';
 import type { QuestionKey } from '@studiq/server/lib/question-keys';
-import { readQuestionKeys } from '@studiq/server/lib/question-keys';
+import { acceptedAnswersOf, readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { isRecord } from '@studiq/server/lib/record';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
@@ -60,6 +60,13 @@ function readOption(value: unknown): SnapshotOption | null {
     match_group: typeof match_group === 'string' ? match_group : null,
     match_side: typeof match_side === 'string' ? match_side : null,
   };
+}
+
+/** A take payload never carries the accepted spellings of a spelling item. */
+export function withoutSpellingAnswers<T extends { type: string; question_answers: unknown[] }>(
+  question: T,
+): T {
+  return question.type === 'spelling' ? { ...question, question_answers: [] } : question;
 }
 
 /** Narrows a `jsonb` snapshot column; malformed is `null`, and the caller decides. */
@@ -179,11 +186,15 @@ export function snapshotKeyFromJson(value: unknown): QuestionSnapshotKey | null 
   const correctOptionIds = Array.isArray(value.correctOptionIds)
     ? value.correctOptionIds.filter((id): id is string => typeof id === 'string')
     : [];
+  const acceptedAnswers = Array.isArray(value.acceptedAnswers)
+    ? value.acceptedAnswers.filter((content): content is string => typeof content === 'string')
+    : [];
   return {
     explanation: typeof value.explanation === 'string' ? value.explanation : null,
     // Absent in a snapshot published before #1173: the review says so instead of rendering nothing.
     modelAnswer: typeof value.modelAnswer === 'string' ? value.modelAnswer : null,
     correctOptionIds,
+    acceptedAnswers,
   };
 }
 
@@ -269,6 +280,7 @@ export async function writeAssignmentSnapshots(
           explanation: key?.explanation ?? null,
           modelAnswer: key?.modelAnswer ?? null,
           correctOptionIds: key?.correctOptionIds ?? [],
+          acceptedAnswers: acceptedAnswersOf(key),
         },
         snapshot_version: question.version,
       })

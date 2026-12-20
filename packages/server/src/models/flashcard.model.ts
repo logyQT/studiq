@@ -2,43 +2,37 @@ import { createListQuerySchema } from '@studiq/server/lib/query-list';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
+export const FLASHCARD_TEXT_MAX_LENGTH = 5000;
+
+const FlashcardTextSchema = z
+  .string({ error: ValidationErrorCode.REQUIRED })
+  .nonempty({ error: ValidationErrorCode.REQUIRED })
+  .min(1, { error: ValidationErrorCode.TOO_SHORT })
+  .max(FLASHCARD_TEXT_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG });
+
 export const CreateFlashcardSchema = registry.register(
   'CreateFlashcardRequest',
   z.object({
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     deckId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }),
     questionId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-    front: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(5000, { error: ValidationErrorCode.TOO_LONG }),
-    back: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(5000, { error: ValidationErrorCode.TOO_LONG }),
+    front: FlashcardTextSchema,
+    back: FlashcardTextSchema,
   }),
 );
 
 export const BulkCreateFlashcardsSchema = registry.register(
   'BulkCreateFlashcardsRequest',
   z.object({
+    /** The same key for the same batch writes it once, for 24 hours. */
+    idempotencyKey: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     deckId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     cards: z
       .array(
         z.object({
-          front: z
-            .string({ error: ValidationErrorCode.REQUIRED })
-            .nonempty({ error: ValidationErrorCode.REQUIRED })
-            .min(1, { error: ValidationErrorCode.TOO_SHORT })
-            .max(5000, { error: ValidationErrorCode.TOO_LONG }),
-          back: z
-            .string({ error: ValidationErrorCode.REQUIRED })
-            .nonempty({ error: ValidationErrorCode.REQUIRED })
-            .min(1, { error: ValidationErrorCode.TOO_SHORT })
-            .max(5000, { error: ValidationErrorCode.TOO_LONG }),
+          front: FlashcardTextSchema,
+          back: FlashcardTextSchema,
         }),
       )
       .min(1, { error: ValidationErrorCode.TOO_FEW })
@@ -51,18 +45,8 @@ export const UpdateFlashcardSchema = registry.register(
   z.object({
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     deckId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-    front: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(5000, { error: ValidationErrorCode.TOO_LONG })
-      .optional(),
-    back: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(5000, { error: ValidationErrorCode.TOO_LONG })
-      .optional(),
+    front: FlashcardTextSchema.optional(),
+    back: FlashcardTextSchema.optional(),
     visibility: z.enum(['personal', 'group']).optional(),
     /** Per-user preference, not card content: a suspend-only body only needs read access. */
     suspended: z.boolean().optional(),

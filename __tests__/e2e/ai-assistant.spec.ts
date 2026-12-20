@@ -249,7 +249,11 @@ test.describe('AI assistant plan gate (#375)', () => {
 
     const aiRequests: string[] = [];
     page.on('request', (r) => {
-      if (r.url().includes('/api/v1/ai/')) aiRequests.push(r.url());
+      const url = r.url();
+      // `GET /api/v1/ai/byok` is the auth-only BYOK capability probe: it reads
+      // `APP_ENV` and the account flag, and spends no AI request. Every other
+      // `/api/v1/ai/` call is a paid surface, so those must still stay absent.
+      if (url.includes('/api/v1/ai/') && !url.includes('/api/v1/ai/byok')) aiRequests.push(url);
     });
 
     const response = await page.goto('/app/ai');

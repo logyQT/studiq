@@ -341,6 +341,10 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'import write; lands in the bank tenant, covered by question create',
     issue: '#1711',
   },
+  'questions/batch/[action]': {
+    reason: 'batch write path; each item goes through the single-row guards (#1333)',
+    issue: '#1711',
+  },
   'questions/banks/batch/[action]': {
     reason: 'batch write path; the single-row write cases cover the scope guard',
     issue: '#1711',
@@ -351,6 +355,10 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
   'quiz/[attemptId]/answers': {
     reason: 'writes attempt answers; names no content row',
+    issue: '#1711',
+  },
+  'quiz/[attemptId]/check': {
+    reason: 'checks one attempt answer; names no content row',
     issue: '#1711',
   },
   'quiz/attempts': {
@@ -401,7 +409,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 29;
+const EXPECTED_EXEMPTIONS = 31;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 

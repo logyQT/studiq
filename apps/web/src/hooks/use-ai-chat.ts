@@ -3,18 +3,31 @@
 import { useChat } from '@ai-sdk/react';
 import type { AiUsageWindows, AiWindowRef } from '@studiq/server/lib/limit-windows';
 import { useQueryClient } from '@tanstack/react-query';
-import { DefaultChatTransport, type UIMessage } from 'ai';
-import { useCallback, useMemo } from 'react';
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  type UIMessage,
+} from 'ai';
+import { useTranslations } from 'next-intl';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatError, type AiChatError } from '@/lib/ai-chat-error';
 import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
+import type { StoredAiKey } from '@/lib/ai-byok';
 import { materialFileName, materialPartText } from '@/lib/ai-material';
+import { invalidateAiMutationQueries, successfulWriteCallIds } from '@/lib/ai-mutation-tools';
 import { notesFromToolOutput } from '@/lib/ai-notes';
 import { questionsFromToolOutput } from '@/lib/ai-questions';
+import {
+  toolApprovalSummary,
+  toolErrorLabel,
+  toolLabel,
+  toolResultLabel,
+} from '@/lib/ai-tool-labels';
 import { aiKeys } from '@/lib/query-keys';
-import { countOf, isRecord, recordsOf } from '@/lib/unknown-value';
+import { isRecord, recordsOf } from '@/lib/unknown-value';
 
 interface ChatPart {
   type: string;
@@ -23,6 +36,7 @@ interface ChatPart {
   state?: string;
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
+  approval?: { id: string; approved?: boolean; reason?: string };
 }
 
 interface UiMessageRaw {
@@ -67,6 +81,14 @@ function toChatPart(part: UIMessage['parts'][number]): ChatPart {
   const output: unknown = Reflect.get(part, 'output');
   if (isRecord(output)) chatPart.output = output;
 
+  const approval: unknown = Reflect.get(part, 'approval');
+  if (isRecord(approval) && typeof approval.id === 'string') {
+    const mapped: { id: string; approved?: boolean; reason?: string } = { id: approval.id };
+    if (typeof approval.approved === 'boolean') mapped.approved = approval.approved;
+    if (typeof approval.reason === 'string') mapped.reason = approval.reason;
+    chatPart.approval = mapped;
+  }
+
   return chatPart;
 }
 
@@ -109,6 +131,11 @@ function toQuestionData(value: unknown): QuestionData | undefined {
 /** What an assistant message can carry besides text; the renderer switches on it. */
 export type ChatResultType = 'flashcards' | 'notes' | 'questions';
 
+export type ApprovalDecision = 'pending' | 'approved' | 'rejected';
+
+export type ChatMessageStatus =
+  'sending' | 'streaming' | 'complete' | 'error' | 'running' | 'awaiting_approval' | 'cancelled';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool_call';
@@ -120,7 +147,7 @@ export interface ChatMessage {
     count?: number;
     readOnly?: boolean;
   };
-  status: 'sending' | 'streaming' | 'complete' | 'error' | 'running';
+  status: ChatMessageStatus;
   error?: string;
   file?: { name: string; mimeType: string; data: string };
   question?: QuestionData;
@@ -128,6 +155,7 @@ export interface ChatMessage {
   label?: string;
   args?: unknown;
   toolResult?: unknown;
+  approval?: { id: string; decision: ApprovalDecision; reason?: string };
 }
 
 export interface UsageInfo {
@@ -156,54 +184,8 @@ export interface UseAiChatReturn {
   clearError: () => void;
   /** Dismiss the error and re-send the last user message. */
   retry: () => void;
-}
-
-function toolLabel(toolName: string): string {
-  const labels: Record<string, string> = {
-    ask_user: '❓ Asking you a question...',
-    fetch_material: '📝 Generating material...',
-    webfetch: '🌐 Fetching content...',
-    extract_concepts: '🔍 Extracting key concepts...',
-    evaluate_quality: '✅ Grading the answer...',
-    generate_flashcards: '📇 Generating flashcards...',
-    generate_notes: '📝 Writing notes...',
-    generate_questions: '❓ Writing questions...',
-    finish: '🏁 Finishing up...',
-  };
-  return labels[toolName] || `🛠️ Using ${toolName}...`;
-}
-
-const TOOL_ERROR_LABELS: Record<string, string> = {
-  generate_notes: '❌ The notes could not be written',
-  generate_questions: '❌ The questions could not be written',
-};
-
-function toolErrorLabel(toolName: string): string {
-  return TOOL_ERROR_LABELS[toolName] ?? `❌ ${toolName} failed`;
-}
-
-function toolResultLabel(toolName: string, output: unknown): string {
-  const o = isRecord(output) ? output : undefined;
-  switch (toolName) {
-    case 'fetch_material':
-      return `📝 Generated ${typeof o?.length === 'number' ? o.length : 0} characters of material`;
-    case 'webfetch':
-      return `🌐 Fetched ${typeof o?.length === 'number' ? o.length : 0} chars`;
-    case 'extract_concepts':
-      return `🔍 Found ${countOf(o?.terms)} key concepts`;
-    case 'evaluate_quality':
-      return o?.passed
-        ? '✅ Answer graded: correct'
-        : `❌ Answer graded: ${typeof o?.verdict === 'string' ? o.verdict : 'not passed'}`;
-    case 'generate_flashcards':
-      return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
-    case 'generate_notes':
-      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
-    case 'generate_questions':
-      return `❓ Wrote ${countOf(o?.questions)} questions`;
-    default:
-      return `🏁 ${toolName} completed`;
-  }
+  /** Answer a pending write-tool approval; the SDK sends the follow-up request. */
+  respondToApproval: (id: string, approved: boolean) => void;
 }
 
 /**
@@ -215,14 +197,23 @@ function toolCallStatus(state: string, output: unknown): 'running' | 'complete' 
   return isRecord(output) && output.type === 'error' ? 'error' : 'complete';
 }
 
-export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAiChatReturn {
+export function useAiChat({
+  enabled = true,
+  byok = null,
+}: {
+  enabled?: boolean;
+  /** The staging credential to send with each request; `null` keeps the paid path. */
+  byok?: StoredAiKey | null;
+} = {}): UseAiChatReturn {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const t = useTranslations('AiChatPage');
 
   // Daily AI token budget (#379) — the server enforces this on
   // `POST /api/v1/ai/chat`; fetch it so `UsageBadge` can render it.
   // `staleTime: 0` + the global `refetchOnWindowFocus` keeps the number fresh
   // after a plan change or a tab focus; streaming completion invalidates it.
+  // A BYOK request spends no plan tokens, so it has no counter to read.
   const { data: usageData } = useApiQuery<UsageInfo>({
     queryKey: aiKeys.usage,
     url: '/api/v1/ai/usage',
@@ -230,20 +221,39 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
     // Usage is resolved per user (and active org); fetching before
     // `/api/v1/auth/me` resolves would cache a 401 as the anonymous entry (#458).
     // A locked page (#375) never chats, so it must not spend a request either.
-    enabled: enabled && !!user,
+    enabled: enabled && !!user && !byok,
   });
 
   const chat = useChat({
-    transport: new DefaultChatTransport({ api: '/api/v1/ai/chat' }),
+    transport: new DefaultChatTransport({
+      api: '/api/v1/ai/chat',
+      // The staging credential rides with the request only; the server uses it in
+      // memory and this client keeps it in `localStorage`, never in a query cache.
+      body: () =>
+        byok
+          ? {
+              byok: {
+                apiKey: byok.apiKey,
+                ...(byok.baseUrl ? { baseUrl: byok.baseUrl } : {}),
+                ...(byok.model ? { model: byok.model } : {}),
+                ...(byok.reasoningEffort ? { reasoningEffort: byok.reasoningEffort } : {}),
+              },
+            }
+          : {},
+    }),
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: () => {
       // The chat route awaits `trackTokenUsage` before the stream closes, so
       // refetching here reads the post-message totals (#379). The SDK calls
-      // `onFinish` from a `finally`, so a rejected send refetches too.
+      // `onFinish` from a `finally`, so a rejected send refetches too. A BYOK
+      // turn writes no counter.
+      if (byok) return;
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
     },
   });
   const {
     sendMessage: sendChatMessage,
+    addToolApprovalResponse,
     setMessages,
     stop,
     status,
@@ -255,6 +265,17 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
   // The transcript mapper below works on a loose part shape (`tool-<name>`,
   // optional `text`/`input`/`output`); convert the SDK's typed messages once here.
   const uiMessages = useMemo(() => chat.messages.map(toUiMessageRaw), [chat.messages]);
+
+  // Each successful write refreshes the flashcard and plan-counter queries once.
+  const handledWriteIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const fresh = successfulWriteCallIds(uiMessages).filter(
+      (id) => !handledWriteIds.current.has(id),
+    );
+    if (fresh.length === 0) return;
+    for (const id of fresh) handledWriteIds.current.add(id);
+    invalidateAiMutationQueries(queryClient);
+  }, [uiMessages, queryClient]);
 
   const messages: ChatMessage[] = useMemo(() => {
     const mapped: ChatMessage[] = [];
@@ -301,25 +322,59 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
-          const toolStatus = toolCallStatus(state, part.output);
-          // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
-          const checkFailed = isRecord(part.output) && part.output.passed === false;
           const input = part.input;
+          const approvalDecision: ApprovalDecision | undefined =
+            state === 'approval-requested'
+              ? 'pending'
+              : state === 'approval-responded'
+                ? part.approval?.approved === true
+                  ? 'approved'
+                  : 'rejected'
+                : state === 'output-denied'
+                  ? 'rejected'
+                  : undefined;
+          let partStatus: ChatMessage['status'];
+          let labelStatus: 'running' | 'complete' | 'error' = 'complete';
+          if (state === 'approval-requested') {
+            partStatus = 'awaiting_approval';
+          } else if (state === 'approval-responded') {
+            partStatus = approvalDecision === 'approved' ? 'running' : 'cancelled';
+          } else if (state === 'output-denied') {
+            partStatus = 'cancelled';
+          } else {
+            // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
+            const checkFailed = isRecord(part.output) && part.output.passed === false;
+            const toolStatus = toolCallStatus(state, part.output);
+            labelStatus = toolStatus;
+            partStatus = checkFailed ? 'error' : toolStatus;
+          }
+          const approval =
+            approvalDecision === undefined
+              ? undefined
+              : {
+                  id: part.approval?.id ?? '',
+                  decision: approvalDecision,
+                  ...(part.approval?.reason !== undefined ? { reason: part.approval.reason } : {}),
+                };
+          const label =
+            approvalDecision !== undefined
+              ? toolApprovalSummary(toolName, input, t)
+              : labelStatus === 'running'
+                ? toolLabel(toolName, t)
+                : labelStatus === 'error'
+                  ? toolErrorLabel(toolName, t)
+                  : toolResultLabel(toolName, part.output, t);
 
           mapped.push({
             id: part.toolCallId || `${m.id}-tool-${toolName}-${i}`,
             role: 'tool_call',
             content: '',
             toolName,
-            label:
-              toolStatus === 'running'
-                ? toolLabel(toolName)
-                : toolStatus === 'error'
-                  ? toolErrorLabel(toolName)
-                  : toolResultLabel(toolName, part.output),
+            label,
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
-            status: checkFailed ? 'error' : toolStatus,
+            status: partStatus,
+            ...(approval ? { approval } : {}),
           });
 
           if (toolName === 'generate_flashcards') {
@@ -329,7 +384,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
                 role: 'tool_call',
                 content: '',
                 toolName,
-                label: `❌ ${toolName} failed`,
+                label: toolErrorLabel(toolName, t),
                 status: 'error' as const,
               });
               continue;
@@ -470,7 +525,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
     }
 
     return mapped;
-  }, [uiMessages, status]);
+  }, [uiMessages, status, t]);
 
   const handleSend = useCallback(
     async (text: string, file?: File) => {
@@ -518,7 +573,15 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
       resetMessages: () => setMessages(() => []),
       clearError,
     });
+    handledWriteIds.current.clear();
   }, [status, stop, setMessages, clearError]);
+
+  const respondToApproval = useCallback(
+    (id: string, approved: boolean) => {
+      void addToolApprovalResponse({ id, approved });
+    },
+    [addToolApprovalResponse],
+  );
 
   const retry = useCallback(() => {
     // `regenerate()` re-sends the last user message when the failed request
@@ -539,5 +602,6 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
     hasError: chatError !== undefined,
     clearError,
     retry,
+    respondToApproval,
   };
 }

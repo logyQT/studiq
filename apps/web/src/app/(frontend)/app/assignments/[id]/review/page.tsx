@@ -165,6 +165,7 @@ export default function ReviewAssignmentPage() {
       <div className="space-y-4">
         {review.items.map((item) => {
           const isOpen = item.type === 'open';
+          const showsText = isOpen || item.type === 'spelling';
 
           return (
             <div key={item.itemId} className="rounded-lg border p-4 space-y-3">
@@ -184,7 +185,7 @@ export default function ReviewAssignmentPage() {
                   ))}
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{item.content}</p>
-                  {isOpen && review.attemptId && (
+                  {showsText && review.attemptId && (
                     <p className="text-sm text-muted-foreground mt-1">
                       {t('your_answer')}:{' '}
                       <span className="whitespace-pre-wrap font-medium text-foreground">
@@ -201,7 +202,7 @@ export default function ReviewAssignmentPage() {
                     </p>
                   )}
                   {item.teacherFeedback && (
-                    <p className="text-sm text-blue-600 mt-1">
+                    <p className="text-sm text-primary mt-1">
                       {t('feedback', { text: item.teacherFeedback })}
                     </p>
                   )}
@@ -247,14 +248,14 @@ export default function ReviewAssignmentPage() {
               )}
 
               {!isOpen && item.explanation && (
-                <div className="rounded-lg border bg-blue-50 p-3 text-sm">
+                <div className="rounded-lg border bg-primary/5 p-3 text-sm">
                   <span className="font-medium">{t('explanation')}: </span>
                   {item.explanation}
                 </div>
               )}
 
               {isOpen && (
-                <div className="rounded-lg border bg-blue-50 p-3 text-sm">
+                <div className="rounded-lg border bg-primary/5 p-3 text-sm">
                   <span className="font-medium">{t('model_answer')}: </span>
                   {/* A snapshot published before #1173 carries no model answer; say so rather
                       than render an empty box (R11: the frozen item is never re-derived). */}

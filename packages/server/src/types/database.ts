@@ -652,6 +652,31 @@ export type Database = {
           },
         ];
       };
+      flashcard_batch_keys: {
+        Row: {
+          card_ids: string[];
+          created_at: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          card_ids?: string[];
+          created_at?: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        Update: {
+          card_ids?: string[];
+          created_at?: string;
+          key?: string;
+          request_hash?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       flashcard_decks: {
         Row: {
           created_at: string | null;
@@ -1784,6 +1809,7 @@ export type Database = {
           match_side: string | null;
           order_index: number;
           question_id: string | null;
+          spelling_answer: string | null;
         };
         ComputedFields: never;
         Insert: {
@@ -1794,6 +1820,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Update: {
           content?: string;
@@ -1803,6 +1830,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Relationships: [
           {
@@ -2051,6 +2079,31 @@ export type Database = {
           },
         ];
       };
+      quiz_attempt_checked_answers: {
+        Row: {
+          attempt_id: string;
+          checked_at: string;
+          question_id: string;
+          selected_option_id: string | null;
+          text_answer: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempt_id: string;
+          checked_at?: string;
+          question_id: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Update: {
+          attempt_id?: string;
+          checked_at?: string;
+          question_id?: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Relationships: [];
+      };
       quiz_attempt_questions: {
         Row: {
           attempt_id: string;
@@ -2286,8 +2339,8 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
-          account_type: string;
-          action: string;
+          account_type?: string;
+          action?: string;
           created_at?: string;
           destination: string;
           idempotency_key: string;
@@ -2954,10 +3007,7 @@ export type Database = {
           period_start: string;
         }[];
       };
-      ai_window_limit: {
-        Args: { p_kind: string; p_month: number };
-        Returns: number;
-      };
+      ai_window_limit: { Args: { p_kind: string; p_month: number }; Returns: number };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -3022,6 +3072,17 @@ export type Database = {
           isSetofReturn: true;
         };
       };
+      bulk_create_flashcards_once: {
+        Args: {
+          p_cards: Json;
+          p_deck_ids?: string[];
+          p_idempotency_key: string;
+          p_organization_id?: string;
+          p_topic_ids?: string[];
+          p_visibility?: string;
+        };
+        Returns: Json;
+      };
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
@@ -3041,10 +3102,7 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
-      create_questions_with_options: {
-        Args: { p_items: Json };
-        Returns: string[];
-      };
+      create_questions_with_options: { Args: { p_items: Json }; Returns: string[] };
       create_quiz_with_questions: {
         Args: {
           p_description: string;
@@ -3216,6 +3274,7 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_teacher_quiz_stats: { Args: { p_organization_id: string }; Returns: Json };
       get_teacher_stats: {
         Args: {
           p_deck_id?: string;
@@ -3238,6 +3297,10 @@ export type Database = {
       has_permission: {
         Args: { p_actor: string; p_organization_id: string; p_permission: string };
         Returns: boolean;
+      };
+      import_bank_questions: {
+        Args: { p_bank_id: string; p_questions: Json };
+        Returns: Json;
       };
       import_flashcards: {
         Args: {
@@ -3263,11 +3326,11 @@ export type Database = {
         }[];
       };
       read_ai_usage_windows: {
-        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string };
         Returns: {
           kind: string;
           limit_value: number;
-          resets_at: string | null;
+          resets_at: string;
           scope_id: string;
           scope_kind: string;
           used: number;
@@ -3277,10 +3340,7 @@ export type Database = {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
-      replace_group_members: {
-        Args: { p_group_id: string; p_members: Json };
-        Returns: undefined;
-      };
+      replace_group_members: { Args: { p_group_id: string; p_members: Json }; Returns: undefined };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;
@@ -3298,7 +3358,7 @@ export type Database = {
           p_actor: string;
           p_limit: number;
           p_livemode: boolean;
-          p_org_id: string | null;
+          p_org_id: string;
           p_prompt_tokens: number;
         };
         Returns: {
@@ -3311,7 +3371,7 @@ export type Database = {
           p_actor: string;
           p_input_tokens: number;
           p_limit: number;
-          p_org_id: string | null;
+          p_org_id: string;
           p_output_tokens: number;
         };
         Returns: {
@@ -3372,6 +3432,12 @@ export type Database = {
           user_id: string;
         }[];
       };
+      rls_caller_staff_learner_ids: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          user_id: string;
+        }[];
+      };
       search_decks: {
         Args: {
           p_organization_id?: string;
@@ -3401,6 +3467,19 @@ export type Database = {
           deck_name: string;
           front: string;
           id: string;
+          rank: number;
+        }[];
+      };
+      search_topics: {
+        Args: {
+          p_organization_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
           rank: number;
         }[];
       };
@@ -3436,7 +3515,8 @@ export type Database = {
       account_type: 'student' | 'educator' | 'manager';
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
-      question_type:
+      // prettier-ignore
+      question_type: 'spelling' |
         'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
@@ -3562,6 +3642,7 @@ export const Constants = {
         'matching',
         'ordering',
         'fill_in_blank',
+        'spelling',
       ],
       report_status: ['open', 'resolved'],
       visibility_type: ['personal', 'group'],

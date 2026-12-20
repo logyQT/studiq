@@ -30,7 +30,8 @@ import { DueProgressCard } from '@/components/app/dashboard/due-progress-card';
 import { RecentActivityCard } from '@/components/app/dashboard/recent-activity-card';
 import { TodayDate } from '@/components/app/dashboard/today-date';
 import { UpcomingAssignmentsCard } from '@/components/app/dashboard/upcoming-assignments-card';
-import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
+import { AccountType } from '@studiq/authz';
+import { NextStepsChecklist } from '@/components/shared/next-steps-checklist';
 import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -106,7 +107,7 @@ export default function AppOverviewPage() {
 
   return (
     <div className="space-y-8" data-slot="app-overview">
-      <OnboardingChecklist />
+      <NextStepsChecklist persona={AccountType.STUDENT} />
 
       <div>
         <TodayDate locale={locale} />
@@ -205,28 +206,28 @@ export default function AppOverviewPage() {
           </CardHeader>
           <CardContent className="space-y-2 pb-6">
             <Link href="/app/study" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-violet-500/5 hover:bg-violet-500/10 border border-violet-500/10 hover:border-violet-500/25 transition-colors cursor-pointer">
-                <div className="rounded-xl bg-violet-500/15 p-3 shrink-0">
-                  <RotateCcw className="h-5 w-5 text-violet-600 dark:text-violet-400" />
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-chart-4/5 hover:bg-chart-4/10 border border-chart-4/10 hover:border-chart-4/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-chart-4/15 p-3 shrink-0">
+                  <RotateCcw className="h-5 w-5 text-chart-4" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('continue_reviewing')}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{t('review_due_desc')}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-violet-500 transition-colors shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-chart-4 transition-colors shrink-0" />
               </div>
             </Link>
 
             <Link href="/app/quiz" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 border border-blue-500/10 hover:border-blue-500/25 transition-colors cursor-pointer">
-                <div className="rounded-xl bg-blue-500/15 p-3 shrink-0">
-                  <BookOpen className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-primary/5 hover:bg-primary/10 border border-primary/10 hover:border-primary/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-primary/15 p-3 shrink-0">
+                  <BookOpen className="h-5 w-5 text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('take_quiz')}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{t('take_quiz_desc')}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-500 transition-colors shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
               </div>
             </Link>
 
@@ -269,8 +270,8 @@ export default function AppOverviewPage() {
             <div className="space-y-2">
               <div className="flex items-center justify-between p-4 rounded-xl hover:bg-muted/60 border border-transparent hover:border-border/60 transition-all duration-150 group">
                 <div className="flex items-center gap-3">
-                  <div className="rounded-lg bg-violet-500/10 p-2.5 shrink-0">
-                    <Layers className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                  <div className="rounded-lg bg-chart-4/10 p-2.5 shrink-0">
+                    <Layers className="h-4 w-4 text-chart-4" />
                   </div>
                   <div>
                     <p className="font-semibold text-sm">{t('total_decks')}</p>

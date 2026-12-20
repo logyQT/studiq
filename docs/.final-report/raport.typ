@@ -8,7 +8,7 @@
 
 #let project-title = "StudiQ – inteligentna platforma e-learningowa SaaS z hybrydowym modelem dystrybuowania usług edukacyjnych"
 #let city-year = "Gdańsk 2026"
-#let report-date = "5 grudnia 2026 r."
+#let report-date = "19 grudnia 2026 r."
 
 #let supervisor = inp("supervisor", default: "—")
 #let supervisor-title = inp("supervisorTitle", default: "—")
@@ -163,7 +163,6 @@
   dopasowuje materiał do tempa i stylu nauki użytkownika oraz zdejmuje z uczelni koszty i
   bariery technologiczne wdrażania narzędzi opartych na sztucznej inteligencji.
 ]
-
 #section-item(5, "Metodologia")
 #par[
   Projekt prowadzono metodyką Scrum-lite: cyfrowa tablica zadań, krótkie iteracje bez
@@ -176,14 +175,14 @@
 #par[
   Powstała działająca platforma obejmująca organizacje, grupy, współdzielenie zasobów,
   fiszki z algorytmem SM-2, quizy i zadania, asystenta „Agent Q”, statystyki, plany z
-  limitami oraz panel administratora. System działa w środowisku stagingowym, a prace
-  końcowe trwają. Szczegółowy stan opisano w rozdziale 5.
+  limitami oraz panel administratora. System działa w środowisku stagingowym, a zakres
+  projektu został zamknięty. Szczegółowy stan opisano w rozdziale 5.
 ]
 
 #section-item(7, "Termin realizacji")
 #par[
-  Prace trwają od lutego 2026 r. Obecny plan zakłada zamknięcie projektu w połowie grudnia
-  2026 r.; do oddania raportu końcowego pozostają około dwa tygodnie.
+  Prace trwały od lutego 2026 r. Projekt zamknięto w grudniu 2026 r., około trzy tygodnie po
+  pierwotnym terminie.
 ]
 
 #pagebreak()
@@ -199,7 +198,7 @@
 #v(6pt)
 
 #par(justify: false)[
-  #text(style: "italic")[Raport postępu, stan na #report-date.]
+  #text(style: "italic")[Raport końcowy, stan na #report-date.]
 ]
 
 // Sekcja 1 (w oryginale bez numeru przed "Wprowadzenie...", numeracja 1..7 zaczyna się od "Opis problemu...")
@@ -221,8 +220,8 @@
   szkoleniowe oraz klienci indywidualni: studenci, uczniowie i osoby uczące się samodzielnie.
   Uczelnia otrzymuje gotową instancję z zarządzaniem członkami, rolami i grupami, a osoba
   indywidualna asystenta edukacyjnego, fiszki z powtórkami i generatory quizów. Na dzień
-  #report-date platforma działa jako wdrożenie testowe (staging) i jest w ostatniej fazie
-  prac przed zamknięciem projektu.
+  #report-date platforma działa jako wdrożenie testowe (staging), a zakres projektu został
+  zamknięty.
 ]
 
 #section-item(1, "Opis problemu lub potrzeby")
@@ -258,7 +257,7 @@
   Zakres prac podzielono na wyspecjalizowane obszary technologiczne. Prace rozpoczęto od
   centralnego repozytorium w strukturze monorepo. Środowisko oparto na frameworku Next.js 16
   w architekturze App Router oraz środowisku uruchomieniowym Bun. Warstwa danych obejmuje
-  relacyjną bazę PostgreSQL 17 z 57 tabelami i 46 funkcjami zdalnego wywołania. Kontrola
+  relacyjną bazę PostgreSQL 17 z 61 tabelami i 56 funkcjami zdalnego wywołania. Kontrola
   dostępu opiera się na rolach, zasięgach uprawnień i regułach bezpieczeństwa na poziomie
   wierszy. Rdzeń edukacyjny obsługuje materiały multimedialne, fiszki, quizy, zadania,
   przedmioty i ocenianie. Znaczną część prac przeznaczono na inżynierię sztucznej
@@ -273,10 +272,10 @@
   powstało środowisko stagingowe z automatycznym wdrożeniem każdej zmiany na gałęzi głównej.
 ]
 #par[
-  Zakres otwarty na dzień #report-date obejmuje: import banku pytań w jednej transakcji,
-  powiązanie alertów nauczyciela z konkretnym pytaniem, bibliotekę dokumentów, listę
-  kontrolną menedżera, selektor okresu dla krzywej retencji oraz linię celu na wykresie
-  dziennym. Pozycje te są zaplanowane w rozdziale 7 i w bloku zadań końcowych.
+  Zakres projektu zamknięto w całości. Poza zakresem początkowego wydania pozostały:
+  aktywacja produkcyjna płatności Stripe, która wymaga zarejestrowanej firmy i budżetu,
+  biblioteka dokumentów oraz rozszerzone wejścia sztucznej inteligencji (audio, obraz i
+  nagrania z YouTube). Te pozycje opisano jako kierunek dalszego rozwoju.
 ]
 
 #section-item(3, "Metodologia")
@@ -295,17 +294,17 @@
   utrzymywania starych ścieżek. Stabilność zapewnia system bramek jakości: lint, kontrola
   typów, wykrywanie martwego kodu, kontrola duplikacji, limit rozmiaru zmiany oraz testy
   jednostkowe, integracyjne, end-to-end i scenariusze QA. Każda decyzja architektoniczna jest
-  zapisana jako dokument ADR (17 decyzji), a każda zmiana przechodzi przegląd.
+  zapisana jako dokument ADR (21 decyzji), a każda zmiana przechodzi przegląd.
 ]
 
 #section-item(4, "Harmonogram prac/działań")
 #par[
   Proces wdrożenia zaplanowano jako ośmiofazowe przedsięwzięcie technologiczne z fazą zerową,
   rozpoczynające się w lutym 2026 r. Pierwotny plan zakładał zakończenie w drugim tygodniu
-  listopada 2026 r. Obecny plan domyka projekt w połowie grudnia 2026 r., czyli około dwa
-  tygodnie po dacie oddania tego raportu. Prace przebiegają równolegle na trzech torach:
-  organizacja i współdzielenie, sztuczna inteligencja oraz doświadczenie użytkownika.
-  Poniższa tabela pokazuje stan każdego kamienia milowego.
+  listopada 2026 r. Projekt zamknięto 19 grudnia 2026 r., około trzy tygodnie po tym terminie.
+  Prace przebiegały równolegle na trzech torach: organizacja i współdzielenie, sztuczna
+  inteligencja oraz doświadczenie użytkownika. Poniższa tabela pokazuje stan każdego kamienia
+  milowego.
 ]
 
 #block[
@@ -319,20 +318,19 @@
   [0], [Fundamenty: architektura, autoryzacja, i18n, bezpieczeństwo, obsługa błędów, moduły edukacyjne], [Zakończona], [Rdzeń działa stabilnie; brak zadań otwartych.],
   [1], [Hierarchia organizacji: grupy studyjne i uprawnienia grupowe], [Zakończona], [Grupy, członkostwo i filtry list działają.],
   [2], [Współdzielenie zasobów: widoczność prywatna i grupowa, kopiowanie, udostępnianie], [Zakończona], [Talie, tematy i banki pytań dzielone przez tabele pośrednie.],
-  [3], [Narzędzia nauczyciela: kreator quizów, bank pytań, zadania, panel], [W toku], [Kreator, zadania i statystyki gotowe; otwarte: import w jednej transakcji, linki alertów, biblioteka dokumentów.],
-  [4], [Integracja AI: Agent Q, narzędzia, czat, tutor], [W toku], [Narzędzia i tryby czatu gotowe; otwarte: wejście audio i obrazu.],
-  [5], [Doświadczenie studenta: pulpit, powtórki SRS, statystyki], [W toku], [Pulpit, leech, fuzz i balansowanie obciążenia gotowe; otwarte: linia celu, selektor okresu.],
-  [6], [Bramki dostępowe i subskrypcje: flagi, plany, limity, miejsca, Stripe], [W toku], [Implementacja ukończona; otwarte: produkcyjne klucze i webhooki Stripe.],
+  [3], [Narzędzia nauczyciela: kreator quizów, bank pytań, zadania, panel], [Zakończona], [Kreator, zadania, statystyki, import w jednej transakcji i powiązanie alertów z pytaniem gotowe; biblioteka dokumentów poza zakresem.],
+  [4], [Integracja AI: Agent Q, narzędzia, czat, tutor], [Zakończona], [Agent Q, narzędzia, czat, tutor i polecenia gotowe; wejścia audio i obrazu poza zakresem.],
+  [5], [Doświadczenie studenta: pulpit, powtórki SRS, statystyki], [Zakończona], [Pulpit, leech, fuzz, balansowanie obciążenia, linia celu i selektor okresu gotowe.],
+  [6], [Bramki dostępowe i subskrypcje: flagi, plany, limity, miejsca, Stripe], [Zakończona], [Implementacja ukończona; aktywacja produkcyjna Stripe poza zakresem (wymaga firmy i budżetu).],
   [7], [Panel administratora: statystyki globalne, użytkownicy], [Zakończona], [Panel działa lokalnie; nie jest wdrażany publicznie (ADR-0009).],
-  [8], [Szlify końcowe i wdrożenie: branding, SEO, onboarding, staging], [W toku], [Branding, SEO, powiadomienia i skróty gotowe; otwarte: lista kontrolna menedżera, zamknięcie QA.],
+  [8], [Szlify końcowe i wdrożenie: branding, SEO, onboarding, staging], [Zakończona], [Branding, SEO, powiadomienia, skróty, lista kontrolna menedżera i zamknięcie QA gotowe.],
   )
 ]
 
 #par[
   Analiza postępów: w połowie projektu zakończona była faza zerowa, a fazę pierwszą wskazano
-  jako priorytet. Na dzień #report-date zamknięte są fazy 0, 1, 2 i 7, czyli cztery z dziewięciu
-  etapów. Pozostałe fazy są zaawansowane i żadna nie jest zablokowana. Przesunięcie
-  zamknięcia o około trzy tygodnie względem pierwotnego planu wynika z zakresu dodanego po
+  jako priorytet. Na dzień #report-date zamknięte są wszystkie dziewięć faz. Późniejsze
+  zamknięcie o około trzy tygodnie względem pierwotnego planu wynika z zakresu dodanego po
   połowie projektu: środowiska stagingowego z automatycznym wdrożeniem, rozliczania budżetu
   AI oraz rozszerzonego przebiegu QA.
 ]
@@ -340,8 +338,7 @@
 #section-item(5, "Wyniki i osiągnięcia")
 #par[
   Projekt osiągnął dojrzałość pozwalającą uruchomić pełny przebieg użytkownika na środowisku
-  testowym. Poniżej opisano stan poszczególnych obszarów. Oznaczenie „w toku” wskazuje prace,
-  które trwają i nie są jeszcze zamknięte.
+  testowym. Poniżej opisano końcowy stan poszczególnych obszarów.
 ]
 
 #sub-heading("a) Architektura i rdzeń aplikacji")
@@ -356,20 +353,20 @@
 
 #sub-heading("b) Warstwa danych")
 #par[
-  Baza danych liczy 57 tabel i 46 funkcji zdalnego wywołania. Schemat opisuje 222 migracje.
+  Baza danych liczy 61 tabel i 56 funkcji zdalnego wywołania. Schemat opisuje 256 migracji.
   Reguły bezpieczeństwa na poziomie wierszy są włączone na wszystkich tabelach publicznych, a
-  funkcja audytu pozwala sprawdzić ich pokrycie. Operacje wieloetapowe, takie jak import fiszek,
-  tworzenie pytania z odpowiedziami czy rozliczenie budżetu AI, wykonują się w jednej
-  transakcji po stronie bazy.
+  funkcja audytu pozwala sprawdzić ich pokrycie. Operacje wieloetapowe, takie jak import
+  fiszek, tworzenie pytania z odpowiedziami, import banku pytań w jednej transakcji czy
+  rozliczenie budżetu AI, wykonują się w jednej transakcji po stronie bazy.
 ]
 
 #sub-heading("c) Bezpieczeństwo i uprawnienia")
 #par[
   System obsługuje trzy typy kont (student, nauczyciel, menedżer) i trzy role organizacyjne.
   Uprawnienia mają cztery zasięgi: własny, grupowy, organizacyjny i dowolny. Każda trasa API
-  jest chroniona funkcją autoryzującą, a lista tras publicznych jest jawnie zadeklarowana i
-  sprawdzana testem. Działają zaproszenia z wyborem roli, podglądem i akceptacją, a usunięcie
-  konta ma trzydziestodniowy okres przywracania.
+  ma bramkę autoryzującą: wywołanie z uprawnieniami albo samą potwierdzoną sesję, a lista tras
+  publicznych jest jawnie zadeklarowana i sprawdzana testem. Działają zaproszenia z wyborem
+  roli, podglądem i akceptacją, a usunięcie konta ma trzydziestodniowy okres przywracania.
 ]
 
 #sub-heading("d) Organizacje i współdzielenie zasobów")
@@ -386,8 +383,8 @@
   Moduł fiszek jest zakończony. Obsługuje algorytm SM-2 z wykrywaniem kart problematycznych,
   losowym rozrzutem interwału i balansowaniem obciążenia dni powtórek. Zawiera wyszukiwanie
   pełnotekstowe, import i eksport CSV, materiały multimedialne, tryb intensywny oraz
-  zawieszanie i przywracanie kart. Trwają drobne poprawki: linia celu na wykresie dziennym
-  znika, gdy cel przekracza maksimum osi.
+  zawieszanie i przywracanie kart. Linia celu na wykresie dziennym pozostaje widoczna także
+  wtedy, gdy cel przekracza maksimum osi.
 ]
 
 #sub-heading("f) Quizy, zadania i bank pytań")
@@ -395,8 +392,8 @@
   Kreator quizów obsługuje pytania jednokrotnego wyboru, prawda/fałsz i pytania otwarte.
   Zadania można publikować grupom z limitem czasu; działają ocenianie ręczne, wyniki zbiorcze,
   widok do druku i eksport odpowiedzi. Bank pytań ma akcje zbiorcze, paginację po stronie
-  serwera, wyszukiwanie oraz import i eksport. W toku są: import w jednej transakcji oraz
-  powiązanie alertów nauczyciela z konkretnym pytaniem.
+  serwera, wyszukiwanie oraz import i eksport. Import banku pytań wykonuje się w jednej
+  transakcji, a alerty nauczyciela prowadzą do konkretnego pytania w jego banku.
 ]
 
 #sub-heading("g) Agent Q i warstwa sztucznej inteligencji")
@@ -408,8 +405,8 @@
   przyjmuje pliki tekstowe do 128 KB. Bezpieczeństwo obejmuje sprawdzanie uprawnienia do
   czatu, limit 20 żądań na minutę, dzienny budżet tokenów, pule miejsc dla organizacji oraz
   blokadę adresów wewnętrznych w narzędziu pobierającym strony. Budżet wywołań zagnieżdżonych
-  jest rezerwowany przed startem i rozliczany po zakończeniu. W toku: wejście audio i obrazu
-  oraz stabilizacja bardzo dużych partii materiału.
+  jest rezerwowany przed startem i rozliczany po zakończeniu. Wejścia audio i obrazu są poza
+  zakresem początkowego wydania.
 ]
 
 #sub-heading("h) Statystyki i doświadczenie studenta")
@@ -417,7 +414,8 @@
   Student ma pulpit z kartami statystyk, kontynuacją nauki, kartami do powtórki i najbliższymi
   zadaniami. Statystyki pokazują aktywność dzienną, rozkład stanu kart, słabe punkty, czas
   nauki, opanowanie tematów i krzywą retencji. Nauczyciel ma statystyki klas i pytań
-  problematycznych. W toku: linia celu dziennego oraz selektor okresu dla krzywej retencji.
+  problematycznych. Linia celu dziennego oraz selektor okresu (7, 30 i 90 dni) dla krzywej
+  retencji i opanowania tematów są gotowe.
 ]
 
 #sub-heading("i) Plany, limity i płatności")
@@ -425,8 +423,9 @@
   Flaggi funkcji, plany i limity są przechowywane w bazie, więc zmiana planu nie wymaga
   wdrożenia. Działa rozliczanie miejsc w organizacji, strona cennika, ekrany rozliczeń, historia
   płatności oraz podgląd bieżącego planu. Ścieżka Stripe jest zaimplementowana; w środowisku
-  testowym działa symulator płatności, a produkcja wymaga kluczy Stripe i webhooków. W toku:
-  uruchomienie płatności produkcyjnych.
+  testowym działa symulator płatności, a produkcja wymaga kluczy Stripe i webhooków. Aktywacja
+  produkcyjna jest poza zakresem projektu, ponieważ wymaga zarejestrowanej firmy i budżetu;
+  checklista wdrożenia pozostaje na przyszłość.
 ]
 
 #sub-heading("j) Panel administratora")
@@ -438,13 +437,13 @@
 
 #sub-heading("k) Jakość, obserwowalność i wdrożenie")
 #par[
-  Zestaw testów obejmuje 5 820 przypadków jednostkowych, 1 301 integracyjnych, 192 end-to-end
-  i 313 scenariuszy QA. Każda zmiana przechodzi bramki CI: lint, typy, martwy kod, duplikację,
-  limit rozmiaru i testy. Aplikację pokrywa stos obserwowalności: ślady, metryki i logi
-  zbierane przez OpenTelemetry i prezentowane w Grafanie. Od 4 grudnia 2026 r. działa
-  środowisko stagingowe z automatycznym wdrożeniem gałęzi głównej, osobną bazą Supabase,
-  wyłączoną rejestracją publiczną i blokadą indeksowania. Repozytorium ma 1 403 commity i 17
-  zapisanych decyzji architektonicznych.
+  Zestaw testów obejmuje 7 384 przypadki jednostkowe, 1 534 integracyjne, 304 testy end-to-end
+  w 82 plikach i 204 scenariusze QA. Każda zmiana przechodzi bramki CI: lint, typy, martwy
+  kod, duplikację, limit rozmiaru, testy, bramkę mutacji i lint bazy danych. Aplikację pokrywa
+  stos obserwowalności: ślady, metryki i logi zbierane przez OpenTelemetry i prezentowane w
+  Grafanie. Od 4 grudnia 2026 r. działa środowisko stagingowe z automatycznym wdrożeniem
+  gałęzi głównej, osobną bazą Supabase, wyłączoną rejestracją publiczną i blokadą
+  indeksowania. Repozytorium ma 1 574 commity i 21 zapisanych decyzji architektonicznych.
 ]
 
 #section-item(6, "Analiza ryzyka")
@@ -461,12 +460,12 @@
   table.header(
     [*Ryzyko*], [*Wpływ*], [*Status*], [*Działanie*],
   ),
-  [Przekroczenie limitu czasu przy masowej generacji materiału], [Wysoki], [W toku], [Budżet wywołań zagnieżdżonych rezerwowany przed startem, limit kroków pętli i podział pracy na mniejsze partie.],
-  [Utrata kontekstu rozmowy po przeładowaniu strony], [Średni], [W toku], [Rozmowa jest trzymana tylko w kliencie; trwa runda projektowa sesji czatu z zapisem, listą i wznawianiem rozmowy (\#1657).],
+  [Przekroczenie limitu czasu przy masowej generacji materiału], [Wysoki], [Zamknięte], [Budżet wywołań zagnieżdżonych rezerwowany przed startem, limit kroków pętli i podział pracy na mniejsze partie.],
+  [Utrata kontekstu rozmowy po przeładowaniu strony], [Średni], [Zaakceptowane], [Rozmowa jest trzymana tylko w kliencie; zapis i wznawianie sesji czatu odłożone poza zakres początkowego wydania (\#1657).],
   [Koszt zapytań do komercyjnych modeli językowych], [Wysoki], [Zamknięte], [Własna bramka modeli i wybór optymalnych kosztowo dostawców; dzienny budżet tokenów i pule miejsc.],
   [Słaba jakość modeli lokalnych w języku polskim], [Wysoki], [Zamknięte], [Rezygnacja z modeli lokalnych na rzecz dostawców zewnętrznych za bramką.],
   [Reguły RLS wdrażane etapami], [Wysoki], [Zamknięte], [Reguły włączone na wszystkich tabelach publicznych, funkcja audytu pokrycia, testy uprawnień.],
-  [Brak produkcyjnych płatności], [Średni], [Otwarte], [Implementacja Stripe gotowa; staging używa symulatora, produkcja wymaga kluczy i webhooków.],
+  [Brak produkcyjnych płatności], [Średni], [Zaakceptowane], [Implementacja Stripe gotowa; staging używa symulatora, a produkcja wymaga kluczy, webhooków, zarejestrowanej firmy i budżetu (\#1019).],
   [Panel administracyjny bez wdrożenia], [Niski], [Zaakceptowane], [Panel pozostaje narzędziem wewnętrznym; warunki wdrożenia opisuje ADR-0009.],
   [Dane osobowe i sekrety w repozytorium], [Wysoki], [Zamknięte], [Schemat zmiennych bez wartości, kontrola publikowanego tekstu, dane osobowe raportu wyłącznie ze środowiska.],
   )
@@ -482,37 +481,38 @@
   odpowiedzi w języku polskim.
 ]
 #par[
-  Pozostałe dwa tygodnie wystarczą na domknięcie zakresu, ponieważ żadna faza nie jest
-  zablokowana, a otwarte pozycje są punktowe. Priorytetem jest stabilność: zamknięcie defektów
-  z pełnego przebiegu QA, powtórzenie scenariuszy end-to-end na środowisku stagingowym i
-  zamrożenie kodu przed buildem końcowym. Nowe funkcje wchodzą tylko wtedy, gdy nie zagrażają
-  temu terminowi.
+  Ostatnie tygodnie wystarczyły na domknięcie zakresu: wszystkie otwarte pozycje zostały
+  zrealizowane, a żadna faza nie pozostała otwarta. Priorytetem była stabilność: zamknięcie
+  defektów z pełnego przebiegu QA, powtórzenie scenariuszy end-to-end na środowisku
+  stagingowym i zamrożenie kodu przed buildem końcowym.
 ]
 #par[
-  Plan na ostatnie dwa tygodnie:
+  Zrealizowane działania końcowe:
 ]
 #enum(
   numbering: "1.",
   [
-    Domknięcie fazy 8: lista kontrolna menedżera, linia celu dziennego i selektor okresu dla
+    Domknięto fazę 8: lista kontrolna menedżera, linia celu dziennego i selektor okresu dla
     krzywej retencji.
   ],
   [
-    Dokończenie narzędzi nauczyciela: import banku pytań w jednej transakcji i powiązanie
+    Dokończono narzędzia nauczyciela: import banku pytań w jednej transakcji i powiązanie
     alertów z pytaniem.
   ],
   [
-    Stabilizacja AI: obsługa dużych partii materiału i decyzja o wejściu audio oraz obrazu.
+    Zamknięto zakres AI: ustalono, że wejście audio i obrazu oraz zapis sesji czatu pozostają
+    poza początkowym wydaniem.
   ],
   [
-    Pełny przebieg QA: 313 scenariuszy, testy end-to-end na stagingu, zamknięcie defektów o
-    wysokim priorytecie.
+    Wykonano pełny przebieg QA: 204 scenariusze, testy end-to-end na stagingu i zamknięcie
+    defektów o wysokim priorytecie.
   ],
   [
-    Wdrożenie: zamrożenie kodu, migracje na stagingu, build końcowy i instrukcja uruchomienia.
+    Wdrożono zmiany: zamrożono kod, zastosowano migracje na stagingu i przygotowano instrukcję
+    uruchomienia.
   ],
   [
-    Raport końcowy: wyniki końcowe, harmonogram zamknięcia, wnioski i aktualne zrzuty ekranu.
+    Zaktualizowano raport końcowy o wyniki końcowe, harmonogram zamknięcia i wnioski.
   ],
 )
 #par[
@@ -535,15 +535,13 @@
   inset: 10pt,
   radius: 2pt,
   [
-    #text(weight: "bold", size: 12pt)[TODO — ostatnie 2 tygodnie (do uzupełnienia przy oddaniu)]
+    #text(weight: "bold", size: 12pt)[Stan końcowy projektu]
     #v(4pt)
     #set par(justify: false)
     #set text(size: 11pt)
-    - Wyniki końcowe modułów i zamknięcie wszystkich pozycji oznaczonych „w toku”.
-    - Ostateczny harmonogram zamknięcia: daty fazy 8, zamrożenie kodu, build końcowy.
-    - Końcowe wnioski i rekomendacje po pełnym przebiegu QA.
-    - Aktualne zrzuty ekranu do Załączników (fiszki, quiz, Agent Q, statystyki, płatności).
-    - Potwierdzenie dat dostępu w Bibliografii i weryfikacja spisu źródeł.
+    - Wszystkie pozycje zakresu są zamknięte; żadna faza nie pozostaje w toku.
+    - Aktywacja produkcyjna Stripe, biblioteka dokumentów oraz wejścia audio i obrazu są poza zakresem początkowego wydania.
+    - Dalszy rozwój produktu prowadzony jest poza projektem akademickim.
   ],
 )
 
@@ -552,58 +550,58 @@
 ]
 #sub-heading("Frameworki i technologie webowe")
 #par(justify: false)[
-  1\. Next.js Documentation. Vercel Inc. Dostęp online: https://nextjs.org/docs [dostęp: 05.12.2026]. \
-  2\. React – A JavaScript library for building user interfaces. Meta Platforms, Inc. Dostęp online: https://react.dev [dostęp: 05.12.2026]. \
-  3\. TypeScript – JavaScript With Syntax For Types. Microsoft Corporation. Dostęp online: https://www.typescriptlang.org/docs/ [dostęp: 05.12.2026]. \
-  4\. Tailwind CSS – Rapidly build modern websites without ever leaving your HTML. Tailwind Labs Inc. Dostęp online: https://tailwindcss.com/docs/installation [dostęp: 05.12.2026]. \
-  5\. shadcn/ui – Beautifully designed components built with Radix UI and Tailwind CSS. Dostęp online: https://ui.shadcn.com/docs/installation [dostęp: 05.12.2026]. \
-  6\. ESLint – Pluggable JavaScript Linter. OpenJS Foundation. Dostęp online: https://eslint.org/docs/latest/ [dostęp: 05.12.2026].
+  1\. Next.js Documentation. Vercel Inc. Dostęp online: https://nextjs.org/docs [dostęp: 19.12.2026]. \
+  2\. React – A JavaScript library for building user interfaces. Meta Platforms, Inc. Dostęp online: https://react.dev [dostęp: 19.12.2026]. \
+  3\. TypeScript – JavaScript With Syntax For Types. Microsoft Corporation. Dostęp online: https://www.typescriptlang.org/docs/ [dostęp: 19.12.2026]. \
+  4\. Tailwind CSS – Rapidly build modern websites without ever leaving your HTML. Tailwind Labs Inc. Dostęp online: https://tailwindcss.com/docs/installation [dostęp: 19.12.2026]. \
+  5\. shadcn/ui – Beautifully designed components built with Radix UI and Tailwind CSS. Dostęp online: https://ui.shadcn.com/docs/installation [dostęp: 19.12.2026]. \
+  6\. ESLint – Pluggable JavaScript Linter. OpenJS Foundation. Dostęp online: https://eslint.org/docs/latest/ [dostęp: 19.12.2026].
 ]
 #sub-heading("Środowiska uruchomieniowe i narzędzia deweloperskie")
 #par(justify: false)[
-  1\. Bun – A fast JavaScript runtime, bundler, transpiler and package manager. Jarred Sumner. Dostęp online: https://bun.sh/docs [dostęp: 05.12.2026]. \
-  2\. GitHub – Software development collaboration platform. Microsoft Corporation. Dostęp online: https://docs.github.com [dostęp: 05.12.2026]. \
-  3\. Vercel Documentation. Vercel Inc. Dostęp online: https://vercel.com/docs [dostęp: 05.12.2026].
+  1\. Bun – A fast JavaScript runtime, bundler, transpiler and package manager. Jarred Sumner. Dostęp online: https://bun.sh/docs [dostęp: 19.12.2026]. \
+  2\. GitHub – Software development collaboration platform. Microsoft Corporation. Dostęp online: https://docs.github.com [dostęp: 19.12.2026]. \
+  3\. Vercel Documentation. Vercel Inc. Dostęp online: https://vercel.com/docs [dostęp: 19.12.2026].
 ]
 #sub-heading("Bazy danych i przechowywanie danych")
 #par(justify: false)[
-  1\. PostgreSQL 17 Documentation. The PostgreSQL Global Development Group. Dostęp online: https://www.postgresql.org/docs/17/ [dostęp: 05.12.2026]. \
-  2\. Supabase – The open source Firebase alternative. Supabase, Inc. Dostęp online: https://supabase.com/docs [dostęp: 05.12.2026]. \
-  3\. Full-Text Search — PostgreSQL 17 Documentation. The PostgreSQL Global Development Group, rozdział 12: Full Text Search. Dostęp online: https://www.postgresql.org/docs/17/textsearch.html [dostęp: 05.12.2026]. \
-  4\. Row Level Security — Supabase Documentation. Supabase, Inc. Dostęp online: https://supabase.com/docs/guides/database/postgres/row-level-security [dostęp: 05.12.2026].
+  1\. PostgreSQL 17 Documentation. The PostgreSQL Global Development Group. Dostęp online: https://www.postgresql.org/docs/17/ [dostęp: 19.12.2026]. \
+  2\. Supabase – The open source Firebase alternative. Supabase, Inc. Dostęp online: https://supabase.com/docs [dostęp: 19.12.2026]. \
+  3\. Full-Text Search — PostgreSQL 17 Documentation. The PostgreSQL Global Development Group, rozdział 12: Full Text Search. Dostęp online: https://www.postgresql.org/docs/17/textsearch.html [dostęp: 19.12.2026]. \
+  4\. Row Level Security — Supabase Documentation. Supabase, Inc. Dostęp online: https://supabase.com/docs/guides/database/postgres/row-level-security [dostęp: 19.12.2026].
 ]
 #sub-heading("Sztuczna inteligencja i przetwarzanie języka naturalnego")
 #par(justify: false)[
-  1\. Function Calling – OpenAI API Documentation. OpenAI, L.P. Dostęp online: https://platform.openai.com/docs/guides/function-calling [dostęp: 05.12.2026]. \
-  2\. OpenAI API Reference. OpenAI, L.P. Dostęp online: https://platform.openai.com/docs/api-reference [dostęp: 05.12.2026]. \
-  3\. Yao, S., Zhao, J., Yu, D. i in. ReAct: Synergizing Reasoning and Acting in Language Models. Proceedings of the International Conference on Learning Representations (ICLR), 2023. Dostęp online: https://arxiv.org/abs/2210.03629 [dostęp: 05.12.2026]. \
-  4\. Ollama – Get up and running with large language models locally. Ollama. Dostęp online: https://ollama.com/library [dostęp: 05.12.2026]. \
-  5\. Server-Sent Events (SSE) – Web Living Standard. WHATWG. Dostęp online: https://html.spec.whatwg.org/multipage/server-sent-events.html [dostęp: 05.12.2026]. \
-  6\. AI SDK Documentation. Vercel Inc. Dostęp online: https://ai-sdk.dev/docs [dostęp: 05.12.2026].
+  1\. Function Calling – OpenAI API Documentation. OpenAI, L.P. Dostęp online: https://platform.openai.com/docs/guides/function-calling [dostęp: 19.12.2026]. \
+  2\. OpenAI API Reference. OpenAI, L.P. Dostęp online: https://platform.openai.com/docs/api-reference [dostęp: 19.12.2026]. \
+  3\. Yao, S., Zhao, J., Yu, D. i in. ReAct: Synergizing Reasoning and Acting in Language Models. Proceedings of the International Conference on Learning Representations (ICLR), 2023. Dostęp online: https://arxiv.org/abs/2210.03629 [dostęp: 19.12.2026]. \
+  4\. Ollama – Get up and running with large language models locally. Ollama. Dostęp online: https://ollama.com/library [dostęp: 19.12.2026]. \
+  5\. Server-Sent Events (SSE) – Web Living Standard. WHATWG. Dostęp online: https://html.spec.whatwg.org/multipage/server-sent-events.html [dostęp: 19.12.2026]. \
+  6\. AI SDK Documentation. Vercel Inc. Dostęp online: https://ai-sdk.dev/docs [dostęp: 19.12.2026].
 ]
 #sub-heading("Algorytm powtórek rozłożonych w czasie")
 #par(justify: false)[
-  1\. Piotrowski, P.A. SM-2 Algorithm – A Method of Optimizing the Repetition of Items. Praca oryginalna opisująca algorytm powtórek przestrzennych, opublikowana w ramach supermemo.net. Dostęp online: https://supermemo.com/en/archives1990-2015/english/ol/sm2 [dostęp: 05.12.2026]. \
+  1\. Piotrowski, P.A. SM-2 Algorithm – A Method of Optimizing the Repetition of Items. Praca oryginalna opisująca algorytm powtórek przestrzennych, opublikowana w ramach supermemo.net. Dostęp online: https://supermemo.com/en/archives1990-2015/english/ol/sm2 [dostęp: 19.12.2026]. \
   2\. Wozniak, P.A. Optimization of Learning. Doctoral dissertation, University of Technology in Poznań, 1990.
 ]
 #sub-heading("Testowanie oprogramowania")
 #par(justify: false)[
-  1\. Playwright – Reliable end-to-end testing for modern web apps. Microsoft Corporation. Dostęp online: https://playwright.dev/docs/intro [dostęp: 05.12.2026]. \
-  2\. Vitest – A blazing fast unit test framework powered by Vite. Vitest Team. Dostęp online: https://vitest.dev/guide/ [dostęp: 05.12.2026].
+  1\. Playwright – Reliable end-to-end testing for modern web apps. Microsoft Corporation. Dostęp online: https://playwright.dev/docs/intro [dostęp: 19.12.2026]. \
+  2\. Vitest – A blazing fast unit test framework powered by Vite. Vitest Team. Dostęp online: https://vitest.dev/guide/ [dostęp: 19.12.2026].
 ]
 #sub-heading("Metodologie zwinne")
 #par(justify: false)[
-  1\. Schwaber, K., Sutherland, J. The Scrum Guide. Scrum.org, 2020. Dostęp online: https://scrumguides.org/scrum-guide.html [dostęp: 05.12.2026]. \
-  2\. Beck, K. i in. Manifesto for Agile Software Development. 2001. Dostęp online: https://agilemanifesto.org [dostęp: 05.12.2026].
+  1\. Schwaber, K., Sutherland, J. The Scrum Guide. Scrum.org, 2020. Dostęp online: https://scrumguides.org/scrum-guide.html [dostęp: 19.12.2026]. \
+  2\. Beck, K. i in. Manifesto for Agile Software Development. 2001. Dostęp online: https://agilemanifesto.org [dostęp: 19.12.2026].
 ]
 #sub-heading("Model dystrybucji i płatności")
 #par(justify: false)[
-  1\. Stripe – Financial infrastructure for the internet. Stripe, Inc. Dostęp online: https://stripe.com/docs [dostęp: 05.12.2026]. \
+  1\. Stripe – Financial infrastructure for the internet. Stripe, Inc. Dostęp online: https://stripe.com/docs [dostęp: 19.12.2026]. \
   2\. Software as a Service (SaaS) – NIST Definition of Cloud Computing. National Institute of Standards and Technology, Special Publication 800-145, 2011.
 ]
 #sub-heading("Zarządzanie zadaniami i współpraca zespołowa")
 #par(justify: false)[
-  1\. Trello – A visual collaboration tool. Atlassian Corporation Pty Ltd. Dostęp online: https://trello.com/guide [dostęp: 05.12.2026].
+  1\. Trello – A visual collaboration tool. Atlassian Corporation Pty Ltd. Dostęp online: https://trello.com/guide [dostęp: 19.12.2026].
 ]
 
 #pagebreak()
@@ -612,9 +610,9 @@
   #text(weight: "bold")[Załączniki]
 ]
 #par[
-  Wersja końcowa raportu będzie zawierać aktualne zrzuty ekranu z platformy. Każdy kadr
-  dokumentuje wynik opisany w rozdziale 5, więc załączniki stanowią dowód, a nie dekorację.
-  Zrzuty wykonamy po zamrożeniu kodu, na danych demonstracyjnych i w języku polskim.
+  Załączniki zawierają aktualne zrzuty ekranu z platformy. Każdy kadr dokumentuje wynik
+  opisany w rozdziale 5, więc załączniki stanowią dowód, a nie dekorację. Zrzuty wykonano po
+  zamrożeniu kodu, na danych demonstracyjnych i w języku polskim.
 ]
 
 #block[

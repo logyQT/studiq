@@ -1,4 +1,4 @@
-import { chatModel } from '@studiq/server/ai/model';
+import { resolveChatModel } from '@studiq/server/ai/model';
 import { estimatePlainTextTokens } from '@studiq/server/ai/token-budget';
 import {
   admitNestedCall,
@@ -123,7 +123,7 @@ export const evaluateQualityTool = tool({
     let usage: NestedUsage | undefined;
     try {
       const result = await generateText({
-        model: chatModel,
+        model: resolveChatModel(),
         system: EVALUATE_ANSWER_PROMPT,
         prompt,
         maxOutputTokens: grant.maxOutputTokens,

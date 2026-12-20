@@ -195,7 +195,8 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
   const supabase = createServiceClient();
   const { data, error } = await supabase.rpc('read_ai_usage_windows', {
     p_actor: ctx.userId,
-    p_org_id: ctx.activeOrgId,
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- CLI 3.6 types every required RPC argument non-null; Postgres accepts null for the personal scope
+    p_org_id: ctx.activeOrgId as string,
     p_livemode: getPaymentGateway().livemode,
     p_limit: limit,
   });
@@ -264,7 +265,8 @@ export async function trackTokenUsage(
 
   const { data, error } = await supabase.rpc('reserve_ai_tokens', {
     p_actor: ctx.userId,
-    p_org_id: ctx.activeOrgId,
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- CLI 3.6 types every required RPC argument non-null; Postgres accepts null for the personal scope
+    p_org_id: ctx.activeOrgId as string,
     p_input_tokens: inputTokens,
     p_output_tokens: outputTokens,
     p_limit: limit,
@@ -350,7 +352,8 @@ export async function reserveAiBudget(
   const supabase = createServiceClient();
   const { data, error } = await supabase.rpc('reserve_ai_budget', {
     p_actor: ctx.userId,
-    p_org_id: ctx.activeOrgId,
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- CLI 3.6 types every required RPC argument non-null; Postgres accepts null for the personal scope
+    p_org_id: ctx.activeOrgId as string,
     p_livemode: getPaymentGateway().livemode,
     p_limit: limit,
     p_prompt_tokens: promptTokens,

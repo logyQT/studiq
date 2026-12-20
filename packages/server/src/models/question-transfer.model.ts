@@ -2,6 +2,7 @@ import {
   EXPLANATION_MAX_LENGTH,
   MODEL_ANSWER_MAX_LENGTH,
   questionTextIssues,
+  questionTransferAnswerIssues,
 } from '@studiq/server/lib/question-explanation';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
@@ -59,19 +60,9 @@ export const TransferQuestionSchema = z
       .default([]),
   })
   .superRefine((question, ctx) => {
-    const correct = question.answers.filter((answer) => answer.isCorrect).length;
-    const fail = () =>
-      ctx.addIssue({
-        code: 'custom',
-        message: ValidationErrorCode.INVALID_INPUT,
-        path: ['answers'],
-      });
-
-    // Same rules the question form enforces: a choice question has options with a right one,
-    // true / false has exactly the two options with exactly one right, open has no options.
-    if (question.type === 'mcq' && (question.answers.length < 2 || correct < 1)) fail();
-    if (question.type === 'true_false' && (question.answers.length !== 2 || correct !== 1)) fail();
-    if (question.type === 'open' && question.answers.length > 0) fail();
+    for (const issue of questionTransferAnswerIssues(question.type, question.answers)) {
+      ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+    }
 
     // R16/R17 through the same validator the authoring form and the question API use: an import
     // is a create, so it cannot land an item the form would refuse.

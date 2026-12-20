@@ -3518,6 +3518,87 @@ describe('TeacherAssignmentService', () => {
       }
     });
 
+    const spellingSnapshot = {
+      id: 'q-spell',
+      content: 'dom',
+      type: 'spelling',
+      question_answers: [
+        { id: 'o-1', content: 'house', order_index: 0, match_group: null, match_side: null },
+        { id: 'o-2', content: 'home', order_index: 1, match_group: null, match_side: null },
+      ],
+    };
+    const choiceSnapshot = {
+      id: 'q-mcq',
+      content: 'Stolica?',
+      type: 'mcq',
+      question_answers: [
+        { id: 'o-3', content: 'Warszawa', order_index: 0, match_group: null, match_side: null },
+        { id: 'o-4', content: 'Kraków', order_index: 1, match_group: null, match_side: null },
+      ],
+    };
+
+    it('redacts accepted spellings from a started assignment take payload and keeps choice options', async () => {
+      linkRows.rows = [
+        {
+          question_id: 'q-spell',
+          order_index: 0,
+          points: 1,
+          taught_item: false,
+          snapshot: spellingSnapshot,
+          snapshot_version: 1,
+        },
+        {
+          question_id: 'q-mcq',
+          order_index: 1,
+          points: 1,
+          taught_item: false,
+          snapshot: choiceSnapshot,
+          snapshot_version: 1,
+        },
+      ];
+      mock.from
+        .mockReturnValueOnce(chain(assignment))
+        .mockReturnValueOnce(chain([]))
+        .mockReturnValueOnce(chain({ id: 'attempt-1' }))
+        .mockReturnValue(chain(null));
+
+      const result = await service.startAttempt(assignmentId, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        const payload = asJson<{
+          questions: Array<{ id: string; question_answers: unknown[] }>;
+        }>(result.data);
+        expect(payload.questions.find((q) => q.id === 'q-spell')?.question_answers).toEqual([]);
+        expect(payload.questions.find((q) => q.id === 'q-mcq')?.question_answers).toHaveLength(2);
+      }
+    });
+
+    it('redacts accepted spellings from a continued assignment attempt payload', async () => {
+      resumedQuestions.rows = [spellingSnapshot, choiceSnapshot];
+      mock.from.mockReturnValueOnce(chain(assignment)).mockReturnValueOnce(
+        chain([
+          {
+            id: 'attempt-open',
+            assignment_id: assignmentId,
+            user_id: userId,
+            completed_at: null,
+          },
+        ]),
+      );
+
+      const result = await service.startAttempt(assignmentId, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        const payload = asJson<{
+          questions: Array<{ id: string; question_answers: unknown[] }>;
+        }>(result.data);
+        expect(payload.questions.find((q) => q.id === 'q-spell')?.question_answers).toEqual([]);
+        expect(payload.questions.find((q) => q.id === 'q-mcq')?.question_answers).toHaveLength(2);
+      }
+    });
+
     it('starts an attempt for a student targeted through a group', async () => {
       mock.from
         .mockReturnValueOnce(

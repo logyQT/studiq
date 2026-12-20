@@ -6,17 +6,25 @@ import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, type AccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
+  acceptedAnswersOf,
   canReadQuestionKey,
   carriesAnswerKey,
   readQuestionKeys,
+  type QuestionKey,
   type QuestionKeyResource,
   withAnswerKey,
+  withSpellingOptionContents,
 } from '@studiq/server/lib/question-keys';
 import { copiedContent, copiedOptions, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
-import { questionTextIssues } from '@studiq/server/lib/question-explanation';
+import {
+  batchCopyQuestions,
+  batchDeleteQuestions,
+  batchQuestionTopics,
+} from '@studiq/server/lib/question-batch';
+import { questionAnswerIssues, questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
@@ -35,8 +43,15 @@ import type {
   StudyRevealInput,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
+import type {
+  QuestionBatchCopyInput,
+  QuestionBatchCopyResult,
+  QuestionBatchDeleteInput,
+  QuestionBatchResult,
+  QuestionBatchTopicsInput,
+} from '@studiq/server/models/question-batch.model';
 import { limitsResolver } from '@studiq/server/services/limits';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 /** How many ledger rows one staff read returns; the count stays exact. */
@@ -54,10 +69,27 @@ export type QuestionWithAnswers = Omit<
   'search_vector'
 > & {
   question_answers: Array<
-    Omit<Database['public']['Tables']['question_options']['Row'], 'question_id'>
+    Omit<Database['public']['Tables']['question_options']['Row'], 'question_id' | 'spelling_answer'>
   >;
   topics: Array<{ id: string; name: string }>;
 };
+
+/** The reader projection `QUESTION_SELECT` returns before the topics flattening. */
+type ReadableQuestionSelectRow = Database['public']['Tables']['questions']['Row'] & {
+  question_answers: Array<
+    Pick<
+      Database['public']['Tables']['question_options']['Row'],
+      'id' | 'content' | 'order_index' | 'match_group' | 'match_side'
+    >
+  >;
+  question_topic_assignments: QuestionTopicLink[] | null;
+};
+
+/** The fields the reveal path needs from the readable row. */
+type RevealReadableQuestion = Pick<
+  Database['public']['Tables']['questions']['Row'],
+  'id' | 'type' | 'created_by' | 'organization_id'
+>;
 
 /**
  * Flattens the assignment embed into the `topics` array the client renders.
@@ -98,14 +130,24 @@ const QUESTION_SELECT_BY_TOPIC =
  * other row is returned untouched, so a reader payload carries no `is_correct` and no
  * `explanation` at all (absent, not null) — R4.
  */
-async function withKeys<
-  T extends { id: string; question_answers: readonly { id: string }[] } & QuestionKeyResource,
->(rows: T[], ctx: RequestContext): Promise<T[]> {
+async function withKeys(
+  rows: Array<
+    {
+      id: string;
+      type?: string | null;
+      question_answers: readonly { id: string }[];
+    } & QuestionKeyResource
+  >,
+  ctx: RequestContext,
+): Promise<unknown[]> {
   const keyedIds = new Set(rows.filter((row) => canReadQuestionKey(ctx, row)).map((row) => row.id));
-  if (keyedIds.size === 0) return rows;
-
-  const keys = await readQuestionKeys([...keyedIds]);
-  return rows.map((row) => (keyedIds.has(row.id) ? withAnswerKey(row, keys.get(row.id)) : row));
+  const keys =
+    keyedIds.size > 0 ? await readQuestionKeys([...keyedIds]) : new Map<string, QuestionKey>();
+  return rows.map((row) => {
+    if (keyedIds.has(row.id)) return withAnswerKey(row, keys.get(row.id));
+    // A spelling item's options are its accepted answers; only the key reader may see them.
+    return row.type === 'spelling' ? { ...row, question_answers: [] } : row;
+  });
 }
 
 /**
@@ -163,11 +205,13 @@ export class QuestionService {
     if (qError) return toDbFailure(qError);
 
     if (data.answers.length > 0) {
+      const isSpelling = data.type === 'spelling';
       const answersToInsert = data.answers.map((a) => ({
         question_id: question.id,
-        content: a.content,
-        is_correct: a.isCorrect,
+        content: isSpelling ? '' : a.content,
+        is_correct: isSpelling ? true : a.isCorrect,
         order_index: a.orderIndex,
+        ...(isSpelling ? { spelling_answer: a.content } : {}),
       }));
 
       const { error: aError } = await supabase.from('question_options').insert(answersToInsert);
@@ -295,38 +339,26 @@ export class QuestionService {
 
     const rows = dbRows(data);
     const keys = await readQuestionKeys(rows.map((row) => row.id));
-    const questions: QuestionWithAnswers[] = rows.map((row) => {
-      const key = keys.get(row.id);
-      const question = withTopics(row);
-      return {
-        ...question,
-        explanation: key?.explanation ?? null,
-        model_answer: key?.modelAnswer ?? null,
-        question_answers: question.question_answers.map((option) => ({
-          ...option,
-          is_correct: key?.correctOptionIds.includes(option.id) ?? false,
-        })),
-      };
-    });
+    const questions: QuestionWithAnswers[] = rows.map((row) =>
+      withAnswerKey(withTopics(row), keys.get(row.id)),
+    );
     return success({ questions, total: count ?? rows.length });
   }
 
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
-    const supabase = await this.clientFactory();
+    const question = await this.loadReadableQuestion<ReadableQuestionSelectRow>(
+      id,
+      ctx,
+      (supabase, filter) =>
+        applyAccessFilter(
+          supabase.from('questions').select(QUESTION_SELECT).eq('id', id).neq('status', 'deleted'),
+          filter,
+        ).maybeSingle(),
+      () => failure('NOT_FOUND'),
+    );
+    if (isFailure(question)) return question;
 
-    const sealed = await this.refuseSealed(id, ctx);
-    if (sealed) return sealed;
-
-    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
-    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
-
-    const { data: question, error } = await applyAccessFilter(
-      supabase.from('questions').select(QUESTION_SELECT).eq('id', id).neq('status', 'deleted'),
-      filter,
-    ).maybeSingle();
-    if (error || !question) return failure('NOT_FOUND');
-
-    const [item] = await withKeys([withTopics(question)], ctx);
+    const [item] = await withKeys([withTopics(question.data)], ctx);
     return success(item);
   }
 
@@ -334,37 +366,41 @@ export class QuestionService {
    * The study sheet's reveal (#1175, R8): the explanation of a choice item, the model answer of an
    * open item, and — only when asked for — the correct option ids.
    *
-   * The item is loaded through the caller's own client first, so RLS decides what is readable and
-   * the service-role key reader only ever sees an id that read already proved. A sealed item
-   * answers `404` exactly like a missing one (R14/R19): the refusal must not tell a learner that
-   * the item is on their assessment.
+   * The item is loaded through the caller's readable scope, the same one `getById` applies, so
+   * the service-role key reader only ever sees an id the caller may read. A sealed item answers
+   * `404` exactly like a missing one (R14/R19), before any key read: the refusal must not tell a
+   * learner that the item is on their assessment.
    */
   async studyReveal(
     id: string,
     input: StudyRevealInput,
     ctx: RequestContext,
   ): Promise<ServiceResult<StudyReveal>> {
-    const supabase = await this.clientFactory();
+    const question = await this.loadReadableQuestion<RevealReadableQuestion>(
+      id,
+      ctx,
+      (supabase, filter) =>
+        applyAccessFilter(
+          supabase
+            .from('questions')
+            .select('id, type, created_by, organization_id')
+            .eq('id', id)
+            .neq('status', 'deleted'),
+          filter,
+        ).maybeSingle(),
+      (error) => toDbFailure(error),
+    );
+    if (isFailure(question)) return question;
 
-    const { data: question, error } = await supabase
-      .from('questions')
-      .select('id, type, created_by, organization_id')
-      .eq('id', id)
-      .neq('status', 'deleted')
-      .maybeSingle();
-    if (error) return toDbFailure(error);
-    if (!question) return failure('NOT_FOUND');
-
-    const seal = await sealFor(ctx);
-    if (isFailure(seal)) return seal;
-    if (seal.data.ids.has(question.id)) return failure('NOT_FOUND');
-
-    const key = (await readQuestionKeys([question.id])).get(question.id);
+    const loaded = question.data;
+    const key = (await readQuestionKeys([loaded.id])).get(loaded.id);
     const reveal: StudyReveal = {
-      type: question.type,
+      type: loaded.type,
       explanation: key?.explanation ?? null,
       modelAnswer: key?.modelAnswer ?? null,
       correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
+      acceptedAnswers:
+        loaded.type === 'spelling' && input.includeKey === true ? acceptedAnswersOf(key) : [],
     };
 
     // R8: the event stands for a key render, not for opening a sheet. Only what this response
@@ -376,9 +412,10 @@ export class QuestionService {
       explanation: reveal.explanation,
       modelAnswer: reveal.modelAnswer,
       correctOptionIds: reveal.correctOptionIds,
+      acceptedAnswers: reveal.acceptedAnswers,
     });
-    if (rendersKey && !canReadQuestionKey(ctx, question)) {
-      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });
+    if (rendersKey && !canReadQuestionKey(ctx, loaded)) {
+      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [loaded.id] });
       if (isFailure(exposure)) return exposure;
     }
 
@@ -510,20 +547,29 @@ export class QuestionService {
     if (isFailure(current)) return current;
 
     const type = data.type ?? current.data.type;
-    const issues = questionTextIssues({
-      type,
-      explanation: data.explanation !== undefined ? data.explanation : current.data.explanation,
-      // A stored model answer is judged against the key reader's copy when the patch omits it,
-      // otherwise renaming an open item would demand its answer back. `loadTextState` proved the
-      // caller authors this item, which is what makes that service-role read safe.
-      modelAnswer:
-        data.modelAnswer !== undefined
-          ? data.modelAnswer
-          : type === 'open'
-            ? current.data.modelAnswer
-            : undefined,
-      options: data.answers ? data.answers.map((answer) => answer.content) : current.data.options,
-    });
+    const mergedAnswers = data.answers
+      ? data.answers.map((answer) => ({
+          content: answer.content,
+          isCorrect: answer.isCorrect,
+        }))
+      : current.data.answers;
+    const issues = [
+      ...questionTextIssues({
+        type,
+        explanation: data.explanation !== undefined ? data.explanation : current.data.explanation,
+        // A stored model answer is judged against the key reader's copy when the patch omits it,
+        // otherwise renaming an open item would demand its answer back. `loadTextState` proved the
+        // caller authors this item, which is what makes that service-role read safe.
+        modelAnswer:
+          data.modelAnswer !== undefined
+            ? data.modelAnswer
+            : type === 'open'
+              ? current.data.modelAnswer
+              : undefined,
+        options: data.answers ? data.answers.map((answer) => answer.content) : current.data.options,
+      }),
+      ...questionAnswerIssues(type, mergedAnswers),
+    ];
     if (issues.length > 0) return failure('UNPROCESSABLE_ENTITY', issues);
 
     const refused = await assertTopicsLinkable(supabase, data.topicIds ?? [], ctx, {
@@ -573,9 +619,10 @@ export class QuestionService {
       const { error: optionsError } = await supabase.rpc('replace_question_options', {
         p_question_id: id,
         p_options: data.answers.map((a) => ({
-          content: a.content,
-          is_correct: a.isCorrect,
+          content: type === 'spelling' ? '' : a.content,
+          is_correct: type === 'spelling' ? true : a.isCorrect,
           order_index: a.orderIndex,
+          ...(type === 'spelling' ? { spelling_answer: a.content } : {}),
         })),
       });
       if (optionsError) return toDbFailure(optionsError);
@@ -676,6 +723,10 @@ export class QuestionService {
     const readable = await readableTopicIds(supabase, topicIds, ctx);
     if (isFailure(readable)) return readable;
 
+    const copyOptions = copiedOptions(
+      withSpellingOptionContents(source.type, dbRows(source.question_answers), key),
+      key.correctOptionIds,
+    );
     const { data: copyId, error: copyError } = await supabase.rpc('create_question_with_options', {
       p_question: {
         type: source.type,
@@ -686,7 +737,14 @@ export class QuestionService {
         visibility: source.visibility,
         bank_id: source.bank_id,
       },
-      p_options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
+      p_options:
+        source.type === 'spelling'
+          ? copyOptions.map((option) => ({
+              ...option,
+              content: '',
+              spelling_answer: option.content,
+            }))
+          : copyOptions,
       p_topic_ids: topicIds.filter((topicId) => readable.data.has(topicId)),
     });
     if (copyError) return toDbFailure(copyError);
@@ -722,6 +780,28 @@ export class QuestionService {
     return success(undefined);
   }
 
+  async batchDelete(
+    input: QuestionBatchDeleteInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchDeleteQuestions(await this.clientFactory(), input, ctx);
+  }
+
+  async batchTopics(
+    input: QuestionBatchTopicsInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchQuestionTopics(await this.clientFactory(), input, ctx);
+  }
+
+  async batchCopy(
+    input: QuestionBatchCopyInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchCopyResult>> {
+    const supabase = await this.clientFactory();
+    return batchCopyQuestions(supabase, input, ctx, await countOwned(supabase, ctx, 'questions'));
+  }
+
   /**
    * The author's stored item, in the shape the authoring rules judge: type, explanation and option
    * texts. Scoped to the caller exactly like the write, so a foreign item is `FORBIDDEN` here and
@@ -741,6 +821,7 @@ export class QuestionService {
       explanation: string | null;
       modelAnswer: string | null;
       options: string[];
+      answers: Array<{ content: string; isCorrect: boolean }>;
     }>
   > {
     let query = supabase
@@ -757,11 +838,23 @@ export class QuestionService {
     if (!data) return failure('FORBIDDEN');
 
     const key = (await readQuestionKeys([id])).get(id);
+    const correct = new Set(key ? key.correctOptionIds : []);
+    const storedOptions = dbRows(data.question_answers).map((option) => ({
+      ...option,
+      content: option.content,
+      order_index: option.order_index,
+      isCorrect: correct.has(option.id),
+    }));
+    const resolvedOptions = withSpellingOptionContents(data.type, storedOptions, key);
     return success({
       type: data.type,
       explanation: key?.explanation ?? null,
       modelAnswer: key?.modelAnswer ?? null,
-      options: dbRows(data.question_answers).map((option) => option.content),
+      options: resolvedOptions.map((option) => option.content),
+      answers: resolvedOptions.map((option) => ({
+        content: option.content,
+        isCorrect: option.isCorrect,
+      })),
     });
   }
 
@@ -776,6 +869,45 @@ export class QuestionService {
     const seal = await sealFor(ctx);
     if (isFailure(seal)) return seal;
     return seal.data.ids.has(id) ? failure('NOT_FOUND') : null;
+  }
+
+  /**
+   * The readable scope of one question for this caller: a sealed item refuses before the query,
+   * and an unreadable or foreign-org item answers `NOT_FOUND` through the same scope as getById.
+   */
+  private async readableQuestionFilter(
+    id: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<AccessFilter>> {
+    const sealed = await this.refuseSealed(id, ctx);
+    if (sealed) return sealed;
+    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
+    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
+    return success(filter);
+  }
+
+  /**
+   * Loads one readable question through the caller's scope. `mapError` keeps each caller's
+   * existing database-error contract; a missing or refused row always answers `NOT_FOUND`.
+   */
+  private async loadReadableQuestion<T>(
+    id: string,
+    ctx: RequestContext,
+    load: (
+      supabase: SupabaseClient<Database>,
+      filter: AccessFilter,
+    ) => PromiseLike<{ data: T | null; error: PostgrestError | null }>,
+    mapError: (error: PostgrestError) => ServiceResult<never>,
+  ): Promise<ServiceResult<T>> {
+    const supabase = await this.clientFactory();
+
+    const filter = await this.readableQuestionFilter(id, ctx);
+    if (isFailure(filter)) return filter;
+
+    const { data, error } = await load(supabase, filter.data);
+    if (error) return mapError(error);
+    if (!data) return failure('NOT_FOUND');
+    return success(data as T);
   }
 }
 export const questionService = wrapService(new QuestionService(createClient), 'question.service');

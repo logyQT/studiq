@@ -33,8 +33,8 @@ import { tenantId } from '#test/helpers/tenant-seed';
  *   - `O1S1`   — the student's own personal deck.
  *
  * Acceptance points (walked on the shared app before writing the test):
- * 1. „Wszystkie” lists exactly `O1G1T1` (with the `O1G1` badge) and `O1S1`,
- *    never `O1G2T2`; the counter says „2 talie”.
+ * 1. „Wszystkie” lists exactly `O1G1T1` (with the `O1G1` shared-group avatar) and
+ *    `O1S1`, never `O1G2T2`.
  * 2. „Moje” narrows the list to the student's own `O1S1`.
  * 3. „Moje grupy” selects the student's groups, narrowing the list to the deck
  *    shared with that group; clearing the selection returns to „Dowolna grupa”
@@ -85,8 +85,6 @@ const COPY = {
   filters: 'Filtry',
   ownerMine: 'Moje',
   groups: 'Grupy',
-  twoDecks: '2 talie',
-  oneDeck: '1 talia',
   retiredGroupScope: 'Udostępnione',
   retiredSharedScope: 'Udostępnione',
 } as const;
@@ -254,7 +252,6 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
     expect(response?.status(), 'GET /app/flashcards').toBe(200);
     await expect(page).toHaveURL(/\/app\/flashcards$/);
 
-    await expect(page.getByText(COPY.twoDecks, { exact: true })).toBeVisible();
     await expect(deckCard(page, GROUP_DECK), 'the group deck is listed').toHaveCount(1);
     await expect(deckCard(page, PERSONAL_DECK), 'the personal deck is listed').toHaveCount(1);
     // O1G2T2 belongs to a group the student is not in: invisible, not merely filtered.
@@ -263,14 +260,14 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
       'the other group deck is not rendered',
     ).toHaveCount(0);
 
-    // The group deck carries its group badge; the personal deck carries none.
+    // The group deck carries its read-only shared-group avatar; the personal one does not.
     await expect(
-      deckCard(page, GROUP_DECK).locator('[data-slot="badge"]:visible', { hasText: GROUP_G1 }),
-      'O1G1 badge on the group deck',
+      deckCard(page, GROUP_DECK).getByRole('img', { name: `Udostępniono grupie ${GROUP_G1}` }),
+      'O1G1 avatar on the group deck',
     ).toHaveCount(1);
     await expect(
-      deckCard(page, PERSONAL_DECK).locator('[data-slot="badge"]:visible', { hasText: GROUP_G1 }),
-      'no group badge on the personal deck',
+      deckCard(page, PERSONAL_DECK).getByRole('img', { name: `Udostępniono grupie ${GROUP_G1}` }),
+      'no group avatar on the personal deck',
     ).toHaveCount(0);
 
     // ── Step 2: „Moje” on, then off ─────────────────────────────────────────
@@ -285,7 +282,6 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
     await closeFilterPopover(page);
 
     await expect(filtersButton(page)).toContainText(COPY.ownerMine);
-    await expect(page.getByText(COPY.oneDeck, { exact: true })).toBeVisible();
     await expect(deckCard(page, PERSONAL_DECK), '„Moje” keeps the personal deck').toHaveCount(1);
     await expect(deckCard(page, GROUP_DECK), '„Moje” drops the teacher’s group deck').toHaveCount(
       0,
@@ -295,7 +291,6 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
     await filtersButton(page).click();
     await filterRow(page, COPY.ownerMine).click();
     await closeFilterPopover(page);
-    await expect(page.getByText(COPY.twoDecks, { exact: true })).toBeVisible();
 
     await filtersButton(page).click();
     const groupsRow = filterRow(page, COPY.groups);
@@ -312,7 +307,6 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
     await closeFilterPopover(page);
 
     await expect(filtersButton(page)).toContainText(COPY.groups);
-    await expect(page.getByText(COPY.oneDeck, { exact: true })).toBeVisible();
     await expect(deckCard(page, GROUP_DECK), 'the group filter keeps the shared deck').toHaveCount(
       1,
     );
@@ -327,7 +321,6 @@ test.describe('STU-14 @area:STU @prio:P2 deck list filters', () => {
     await groupsRow.click();
     await closeFilterPopover(page);
     await expect(filtersButton(page)).toContainText(COPY.filters);
-    await expect(page.getByText(COPY.twoDecks, { exact: true })).toBeVisible();
     await expect(deckCard(page, GROUP_DECK)).toHaveCount(1);
     await expect(deckCard(page, PERSONAL_DECK)).toHaveCount(1);
 

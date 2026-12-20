@@ -112,7 +112,7 @@ export class AuthService {
    * e-mail address has been proven (the activation callback). Best-effort by
    * design: a dead invitation, a demoted inviter or a full organization must
    * never block activation or login — the invitation simply stays pending and
-   * can still be accepted later via `/app/join`. Never throws.
+   * can still be accepted later through the `/setup` join step. Never throws.
    */
   async claimInvitation(
     user: Pick<User, 'id' | 'user_metadata'>,

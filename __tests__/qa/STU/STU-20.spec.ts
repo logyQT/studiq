@@ -22,6 +22,7 @@ const CASE = 'STU-20';
 const IMPORT_URL = '**/api/v1/flashcards/import/csv';
 
 const COPY = {
+  collectionActions: 'Akcje kolekcji: Fiszki',
   importAction: 'Importuj',
   dropzone: 'Upuść plik CSV tutaj lub kliknij, aby przeglądać',
   parseError: 'Nie udało się sparsować pliku CSV',
@@ -69,7 +70,8 @@ const csvFile = (name: string, text: string, mimeType = 'text/csv') => ({
 async function openImportDialog(page: Page): Promise<Locator> {
   await loginAs(page, loadTenant(CASE), 'student', { locale: 'pl', waitFor: /\/app(\/|$)/ });
   await page.goto('/app/flashcards');
-  await page.getByRole('button', { name: COPY.importAction, exact: true }).click();
+  await page.getByRole('button', { name: COPY.collectionActions, exact: true }).click();
+  await page.getByRole('menuitem', { name: COPY.importAction, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(COPY.dropzone, { exact: true })).toBeVisible();
   return dialog;

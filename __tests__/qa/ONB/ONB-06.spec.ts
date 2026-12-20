@@ -8,8 +8,8 @@ import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
 
 /**
  * ONB-06 — student joins a class with an invite code. The standalone switcher
- * opens `/setup?intent=join` (slice 7); the direct `/app/join` route stays and
- * the invalid/expired-code path still reads it until slice 8 deletes it.
+ * opens `/setup?intent=join`; the same shell renders the join form, its preview
+ * and its invalid/expired-code refusals inline.
  *
  * Prerequisite (reconciled with the tenant seeder): a student with **no
  * organization** — the manual seed's „Student3” — and a fresh `member`
@@ -76,19 +76,18 @@ function caseEmails(): Set<string> {
 /** Polish copy quoted by the case; the default suite locale. */
 const COPY = {
   joinTitle: 'Dołącz do klasy',
-  fieldLabel: 'Kod zaproszenia',
   setupFieldLabel: 'Kod lub link zaproszenia',
   setupNext: 'Dalej',
   submit: 'Dołącz',
   doneTitle: 'Gotowe. Miłej pracy.',
   doneButton: 'Przejdź do nauki',
-  invalid: 'Nieprawidłowy lub wygasły kod zaproszenia',
+  setupInvalid: 'Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.',
+  setupAlreadyUsed: 'To zaproszenie zostało już użyte albo wygasło. Poproś o nowy link.',
   standalone: 'StudiQ',
   personal: 'Osobiste',
   spaces: 'Przestrzenie',
 } as const;
 
-const ACCEPT_PATH = '/api/v1/organization/invites/accept';
 const INVITES_PATH = '/api/v1/organization/invites';
 const MEMBERS_PATH = '/api/v1/organization/members';
 
@@ -189,20 +188,6 @@ async function currentOrgs(page: Page): Promise<OrgMembership[]> {
 
 function orgSwitcher(page: Page) {
   return page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]').first();
-}
-
-/** Sonner renders every toast inside this persistent list. */
-function notifications(page: Page) {
-  return page.locator('[data-sonner-toaster]');
-}
-
-/** The inline, persistent twin of the toast (the toast alone is transient). */
-function fieldError(page: Page) {
-  return page.locator('#token-error');
-}
-
-function isAcceptRequest(response: { url(): string; request(): { method(): string } }): boolean {
-  return response.url().includes(ACCEPT_PATH) && response.request().method() === 'POST';
 }
 
 test.beforeEach(async () => {
@@ -353,38 +338,51 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
     await loginAs(page, TENANT, 'invitee2', { locale: 'pl', activeOrgId: null });
     expect(await currentOrgs(page)).toEqual([]);
 
-    // 3. Repeat with a bad code — reached directly, as the case allows.
-    await page.goto('/app/join');
-    await expect(page.locator('main [data-slot="card-title"]')).toHaveText(COPY.joinTitle);
-    const field = page.getByLabel(COPY.fieldLabel);
-    const submit = page.getByRole('button', { name: COPY.submit, exact: true });
+    // 3. Repeat with a bad code through the setup join form the switcher opens.
+    await page.goto('/app');
+    await orgSwitcher(page).click();
+    await page.getByRole('menuitem', { name: COPY.joinTitle }).click();
+    await expect(page).toHaveURL(/\/setup\?intent=join$/);
+    await page.getByRole('button', { name: COPY.setupNext, exact: true }).click();
 
+    const field = page.locator('#setup-invite-code');
+    await expect(page.getByText(COPY.setupFieldLabel, { exact: true })).toBeVisible();
+
+    const invalidPreview = page.waitForResponse(
+      (res) => res.url().includes(`${INVITES_PATH}?token=abc`) && res.request().method() === 'GET',
+    );
     await field.fill('abc');
-    const [invalidResponse] = await Promise.all([
-      page.waitForResponse(isAcceptRequest),
-      submit.click(),
-    ]);
-    expect(invalidResponse.status(), 'unknown code').toBe(404);
-    await expect(notifications(page)).toContainText(COPY.invalid);
-    await expect(fieldError(page)).toHaveText(COPY.invalid);
+    expect((await invalidPreview).status(), 'unknown code preview').toBe(404);
+    await expect(page.locator('#setup-invite-error')).toHaveText(COPY.setupInvalid);
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(field).toHaveValue('abc');
+    await expect(page.locator('#setup-invite-valid')).toHaveCount(0);
 
-    // The expired code is the same user-visible failure: a code that is no longer
-    // live. Reload first so the two attempts each start from a clean toast stack.
+    // The expired code is its own persisted refusal: the preview answers 410 and
+    // the form says the code was already used or expired.
     expect(await currentOrgs(page)).toEqual([]);
-    await page.goto('/app/join');
-    await field.fill(expiredInvite.token);
-    // Editing clears the previous inline error before the next attempt.
-    await expect(fieldError(page)).toHaveCount(0);
-    const [expiredResponse] = await Promise.all([
-      page.waitForResponse(isAcceptRequest),
-      submit.click(),
-    ]);
-    expect(expiredResponse.status(), 'expired code').toBe(410);
-    await expect(notifications(page)).toContainText(COPY.invalid);
-    await expect(fieldError(page)).toHaveText(COPY.invalid);
+    await page.goto('/setup?intent=join');
+    await page.getByRole('button', { name: COPY.setupNext, exact: true }).click();
+    const expiredField = page.locator('#setup-invite-code');
+    const expiredPreview = page.waitForResponse(
+      (res) =>
+        res.url().includes(`${INVITES_PATH}?token=${expiredInvite.token}`) &&
+        res.request().method() === 'GET',
+    );
+    await expiredField.fill(expiredInvite.token);
+    expect((await expiredPreview).status(), 'expired code preview').toBe(410);
+    await expect(page.locator('#setup-invite-error')).toHaveText(COPY.setupAlreadyUsed);
+    await expect(expiredField).toHaveAttribute('aria-invalid', 'true');
+    await expect(expiredField).toHaveValue(expiredInvite.token);
+    await expect(page.getByRole('button', { name: COPY.submit, exact: true })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
 
     // No membership was created and the student is still standalone.
     expect(await currentOrgs(page)).toEqual([]);
+    await page.goto('/app');
+    await expect(page).toHaveURL(/\/app$/);
     await expect(orgSwitcher(page)).toContainText(COPY.standalone);
     await orgSwitcher(page).click();
     await expect(page.getByRole('menu')).toContainText(COPY.spaces);

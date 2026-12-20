@@ -32,12 +32,12 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
-import { SelectAllRow } from '@/components/shared/select-all-row';
+import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useMarkSharedDeck } from '@/hooks/use-class-steps';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
-import { useEntitlement } from '@/hooks/use-entitlement';
+import { useAiAccess } from '@/hooks/use-ai-access';
 import { useOrgs } from '@/hooks/use-orgs';
 import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
@@ -45,11 +45,7 @@ import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
-import {
-  observeBackToTop,
-  observeBarGeometry,
-  resolveScrollContainer,
-} from '@/lib/scroll-container';
+import { observeBackToTop, resolveScrollContainer } from '@/lib/scroll-container';
 import type { ScrollContainer } from '@/lib/scroll-container';
 import {
   DECK_NEW_CARD_KEY,
@@ -110,7 +106,7 @@ export function DeckDetailScreen({
   const queryClient = useQueryClient();
   const permission = usePermission();
   const tErr = useTranslations('Errors');
-  const entitlement = useEntitlement();
+  const hasAiAccess = useAiAccess();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const deckDetailKey = flashcardKeys.decks.detail(deckId, activeOrg?.id ?? null);
   const { user } = useAuth();
@@ -301,7 +297,6 @@ export function DeckDetailScreen({
   const selection = useSelection();
   const [importOpen, setImportOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [barStyle, setBarStyle] = useState<React.CSSProperties>({});
   const scrollContainerRef = useRef<ScrollContainer | null>(null);
 
   const [d, setD] = useState<DialogsState>({
@@ -578,19 +573,6 @@ export function DeckDetailScreen({
   }, []);
 
   useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return undefined;
-    const geometry = observeBarGeometry(el, setBarStyle);
-    // The window event is the fallback for a box change the observer cannot
-    // see; it costs one measure per resize and keeps the old behaviour.
-    window.addEventListener('resize', geometry.measure);
-    return () => {
-      window.removeEventListener('resize', geometry.measure);
-      geometry.stop();
-    };
-  }, []);
-
-  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // The same guard as the global and session handlers: the key belongs to the user's typing,
       // to a widget behind a modifier, or to an open dialog. `?` opens the shortcuts list, and `n`
@@ -669,7 +651,7 @@ export function DeckDetailScreen({
                   </ActionMenuItem>
                 )}
                 {deckAgentAction({
-                  canGenerate: entitlement('ai.chat'),
+                  canGenerate: hasAiAccess,
                   canUpdateDeck,
                   canCreateCard: permission('flashcard.create', { createdBy: user?.id }),
                   isPhone,
@@ -818,16 +800,6 @@ export function DeckDetailScreen({
 
       <h3 className="text-lg font-semibold sm:hidden">{t('flashcards_section')}</h3>
 
-      {selection.isSelecting && flashcards.length > 0 && (
-        <SelectAllRow
-          t={t}
-          selectedCount={selection.selectedIds.size}
-          total={flashcards.length}
-          onSelectAll={() => selection.handleSelectAll(flashcards.map((fc) => fc.id))}
-          onDeselectAll={selection.handleDeselectAll}
-        />
-      )}
-
       <PageGrid
         isLoading={flashcardsLoading}
         skeleton={
@@ -921,116 +893,6 @@ export function DeckDetailScreen({
         ))}
       </PageGrid>
 
-      {(() => {
-        const selectedFlashcards = flashcards.filter((fc) => selection.selectedIds.has(fc.id));
-        const canBulkTopics =
-          selectedFlashcards.length > 0 &&
-          selectedFlashcards.every((fc) =>
-            permission('flashcard.update', {
-              createdBy: fc.created_by,
-              orgId: currentDeck?.organization_id,
-            }),
-          );
-        const canBulkDelete =
-          selectedFlashcards.length > 0 &&
-          selectedFlashcards.every((fc) =>
-            permission('flashcard.delete', {
-              createdBy: fc.created_by,
-              orgId: currentDeck?.organization_id,
-            }),
-          );
-        const canBulkMove =
-          permission('deck.update', {
-            createdBy: currentDeck?.created_by,
-            orgId: currentDeck?.organization_id,
-          }) &&
-          selectedFlashcards.every((fc) =>
-            permission('flashcard.update', {
-              createdBy: fc.created_by,
-              orgId: currentDeck?.organization_id,
-            }),
-          );
-        return (
-          <BulkActionBar
-            selectedCount={selection.selectedIds.size}
-            onClearSelection={selection.handleClearSelection}
-          >
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setD((prev) => ({
-                  ...prev,
-                  bulkCopyOpen: true,
-                  bulkCopyTargetDeckId: null,
-                  selectedIds: Array.from(selection.selectedIds),
-                }))
-              }
-            >
-              <Copy className="mr-1.5 h-4 w-4" /> {t('common_copy')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const ids = Array.from(selection.selectedIds).join(',');
-                window.open(`/api/v1/flashcards/export/csv?ids=${ids}`, '_blank');
-              }}
-            >
-              <Download className="mr-1.5 h-4 w-4" /> {t('common_export')}
-            </Button>
-            {canBulkTopics && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setD((prev) => ({
-                    ...prev,
-                    bulkTopicsOpen: true,
-                    bulkTopicIds: [],
-                    bulkTopicsOperation: 'set',
-                    selectedIds: Array.from(selection.selectedIds),
-                  }))
-                }
-              >
-                <Tags className="mr-1.5 h-4 w-4" /> {t('topics')}
-              </Button>
-            )}
-            {canBulkMove && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setD((prev) => ({
-                    ...prev,
-                    bulkMoveOpen: true,
-                    bulkMoveTargetDeckId: null,
-                    selectedIds: Array.from(selection.selectedIds),
-                  }))
-                }
-              >
-                <ArrowRight className="mr-1.5 h-4 w-4" /> {t('move')}
-              </Button>
-            )}
-            {canBulkDelete && (
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() =>
-                  setD((prev) => ({
-                    ...prev,
-                    bulkDeleteOpen: true,
-                    selectedIds: Array.from(selection.selectedIds),
-                  }))
-                }
-              >
-                <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
-              </Button>
-            )}
-          </BulkActionBar>
-        );
-      })()}
-
       <Suspense fallback={null}>
         <DeckDetailDialogs
           state={d}
@@ -1059,14 +921,129 @@ export function DeckDetailScreen({
 
       <DeleteConfirmDialog {...resetProgress.dialog} />
 
-      <ScrollBackToBar
-        chevronDirection="up"
-        barPosition="bottom"
-        visible={showBackToTop}
-        onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-        style={barStyle}
-        className="fixed bottom-0 z-50"
-      />
+      <ScrollportBottomBar>
+        <ScrollBackToBar
+          chevronDirection="up"
+          barPosition="bottom"
+          visible={showBackToTop}
+          onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+        />
+        {(() => {
+          const selectedFlashcards = flashcards.filter((fc) => selection.selectedIds.has(fc.id));
+          const canBulkTopics =
+            selectedFlashcards.length > 0 &&
+            selectedFlashcards.every((fc) =>
+              permission('flashcard.update', {
+                createdBy: fc.created_by,
+                orgId: currentDeck?.organization_id,
+              }),
+            );
+          const canBulkDelete =
+            selectedFlashcards.length > 0 &&
+            selectedFlashcards.every((fc) =>
+              permission('flashcard.delete', {
+                createdBy: fc.created_by,
+                orgId: currentDeck?.organization_id,
+              }),
+            );
+          const canBulkMove =
+            selectedFlashcards.length > 0 &&
+            permission('deck.update', {
+              createdBy: currentDeck?.created_by,
+              orgId: currentDeck?.organization_id,
+            }) &&
+            selectedFlashcards.every((fc) =>
+              permission('flashcard.update', {
+                createdBy: fc.created_by,
+                orgId: currentDeck?.organization_id,
+              }),
+            );
+          return (
+            <BulkActionBar
+              t={t}
+              active={selection.isSelecting && flashcards.length > 0}
+              selectedCount={selection.selectedIds.size}
+              total={flashcards.length}
+              onSelectAll={() => selection.handleSelectAll(flashcards.map((fc) => fc.id))}
+              onDeselectAll={selection.handleDeselectAll}
+              onClearSelection={selection.handleClearSelection}
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setD((prev) => ({
+                    ...prev,
+                    bulkCopyOpen: true,
+                    bulkCopyTargetDeckId: null,
+                    selectedIds: Array.from(selection.selectedIds),
+                  }))
+                }
+              >
+                <Copy className="mr-1.5 h-4 w-4" /> {t('common_copy')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const ids = Array.from(selection.selectedIds).join(',');
+                  window.open(`/api/v1/flashcards/export/csv?ids=${ids}`, '_blank');
+                }}
+              >
+                <Download className="mr-1.5 h-4 w-4" /> {t('common_export')}
+              </Button>
+              {canBulkTopics && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setD((prev) => ({
+                      ...prev,
+                      bulkTopicsOpen: true,
+                      bulkTopicIds: [],
+                      bulkTopicsOperation: 'set',
+                      selectedIds: Array.from(selection.selectedIds),
+                    }))
+                  }
+                >
+                  <Tags className="mr-1.5 h-4 w-4" /> {t('topics')}
+                </Button>
+              )}
+              {canBulkMove && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setD((prev) => ({
+                      ...prev,
+                      bulkMoveOpen: true,
+                      bulkMoveTargetDeckId: null,
+                      selectedIds: Array.from(selection.selectedIds),
+                    }))
+                  }
+                >
+                  <ArrowRight className="mr-1.5 h-4 w-4" /> {t('move')}
+                </Button>
+              )}
+              {canBulkDelete && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() =>
+                    setD((prev) => ({
+                      ...prev,
+                      bulkDeleteOpen: true,
+                      selectedIds: Array.from(selection.selectedIds),
+                    }))
+                  }
+                >
+                  <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
+                </Button>
+              )}
+            </BulkActionBar>
+          );
+        })()}
+      </ScrollportBottomBar>
     </div>
   );
 }

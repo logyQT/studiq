@@ -19,7 +19,7 @@ import { loadTenant } from '#test/qa/fixtures/tenant';
  * setting, feature flag, plan or singleton row is read or written.
  *
  * Acceptance criteria:
- * 1. each of the eight routes redirects to `/login?next=<path>`;
+ * 1. each of the seven routes redirects to `/login?next=<path>`;
  * 2. the redirect happens on the wire (`3xx` + `Location`), not as a client-side
  *    bounce after the protected page renders;
  * 3. the browser really lands on the login form, with the requested path decoded
@@ -38,13 +38,12 @@ const CASE = 'AUT-15';
 const APP_URL = process.env.QA_APP_URL ?? 'http://localhost:3010';
 const HOST = new URL(APP_URL).hostname;
 
-/** Step 1, in the case's order. */
+/** Step 1, in the case's order; the deleted onboarding subroutes are no longer separate. */
 const PROTECTED_ROUTES = [
   '/app',
   '/edu',
   '/manage',
   '/setup',
-  '/setup/org',
   '/app/flashcards',
   '/edu/assignments',
   '/manage/members',

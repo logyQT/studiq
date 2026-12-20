@@ -112,6 +112,18 @@ describe('toSaveAnswersPayload (#349, #1161)', () => {
     expect(cleared).toContainEqual({ questionId: 'q-mcq', skipped: true });
   });
 
+  it('stores a spelling answer as text and seeds it back', () => {
+    const spellQuestions = [{ id: 'q-spell', type: 'spelling' }];
+    expect(toSaveAnswersPayload(spellQuestions, { 'q-spell': 'house' })).toEqual([
+      { questionId: 'q-spell', textAnswer: 'house' },
+    ]);
+    expect(
+      seedQuizAnswers(spellQuestions, {
+        'q-spell': { selected_answer_id: null, text_answer: 'house' },
+      }),
+    ).toEqual({ 'q-spell': 'house' });
+  });
+
   it('sends a UUID-shaped open answer as text, never as an option id (#320)', () => {
     const uuid = '550e8400-e29b-41d4-a716-446655440000';
 

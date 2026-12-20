@@ -1,5 +1,6 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
+import { QuestionTypeEnum } from '@studiq/server/models/question.model';
 
 /**
  * The field contract shared by create and update, deliberately default-free: Zod keeps a `.default()`
@@ -102,10 +103,7 @@ export const RandomizeSchema = registry.register(
       .int({ error: ValidationErrorCode.INTEGER })
       .min(1, { error: ValidationErrorCode.TOO_SMALL })
       .max(50, { error: ValidationErrorCode.TOO_BIG }),
-    types: z
-      .array(z.enum(['mcq', 'true_false', 'open']))
-      .min(1)
-      .optional(),
+    types: z.array(QuestionTypeEnum).min(1).optional(),
   }),
 );
 export type RandomizeInput = z.infer<typeof RandomizeSchema>;

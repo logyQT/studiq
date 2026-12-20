@@ -13,7 +13,10 @@ import {
 } from '@/components/marketing/previews/quiz-question-fixtures';
 import { QuizResultPreview } from '@/components/marketing/previews/quiz-result-preview';
 import { questionReviewLabels, scoreSummaryLabels } from '@/components/quiz/quiz-review-labels';
-import { QuizQuestionReview } from '@/components/quiz/quiz-question-review';
+import {
+  QuizQuestionReview,
+  type QuizReviewQuestion,
+} from '@/components/quiz/quiz-question-review';
 import {
   QuizScoreSummary,
   type QuizScoreSummaryAttempt,
@@ -107,7 +110,7 @@ describe('QuizScoreSummary', () => {
   });
 });
 
-const question = {
+const question: QuizReviewQuestion = {
   id: 'q1',
   content: 'Który narząd wytwarza insulinę?',
   type: 'mcq',
@@ -115,13 +118,13 @@ const question = {
     { id: 'a', content: 'Trzustka', is_correct: true },
     { id: 'b', content: 'Wątroba', is_correct: false },
   ],
-} as const;
+};
 
 function QuestionProbe({
   value,
   answer,
 }: {
-  value: typeof question;
+  value: QuizReviewQuestion;
   answer: { selected_answer_id: string | null; text_answer: string | null; is_correct: boolean };
 }) {
   const t = useTranslations('AppQuizReviewPage');
@@ -134,7 +137,7 @@ function QuestionProbe({
 }
 
 const review = (
-  value: typeof question,
+  value: QuizReviewQuestion,
   answer: { selected_answer_id: string | null; text_answer: string | null; is_correct: boolean },
 ) => renderToStaticMarkup(provider(createElement(QuestionProbe, { value, answer })));
 
@@ -148,6 +151,24 @@ describe('QuizQuestionReview', () => {
 
     expect(html).toContain('data-correct="true"');
     expect(html).toContain('data-selected="true"');
+    expect(html).toContain(copy('badge_incorrect'));
+  });
+
+  it('shows the typed spelling and every accepted spelling on a spelling review', () => {
+    const html = review(
+      {
+        ...question,
+        type: 'spelling',
+        question_answers: [
+          { id: 'a', content: 'house', is_correct: true },
+          { id: 'b', content: 'home', is_correct: true },
+        ],
+      },
+      { selected_answer_id: null, text_answer: 'hous', is_correct: false },
+    );
+
+    expect(html).toContain('hous');
+    expect(html).toContain('house / home');
     expect(html).toContain(copy('badge_incorrect'));
   });
 

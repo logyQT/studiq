@@ -3,16 +3,7 @@
 import type { Deck } from '@studiq/server/models/flashcard-deck.model';
 import { Button } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  CheckSquare,
-  Download,
-  EyeOff,
-  FileUp,
-  FolderOpen,
-  Plus,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { CheckSquare, Download, EyeOff, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -20,13 +11,16 @@ import { toast } from 'sonner';
 import { DeckCard } from '@/components/flashcards/cards/deck-card';
 import {
   CollectionScreen,
-  contentFormDialogLabels,
+  contentFormDialogChrome,
   contentFormDialogProps,
   useCollectionScreen,
 } from '@/components/shared/collection-screen';
+import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
+import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
 import { useApiMutation } from '@/hooks/use-api';
+import { useCollectionDialogs } from '@/hooks/use-collection-dialogs';
 import { useContentFormError } from '@/hooks/use-content-form-error';
 import { usePermission } from '@/hooks/use-permission';
 import { apiPost, apiPut, isNetworkError } from '@/lib/api';
@@ -72,6 +66,13 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
   });
   const { create, update, batchDelete, selection } = screen;
   const [formError, setFormError] = useContentFormError(screen.dialogOpen);
+  const { sharing, stats } = useCollectionDialogs<Deck>({
+    url: '/api/v1/flashcards/decks',
+    invalidateKeys: [flashcardKeys.decks.all],
+    items: screen.items,
+    groups: screen.shareGroups,
+    groupDirectory: screen.groupOptions,
+  });
 
   const batchToggleSuspend = useApiMutation({
     mutationFn: (data: { deckIds: string[]; suspended: boolean }) =>
@@ -152,15 +153,14 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
     <CollectionScreen<Deck>
       t={t}
       screen={screen}
+      title={t('title')}
+      titleAction={
+        <CollectionTitleMenu title={t('title')} t={t} onImport={() => setImportOpen(true)} />
+      }
       actions={
-        <>
-          <Button variant="outline" className="justify-start" onClick={() => setImportOpen(true)}>
-            <FileUp className="h-4 w-4" /> {t('common_import')}
-          </Button>
-          <Button className="justify-start" onClick={screen.openCreate}>
-            <Plus className="h-4 w-4" /> {t('new_deck')}
-          </Button>
-        </>
+        <Button className="justify-start" onClick={screen.openCreate}>
+          <Plus className="h-4 w-4" /> {t('new_deck')}
+        </Button>
       }
       filterExtra={{
         label: t('show_suspended'),
@@ -168,7 +168,6 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
         onToggle: () => setIncludeSuspended((previous) => !previous),
         onClear: () => setIncludeSuspended(false),
       }}
-      countLabel={(total) => t('decks_count', { count: total })}
       hint={<FirstVisitHint id="decks" />}
       skeleton={<CollectionCardSkeleton />}
       skeletonCount={12}
@@ -199,7 +198,6 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
         </>
       }
       mobileActions={[
-        { icon: Upload, label: t('common_import'), onClick: () => setImportOpen(true) },
         {
           icon: CheckSquare,
           label: t('select_cards'),
@@ -224,13 +222,12 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
             orgId: deck.organization_id,
           })}
           onEdit={() => screen.openEdit(deck)}
+          share={sharing.cardControls(deck)}
+          onStats={() => stats.openDialog(deck)}
           onDelete={() => screen.setDeleteId(deck.id)}
           onExport={() => window.open(`/api/v1/flashcards/export/csv?deckIds=${deck.id}`, '_blank')}
           onSelect={() => selection.setIsSelecting(true)}
           onToggleSuspend={() => handleToggleSuspend(deck)}
-          groupNames={deck.groupIds
-            ?.map((id) => screen.groupNameMap.get(id))
-            .filter((name): name is string => Boolean(name))}
         />
       )}
     >
@@ -243,9 +240,17 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
         title={screen.editing ? t('edit_title') : t('new_deck_title')}
         description={screen.editing ? t('edit_desc') : t('new_deck_desc')}
         submitLabel={screen.editing ? t('common_update') : t('common_create')}
-        groups={screen.groupsData}
-        error={formError ?? undefined}
-        {...contentFormDialogLabels(t)}
+        {...contentFormDialogChrome(screen, formError, t)}
+      />
+
+      <CollectionDialogs
+        kind="deck"
+        sharing={sharing}
+        stats={stats}
+        groups={screen.groupOptions}
+        countOf={(deck) => deck.flashcard_count}
+        countLabel={(deck) => t('flashcards_count', { count: deck.flashcard_count })}
+        updatedAtOf={(deck) => deck.updated_at}
       />
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} t={t} />

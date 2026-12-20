@@ -21,7 +21,7 @@ export function AiChatGreeting({ userName, onSuggestion }: AiChatGreetingProps) 
       className="mb-8 text-center"
     >
       <h1 className="mb-2 text-4xl font-medium tracking-tight sm:text-5xl md:text-6xl">
-        <span className="bg-gradient-to-r from-blue-500 via-purple-500 to-red-500 bg-clip-text text-transparent">
+        <span className="text-primary">
           {t('greeting')}
           {userName ? `, ${userName}` : ''}
         </span>

@@ -13,7 +13,7 @@ import { BookOpen } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
-import { DeckSearchResults } from '@/components/search/deck-search-results';
+import { ContainerSearchResults } from '@/components/search/container-search-results';
 import { useApiQuery } from '@/hooks/use-api';
 import { useDebounce } from '@/hooks/use-debounce';
 
@@ -40,6 +40,7 @@ export function AppSearch() {
     result.type === 'flashcard' && result.decks.length > 0 ? [result] : [],
   );
   const decks = (results ?? []).flatMap((result) => (result.type === 'deck' ? [result] : []));
+  const topics = (results ?? []).flatMap((result) => (result.type === 'topic' ? [result] : []));
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -84,8 +85,10 @@ export function AppSearch() {
         {!isLoading &&
           !isError &&
           debouncedQuery.length >= 2 &&
-          rows.length + decks.length === 0 && <CommandEmpty>{t('search_no_results')}</CommandEmpty>}
-        <DeckSearchResults decks={decks} onSelect={handleSelect} />
+          rows.length + decks.length + topics.length === 0 && (
+            <CommandEmpty>{t('search_no_results')}</CommandEmpty>
+          )}
+        <ContainerSearchResults decks={decks} topics={topics} onSelect={handleSelect} />
         {rows.map((result) => (
           <CommandGroup key={result.id} heading={result.title}>
             {result.decks.map((deck) => (

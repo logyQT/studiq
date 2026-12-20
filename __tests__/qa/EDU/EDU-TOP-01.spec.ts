@@ -3,8 +3,8 @@ import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixtures/tenant';
 
 /**
- * EDU-TOP-01 — the educator's topics (`/edu/topics`): CRUD, flashcard counter and
- * the scope/group filters.
+ * EDU-TOP-01 — the educator's topics (`/edu/topics`): CRUD, the flashcard count in
+ * the view dialog and the scope/group filters.
  *
  * Case steps: open `/edu/topics`, create the topic „Algebra”, rename it, delete it,
  * then check the scope filter („Wszystkie” / „Moje”) and the group filter
@@ -36,17 +36,17 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  * depending on an earlier run's leftovers.
  *
  * Acceptance points confirmed on the shared app during the walk (2026-10-29):
- * 1. `/edu/topics` is „Tematy fiszek” in the breadcrumb, with the „Nowy temat”
+ * 1. `/edu/topics` is „Tematy” in the breadcrumb, with the „Nowy temat”
  *    button, the search field, the scope select, the group multi-select and the
  *    „Moje grupy” quick action.
  * 2. „Nowy temat” opens „Utwórz temat” / „Dodaj nowy temat fiszek” with an empty
  *    name field; submitting it shows „Nazwa tematu jest wymagana”, keeps the dialog
  *    open and creates nothing.
  * 3. Saving „Algebra” shows „Temat utworzony”, closes the dialog and adds the card
- *    with „0 fiszek”; the API stores exactly one topic with that name, owned by the
+ *    (no counter); the API stores exactly one topic with that name, owned by the
  *    educator.
- * 4. A topic with two flashcards shows the correct count („2 fiszek” on the card,
- *    „2 fiszki w tym temacie” in the preview, both flashcards listed).
+ * 4. A topic with two flashcards keeps the count in the API and shows
+ *    „2 fiszki w tym temacie” in the preview, with both flashcards listed.
  * 5. The card menu → „Edytuj” opens „Edytuj temat” with the current name; saving
  *    „Algebra liniowa” shows „Temat zaktualizowany” and the API stores the new name.
  * 6. The card menu → „Usuń” asks „Usunąć temat?”; confirming shows „Temat usunięty”,
@@ -65,7 +65,7 @@ const CASE = 'EDU-TOP-01';
 /** Polish copy from `EduFlashcardTopicsPage` / `ScopeGroupFilter` (pl.json). */
 const COPY = {
   navTopics: 'Tematy',
-  title: 'Tematy fiszek',
+  title: 'Tematy',
   newTopic: 'Nowy temat',
   createTitle: 'Utwórz temat',
   createDesc: 'Dodaj nowy temat fiszek',
@@ -328,10 +328,6 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
 
     const createdCard = topicCard(page, TOPIC);
     await expect(createdCard, 'the new topic is listed').toBeVisible();
-    await expect(
-      createdCard.locator('[data-slot="badge"]').first(),
-      'a new topic has no flashcards',
-    ).toHaveText(/^0\s+fisz/);
 
     const stored = (await listTopics(page)).filter((topic) => topic.name === TOPIC);
     expect(stored, 'exactly one „Algebra” in the API').toHaveLength(1);
@@ -352,10 +348,6 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
 
     await page.reload();
     const countedCard = topicCard(page, TOPIC);
-    await expect(
-      countedCard.locator('[data-slot="badge"]').first(),
-      'the card shows the topic’s two flashcards',
-    ).toHaveText(/^2\s+fisz/);
     expect(
       (await listTopics(page)).find((topic) => topic.name === TOPIC)?.flashcard_count,
       'the API counts two flashcards',
@@ -482,7 +474,12 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
     await expect(groupRow(group.name), 'Escape closes the flyout').toHaveCount(0);
     await groupsRow.hover();
     await expect(groupRow(group.name), 'the flyout still lists the groups').toBeVisible();
-    const flyoutBox = await page.locator('[data-slot="hover-card-content"]').boundingBox();
+    const flyout = page.locator('[data-slot="hover-card-content"]');
+    // The flyout slides in while opening; wait for its enter animation to settle before measuring.
+    await flyout.evaluate(async (element) => {
+      await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
+    });
+    const flyoutBox = await flyout.boundingBox();
     const rowBox = await groupsRow.boundingBox();
     expect(
       flyoutBox?.x ?? -1,

@@ -35,8 +35,8 @@ declare global {
  *    and stores `NEXT_LOCALE` for 365 days.
  * 3. The public footer select switches the landing page copy both ways (also
  *    in place, so the URL stays `/`).
- * 4. `flashcards_count` inflects for 1 / 2 / 5: „1 fiszka”, „2 fiszki”,
- *    „5 fiszek” vs „1 flashcard”, „2 flashcards”, „5 flashcards”.
+ * 4. The deck list Stats dialog switches in place: title and metric are
+ *    „Statystyki talii” / „Fiszki” in PL and „Deck stats” / „Flashcards” in EN.
  * 5. The choice survives a logout and a new form sign-in.
  *
  * Scope notes from the walk:
@@ -129,11 +129,31 @@ const LANDING: Record<Locale, { hero: string; footer: string[] }> = {
   },
 };
 
-/** `AppFlashcardDecksPage.flashcards_count` plural forms for the counts under test. */
-const COUNT_LABEL: Record<Locale, (count: number) => string> = {
-  pl: (count) =>
-    `${count} ${count === 1 ? 'fiszka' : count >= 2 && count <= 4 ? 'fiszki' : 'fiszek'}`,
-  en: (count) => `${count} ${count === 1 ? 'flashcard' : 'flashcards'}`,
+/** Stats-dialog copy each locale renders for a deck card's Stats action. */
+const STATS: Record<
+  Locale,
+  {
+    moreActions: (name: string) => string;
+    menu: string;
+    title: string;
+    metric: string;
+    close: string;
+  }
+> = {
+  pl: {
+    moreActions: (name) => `Więcej akcji: ${name}`,
+    menu: 'Statystyki',
+    title: 'Statystyki talii',
+    metric: 'Fiszki',
+    close: 'Zamknij',
+  },
+  en: {
+    moreActions: (name) => `More actions: ${name}`,
+    menu: 'Stats',
+    title: 'Deck stats',
+    metric: 'Flashcards',
+    close: 'Close',
+  },
 };
 
 /** Decks the spec owns inside its own tenant; reset on every run for determinism. */
@@ -299,15 +319,32 @@ function deckCard(page: Page, name: string): Locator {
   });
 }
 
-/** Every prepared deck shows its counter in `locale`'s plural form. */
-async function expectDeckCounts(page: Page, locale: Locale): Promise<void> {
+/** Every prepared deck's Stats dialog opens in `locale` with its API count. */
+async function expectDeckStats(page: Page, locale: Locale): Promise<void> {
+  const copy = STATS[locale];
   for (const deck of DECKS) {
     const card = deckCard(page, deck.name);
     await expect(card, `card of „${deck.name}”`).toHaveCount(1);
+    await card.getByRole('button', { name: copy.moreActions(deck.name) }).click();
+    await page.getByRole('menuitem', { name: copy.menu, exact: true }).click();
+    const dialog = page.getByRole('dialog');
     await expect(
-      card.getByText(COUNT_LABEL[locale](deck.count), { exact: true }).filter({ visible: true }),
-      `„${deck.name}” counter in ${locale}`,
-    ).toHaveCount(1);
+      dialog.getByText(copy.title, { exact: true }),
+      `${deck.name} stats title`,
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(copy.metric, { exact: true }),
+      `${deck.name} metric`,
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(String(deck.count), { exact: true }),
+      `${deck.name} count`,
+    ).toBeVisible();
+    await dialog
+      .locator('[data-slot="dialog-footer"]')
+      .getByRole('button', { name: copy.close, exact: true })
+      .click();
+    await expect(dialog, `${deck.name} stats closes`).toHaveCount(0);
   }
 }
 
@@ -412,7 +449,7 @@ test.describe('NFR-02 — language switch PL ⇄ EN', () => {
     await expectLocaleCookie(page, 'pl');
   });
 
-  test('flashcard counters inflect in the active locale on the deck list', async ({ page }) => {
+  test('deck Stats copy switches in the active locale on the deck list', async ({ page }) => {
     const tenant = loadTenant(CASE);
     const student = user(tenant, 'student');
 
@@ -426,7 +463,7 @@ test.describe('NFR-02 — language switch PL ⇄ EN', () => {
     for (const crumb of CHROME.pl.flashcardsBreadcrumb) {
       await expect(page.locator('[data-slot="breadcrumb"]')).toContainText(crumb);
     }
-    await expectDeckCounts(page, 'pl');
+    await expectDeckStats(page, 'pl');
 
     await switchLanguage(page, student.email, 'English');
     await expect(page).toHaveURL(/\/app\/flashcards$/);
@@ -434,11 +471,11 @@ test.describe('NFR-02 — language switch PL ⇄ EN', () => {
     for (const crumb of CHROME.en.flashcardsBreadcrumb) {
       await expect(page.locator('[data-slot="breadcrumb"]')).toContainText(crumb);
     }
-    await expectDeckCounts(page, 'en');
+    await expectDeckStats(page, 'en');
 
     await switchLanguage(page, student.email, 'Polski');
     await expect(page).toHaveURL(/\/app\/flashcards$/);
-    await expectDeckCounts(page, 'pl');
+    await expectDeckStats(page, 'pl');
   });
 
   test('the chosen language survives a logout and a new sign-in', async ({ page }) => {

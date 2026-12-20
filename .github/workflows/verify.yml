@@ -10,10 +10,12 @@ name: verify
 # with `if:` reports success and satisfies a required check.
 #
 # The e2e matrix is the exception, because `main` requires the *matrix-expanded*
-# names (`e2e (chromium)`, `e2e (firefox)`): a job skipped by `if:` never expands
-# its matrix, so those names are never created at all and stay pending forever.
-# That job therefore always runs and gates its steps on `scope` instead — a
-# skipped leg then reports success under its required name in a few seconds.
+# name `e2e (chromium)`: a job skipped by `if:` never expands its matrix, so that
+# name is never created at all and stays pending forever. That job therefore
+# always runs and gates its steps on `scope` instead — a skipped leg then reports
+# success under its required name in a few seconds. Chromium runs on every app
+# change; firefox and webkit are added to the matrix only on the nightly/manual
+# runs.
 on:
   workflow_dispatch:
   schedule:
@@ -44,7 +46,7 @@ env:
   SUPABASE_PROJECT_ID: studiq-ci
   # CI runs the native runtime: the experimental stack backend is required, the
   # CLI assigns ports per runner, and no Docker daemon is used.
-  SUPABASE_EXPERIMENTAL_STACK: '1'
+  SUPABASE_EXPERIMENTAL_STACK_ENABLED: '1'
   SUPABASE_RUNTIME: native
   # QA specs that assert branded auth e-mail links skip in stack mode; the rest
   # of the suite runs normally.
@@ -98,6 +100,7 @@ jobs:
       qa_shards: ${{ steps.diff.outputs.qa_shards }}
       ai_suite: ${{ steps.diff.outputs.ai_suite }}
       payments: ${{ steps.diff.outputs.payments }}
+      e2e_projects: ${{ steps.diff.outputs.e2e_projects }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -126,7 +129,12 @@ jobs:
           # billing helpers: a regression there breaks the money path just as
           # surely as one in lib/payment.
           if [ -z "$base" ]; then
-            echo "payments=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "payments=true"
+              echo 'e2e_projects=["chromium","firefox","webkit"]'
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo 'e2e_projects=["chromium"]' >> "$GITHUB_OUTPUT"
           fi
           if [ -n "$base" ]; then
             git fetch --no-tags origin "$base"
@@ -1229,12 +1237,15 @@ jobs:
   # One leg per browser so a red platform re-runs alone. Each leg owns its
   # tenant set (keys include the project) and its own Supabase instance.
   #
-  # No job-level `if:` on purpose: `main` requires `e2e (chromium)` and
-  # `e2e (firefox)`, and those names only exist once the matrix expands. Gating
-  # the job instead made a docs-only PR unmergeable — the legs were reported as a
-  # single skipped `e2e` check and the required names never appeared.
+  # No job-level `if:` on purpose: `main` requires the matrix-expanded
+  # `e2e (chromium)` name, and it only exists once the matrix expands. Gating the
+  # job instead made a docs-only PR unmergeable — the leg was reported as a
+  # single skipped `e2e` check and the required name never appeared.
   # `scope` still decides the work: when no app code changed every step below is
   # skipped and the leg reports success immediately.
+  #
+  # Chromium is the PR browser. Firefox and WebKit are in the matrix only on
+  # nightly/manual runs.
   e2e:
     needs: [scope]
     runs-on: ubuntu-24.04
@@ -1242,7 +1253,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [chromium, firefox]
+        project: ${{ fromJSON(needs.scope.outputs.e2e_projects) }}
     env:
       CI: '1'
       NEXT_TELEMETRY_DISABLED: '1'
@@ -1253,6 +1264,9 @@ jobs:
       # The workflow starts the app and seeds this leg's tenants in explicit
       # steps below, so Playwright must repeat neither.
       E2E_SKIP_SEED: '1'
+      # playwright.config.ts registers the webkit project only when this is 1.
+      # The seeder lists tests from the same config, so both steps see it.
+      E2E_INCLUDE_WEBKIT: ${{ matrix.project == 'webkit' && '1' || '0' }}
     steps:
       - name: No app code changed
         if: needs.scope.outputs.app != 'true'
@@ -1359,6 +1373,13 @@ jobs:
         # build that links a system codec fails at install time, not silently.
         if: matrix.project == 'firefox' && needs.scope.outputs.app == 'true'
         run: bunx playwright install firefox
+
+      - name: Install browsers (webkit)
+        # WebKit links system libraries that are not on the runner image
+        # (GStreamer, libwoff, ...), so this leg needs apt. It runs only in the
+        # nightly/manual matrix, where the extra install time is acceptable.
+        if: matrix.project == 'webkit' && needs.scope.outputs.app == 'true'
+        run: bunx playwright install --with-deps webkit
 
       - name: Assert the browser runtime is complete
         # Also ldd's the firefox executable and starts it. Playwright's own host
