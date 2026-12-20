@@ -75,6 +75,7 @@ describe('messages', () => {
   for (const locale of ['pl', 'en']) {
     it(`${locale} has the read-only strings`, () => {
       const messages = readMessages(locale);
+      expect(messageValue(messages, 'QuestionBankDetail', 'read_only_label')).toBeTruthy();
       expect(messageValue(messages, 'QuestionBankDetail', 'read_only_notice')).toBeTruthy();
       expect(messageValue(messages, 'QuestionBankDetail', 'no_questions_read_only')).toBeTruthy();
       expect(messageValue(messages, 'QuestionBankDetail', 'bank_load_error')).toBeTruthy();
