@@ -1,13 +1,18 @@
 import { questionTransferController } from '@studiq/server/controllers/question-transfer.controller';
 import { isRecord, readNumber } from '@studiq/server/lib/record';
+import {
+  ANSWERS_FIELD_DESCRIPTION,
+  EXPLANATION_FIELD_DESCRIPTION,
+  MODEL_ANSWER_FIELD_DESCRIPTION,
+  QUESTION_TYPES_LIST,
+} from '@studiq/server/lib/question-types';
 import { z } from '@studiq/server/lib/zod';
 import { TransferQuestionWriteSchema } from '@studiq/server/models/question-transfer.model';
 import { tool } from 'ai';
 import { batchSizeError, QUESTION_ADD_MAX, runWrite } from './shared';
 
 export const addQuestionsTool = tool({
-  description:
-    "Add 1-30 questions to an existing question bank the current user can update. bankId is required. Each question is mcq (two or more options, at least one correct), true_false (exactly two options, exactly one correct) or open (no options); content is at most 255 characters. Every mcq and true_false question needs an explanation of at least one full sentence that never names or quotes an option; every open question needs a model answer. This call asks the user for approval before it runs, then applies the caller's own permissions, organisation and plan limits (including the question count limit). A call outside 1-30 questions is refused with UNPROCESSABLE_ENTITY; split a larger request into batches.",
+  description: `Add 1-30 questions to an existing question bank the current user can update. bankId is required. Question types: ${QUESTION_TYPES_LIST}. answers: ${ANSWERS_FIELD_DESCRIPTION}. explanation: ${EXPLANATION_FIELD_DESCRIPTION}. modelAnswer: ${MODEL_ANSWER_FIELD_DESCRIPTION}. content is at most 255 characters. This call asks the user for approval before it runs, then applies the caller's own permissions, organisation and plan limits (including the question count limit). A call outside 1-30 questions is refused with UNPROCESSABLE_ENTITY; split a larger request into batches.`,
   inputSchema: z.object({
     bankId: z
       .uuid()

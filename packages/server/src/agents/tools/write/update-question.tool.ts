@@ -1,13 +1,18 @@
 import { questionController } from '@studiq/server/controllers/question.controller';
 import { isRecord, readString } from '@studiq/server/lib/record';
-import { questionOptionIssues } from '@studiq/server/lib/question-explanation';
+import { questionTransferAnswerIssues } from '@studiq/server/lib/question-explanation';
+import {
+  ANSWERS_FIELD_DESCRIPTION,
+  EXPLANATION_FIELD_DESCRIPTION,
+  MODEL_ANSWER_FIELD_DESCRIPTION,
+  QUESTION_TYPES_LIST,
+} from '@studiq/server/lib/question-types';
 import { tool } from 'ai';
 import { toolError } from '../shared';
 import { runWrite, updateQuestionPatchSchema } from './shared';
 
 export const updateQuestionTool = tool({
-  description:
-    "Update one existing question the current user can update. questionId is required; give at least one of type, content (1-255 characters), answers (at most 10), explanation (at most 2040 characters) or modelAnswer (at most 2040 characters). type and answers must be given together; an mcq needs two or more options and at least one correct, true_false needs exactly two options and exactly one correct, and open needs no options. The explanation must teach the reasoning and never name or quote an option. This call asks the user for approval before it runs, then applies the caller's own permissions, organisation, authoring rules and plan. The result never includes the answer key.",
+  description: `Update one existing question the current user can update. questionId is required; give at least one of type, content (1-255 characters), answers (at most 10), explanation (at most 2040 characters) or modelAnswer (at most 2040 characters). type and answers must be given together. Question types: ${QUESTION_TYPES_LIST}. answers: ${ANSWERS_FIELD_DESCRIPTION}. explanation: ${EXPLANATION_FIELD_DESCRIPTION}. modelAnswer: ${MODEL_ANSWER_FIELD_DESCRIPTION}. This call asks the user for approval before it runs, then applies the caller's own permissions, organisation, authoring rules and plan. The result never includes the answer key.`,
   inputSchema: updateQuestionPatchSchema,
   needsApproval: true,
   execute: ({ questionId, type, content, answers, explanation, modelAnswer }) => {
@@ -23,7 +28,7 @@ export const updateQuestionTool = tool({
     if (
       type !== undefined &&
       answers !== undefined &&
-      questionOptionIssues(type, answers).length > 0
+      questionTransferAnswerIssues(type, answers).length > 0
     ) {
       return toolError('UNPROCESSABLE_ENTITY');
     }

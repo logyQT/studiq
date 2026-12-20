@@ -9,6 +9,13 @@ import { updateQuestionBankTool } from '@studiq/server/agents/tools/write/update
 import { updateQuestionTool } from '@studiq/server/agents/tools/write/update-question.tool';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { AppError } from '@studiq/server/lib/errors';
+import {
+  ANSWERS_FIELD_DESCRIPTION,
+  EXPLANATION_FIELD_DESCRIPTION,
+  MODEL_ANSWER_FIELD_DESCRIPTION,
+  QUESTION_TYPES_LIST,
+  QUESTION_WRITE_AUTHORING_RULES,
+} from '@studiq/server/lib/question-types';
 import { isRecord } from '@studiq/server/lib/record';
 import { asSchema, type ToolExecutionOptions } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -598,6 +605,69 @@ describe('update_question', () => {
     });
   });
 
+  it('accepts a valid spelling update and sends it through the controller', async () => {
+    const spellingAnswers = [
+      { content: 'house', isCorrect: true },
+      { content: 'home', isCorrect: true },
+    ];
+    expect(
+      await acceptsToolInput(updateQuestionTool.inputSchema, {
+        questionId: QUESTION_ID,
+        type: 'spelling',
+        answers: spellingAnswers,
+      }),
+    ).toBe(true);
+
+    const explanation = 'Optional feedback shown after the learner answer is checked.';
+    const result = await withContext(contextA, () =>
+      updateQuestionTool.execute(
+        {
+          questionId: QUESTION_ID,
+          type: 'spelling',
+          answers: spellingAnswers,
+          explanation,
+        },
+        options,
+      ),
+    );
+
+    expect(mocks.questionUpdate).toHaveBeenCalledWith(
+      QUESTION_ID,
+      {
+        type: 'spelling',
+        answers: [
+          { content: 'house', isCorrect: true, orderIndex: 0 },
+          { content: 'home', isCorrect: true, orderIndex: 1 },
+        ],
+        explanation,
+      },
+      contextA,
+    );
+    expect(result).toMatchObject({ type: 'question_updated', questionId: QUESTION_ID });
+  });
+
+  it('refuses an invalid spelling update before any controller call', async () => {
+    const cases = [
+      { label: 'no accepted spellings', answers: [] },
+      {
+        label: 'a non-correct spelling',
+        answers: [
+          { content: 'house', isCorrect: true },
+          { content: 'hous', isCorrect: false },
+        ],
+      },
+    ];
+    for (const entry of cases) {
+      const input = { questionId: QUESTION_ID, type: 'spelling' as const, answers: entry.answers };
+      expect(await acceptsToolInput(updateQuestionTool.inputSchema, input), entry.label).toBe(
+        false,
+      );
+      const result = await withContext(contextA, () => updateQuestionTool.execute(input, options));
+      expect(isErrorResult(result, 'UNPROCESSABLE_ENTITY'), entry.label).toBe(true);
+    }
+    expect(mocks.questionUpdate).not.toHaveBeenCalled();
+  });
+
   it('never returns the answer key fields from update_question', async () => {
     const result = await withContext(contextA, () =>
       updateQuestionTool.execute({ questionId: QUESTION_ID, content: 'Updated content' }, options),
@@ -950,12 +1020,8 @@ describe('question write tool traces and prompt', () => {
   });
 
   it('tells the model about the question writes, approval, caps, error codes and key boundary', () => {
-    expect(addQuestionsTool.description).toContain(
-      'true_false (exactly two options, exactly one correct)',
-    );
-    expect(updateQuestionTool.description).toContain(
-      'true_false needs exactly two options and exactly one correct',
-    );
+    expect(addQuestionsTool.description).toContain('Add 1-30 questions');
+    expect(updateQuestionTool.description).toContain('Question types:');
     expect(systemPrompt).toContain('To change existing question banks or questions');
     expect(systemPrompt).toContain('create_question_bank for a new personal bank');
     expect(systemPrompt).toContain('add_questions for 1-30 questions');
@@ -965,9 +1031,24 @@ describe('question write tool traces and prompt', () => {
     );
     expect(systemPrompt).toContain('CONFLICT');
     expect(systemPrompt).toContain('published assessment');
-    expect(systemPrompt).toContain('true_false needs exactly two options and exactly one correct');
     expect(systemPrompt).toContain('Write results never include the answer key');
     expect(systemPrompt).toContain('Deleting a question bank also deletes every question in it');
     expect(systemPrompt).toContain('give type and answers together');
+  });
+
+  it('derives the tool descriptions and system prompt from the shared question type contract', () => {
+    expect(addQuestionsTool.description).toContain(QUESTION_TYPES_LIST);
+    expect(addQuestionsTool.description).toContain(ANSWERS_FIELD_DESCRIPTION);
+    expect(addQuestionsTool.description).toContain(EXPLANATION_FIELD_DESCRIPTION);
+    expect(addQuestionsTool.description).toContain(MODEL_ANSWER_FIELD_DESCRIPTION);
+    expect(addQuestionsTool.description).toContain('spelling');
+    expect(updateQuestionTool.description).toContain(QUESTION_TYPES_LIST);
+    expect(updateQuestionTool.description).toContain(ANSWERS_FIELD_DESCRIPTION);
+    expect(updateQuestionTool.description).toContain(EXPLANATION_FIELD_DESCRIPTION);
+    expect(updateQuestionTool.description).toContain(MODEL_ANSWER_FIELD_DESCRIPTION);
+    expect(updateQuestionTool.description).toContain('spelling');
+    expect(systemPrompt).toContain(QUESTION_WRITE_AUTHORING_RULES);
+    expect(systemPrompt).toContain('spelling (one or more accepted spellings');
+    expect(systemPrompt).toContain('For spelling, an explanation is optional feedback.');
   });
 });

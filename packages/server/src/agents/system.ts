@@ -1,6 +1,7 @@
 import {
   QUESTION_AUTHORING_PROMPT,
   QUESTION_TYPES,
+  QUESTION_WRITE_AUTHORING_RULES,
   questionTypeContract,
 } from '@studiq/server/lib/question-types';
 
@@ -77,7 +78,7 @@ To change existing question banks or questions:
   d) One add_questions call handles 1-30 questions and one delete_questions call handles 1-50 questions. Split a larger request into approved batches and say which batch you are doing.
   e) Every write runs with the user's own account, organisation and plan. If a write answers { type: 'error' } with a code such as FORBIDDEN, NOT_FOUND, UNPROCESSABLE_ENTITY, USAGE_LIMIT_EXCEEDED or CONFLICT, report that it failed and never claim success or promise a result past a permission or plan error. A CONFLICT on delete_question_bank means a question in the bank is bound to a published assessment; the bank stays.
   f) Deleting a question bank also deletes every question in it; tell the user that before you call delete_question_bank.
-  g) The question authoring rules apply to every write: mcq needs two or more options and at least one correct, true_false needs exactly two options and exactly one correct, open needs no options. An explanation must teach the reasoning and never name or quote an option; an open question needs a model answer. In update_question, give type and answers together whenever you give either.
+  g) The question authoring rules apply to every write: ${QUESTION_WRITE_AUTHORING_RULES} In update_question, give type and answers together whenever you give either.
   h) Write results never include the answer key. Use get_question or reveal_question to read an explanation, model answer or correct option when the user asks for it.
 
 Rules:

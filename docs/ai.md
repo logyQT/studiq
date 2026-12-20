@@ -20,7 +20,7 @@ POST /api/v1/ai/chat
   → AI SDK UI message stream (reasoning is not sent)
 ```
 
-The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID. The read and write tools (§ Reading existing content, § Acting on existing flashcard content) take the caller's `requestContext` from that store and never accept identity from tool input.
+The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID. The read and write tools (§ Reading existing content, § Acting on existing flashcard content, § Acting on existing question banks and questions) take the caller's `requestContext` from that store and never accept identity from tool input.
 
 ### Key files
 
@@ -261,17 +261,21 @@ or foreign bank is `NOT_FOUND` or `FORBIDDEN`, a bank bound to a non-draft asses
 skips an empty scalar PATCH so a bank-only (or topic-only) update reaches the bank link.
 
 **Question authoring rules and caps.** `add_questions` uses `TransferQuestionWriteSchema`, the import
-question shape without topics with the same option-count and authoring checks: mcq needs two or more
-options and one correct, true_false exactly two options and exactly one correct, open has no options,
-a choice item needs an explanation of at least 80 characters that never names or quotes an option,
-and an open item needs a model answer. A validation failure writes no row. The tool schema and the
-`execute` guard cap an add at `QUESTION_ADD_MAX` (30) and a delete at `WRITE_BATCH_MAX` (50); a larger
-batch answers `UNPROCESSABLE_ENTITY` before any controller call. `update_question` requires `type` and
-`answers` together and applies the option-count rules, a stricter tool contract than the HTTP
+question shape without topics with the same answer and authoring checks from the shared type
+contract (`packages/server/src/lib/question-types.ts`): `mcq` (two or more options, at least one
+correct), `true_false` (exactly two options, exactly one correct), `open` (no options, with a model
+answer) and `spelling` (one or more accepted spellings, every one marked `isCorrect: true`). A
+choice item needs an explanation of at least 80 characters that never names or quotes an option; a
+`spelling` item has an optional explanation as feedback; an `open` item needs a model answer. A
+validation failure writes no row. The tool schema and the `execute` guard cap an add at
+`QUESTION_ADD_MAX` (30) and a delete at `WRITE_BATCH_MAX` (50); a larger batch answers
+`UNPROCESSABLE_ENTITY` before any controller call. `update_question` requires `type` and `answers`
+together and applies the same shared contract answer rules, a stricter tool contract than the HTTP
 `UpdateQuestionSchema` (left unchanged for legacy edits); the question service still checks the
-authoring rules on the merged item. `delete_questions` uses the existing batch-delete path: a partial
-batch returns `deleted` and `skipped`, and a batch with no deletable question answers `FORBIDDEN`
-through `runWrite`'s `reject` hook. An unknown skipped reason is never invented (`INTERNAL_SERVER`).
+authoring rules on the merged item. `delete_questions` uses the existing batch-delete path: a
+partial batch returns `deleted` and `skipped`, and a batch with no deletable question answers
+`FORBIDDEN` through `runWrite`'s `reject` hook. An unknown skipped reason is never invented
+(`INTERNAL_SERVER`).
 
 **Answer-key boundary.** No write tool returns `explanation`, `modelAnswer` or `isCorrect`.
 `update_question` maps the controller payload to the four non-key fields even when the controller

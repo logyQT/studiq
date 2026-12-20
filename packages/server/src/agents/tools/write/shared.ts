@@ -4,7 +4,7 @@ import type { ControllerResponse } from '@studiq/server/lib/controller-response'
 import {
   EXPLANATION_MAX_LENGTH,
   MODEL_ANSWER_MAX_LENGTH,
-  questionOptionIssues,
+  questionTransferAnswerIssues,
 } from '@studiq/server/lib/question-explanation';
 import { z } from '@studiq/server/lib/zod';
 import {
@@ -79,7 +79,7 @@ export const updateQuestionPatchSchema = z
       ctx.addIssue({ code: 'custom', message: 'Give type with answers', path: ['type'] });
     }
     if (value.type !== undefined && value.answers !== undefined) {
-      for (const issue of questionOptionIssues(value.type, value.answers)) {
+      for (const issue of questionTransferAnswerIssues(value.type, value.answers)) {
         ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
       }
     }
