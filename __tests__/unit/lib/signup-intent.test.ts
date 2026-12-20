@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 describe('sign-up intent (#1192)', () => {
   it('resolves only allowlisted keys to a path', () => {
     expect(signupDestination('start-quiz')).toBe('/app/study/quiz');
-    expect(signupDestination('university-plan')).toBe('/setup/org');
+    expect(signupDestination('university-plan')).toBeNull();
     expect(signupDestination('free-plan')).toBeNull();
   });
 
@@ -49,7 +49,7 @@ describe('sign-up intent (#1192)', () => {
     expect(isSignupIntent('plan:ace\n')).toBe(false);
   });
 
-  it('sends an organisation plan to the organisation setup and keeps a personal plan key', () => {
+  it('gives an organisation plan its own key and keeps a personal plan key', () => {
     expect(planIntent({ key: 'launch', scope: 'organization' })).toBe('university-plan');
     expect(planIntent({ key: 'ace', scope: 'user' })).toBe('plan:ace');
   });

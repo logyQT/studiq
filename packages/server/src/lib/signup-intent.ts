@@ -8,7 +8,7 @@ const DESTINATIONS = new Map<string, string | null>([
   ['start-quiz', '/app/study/quiz'],
   ['free-plan', null],
   ['premium-plan', null],
-  ['university-plan', '/setup/org'],
+  ['university-plan', null],
 ]);
 
 /** The tile of one plan of the pricing pages. It is recorded and has no destination yet. */
