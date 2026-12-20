@@ -192,6 +192,7 @@ describe('question write tool approval flags', () => {
 
 describe('create_question_bank', () => {
   it('validates bank name and description bounds at the input schema', async () => {
+    expect(await acceptsToolInput(createQuestionBankTool.inputSchema, { name: 'A' })).toBe(true);
     expect(
       await acceptsToolInput(createQuestionBankTool.inputSchema, { name: 'a'.repeat(128) }),
     ).toBe(true);
