@@ -6,7 +6,6 @@ import {
   generatePalette,
   isBrandScheme,
   resolveEffectiveSeeds,
-  type BrandScheme,
   type BrandingSeeds,
 } from '@studiq/palette';
 import {
@@ -30,17 +29,18 @@ import { Lock } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { PlanUnionBadge } from '@/components/billing/plan-union-badge';
-import { BrandingPreview } from '@/components/manage/branding-preview';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
+import { useBrandingDraft } from '@/hooks/use-branding-draft';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPut, apiUploadFile } from '@/lib/api';
 import { DEFAULT_BRAND_COLOR } from '@/lib/brand-color';
+import { isSameBrandingFields, type BrandingFields } from '@/lib/branding-draft';
 import { formatDate } from '@/lib/datetime';
 import { ORGANIZATION_PRICING_URL } from '@/lib/pricing-urls';
 
@@ -62,12 +62,7 @@ interface OrganizationDetail {
   brand_scheme: string;
 }
 
-interface BrandingDraft {
-  primary: string | null;
-  background: string | null;
-  accent: string | null;
-  scheme: BrandScheme;
-}
+type BrandingDraft = BrandingFields;
 
 /**
  * Locked state shown when the org's plan lacks the `branding` feature.
@@ -108,6 +103,7 @@ export default function SettingsPage() {
     url: '/api/v1/subscription-plans',
   });
   const { activeOrg } = useOrgs();
+  const preview = useBrandingDraft();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Branding controls are plan-gated (issue #108). Org name and the
@@ -144,13 +140,26 @@ export default function SettingsPage() {
     organization?.brand_scheme,
   ]);
 
-  // The draft follows the stored row until the admin edits a field.
-  const [edited, setEdited] = useState<Partial<BrandingDraft>>({});
-  useEffect(() => {
-    setEdited({});
-  }, [organization?.id, storedDraft]);
+  const previewDraft = preview.draft?.orgId === organization?.id ? preview.draft : null;
+  const draft: BrandingDraft = previewDraft
+    ? {
+        primary: previewDraft.primary,
+        background: previewDraft.background,
+        accent: previewDraft.accent,
+        scheme: previewDraft.scheme,
+      }
+    : storedDraft;
 
-  const draft: BrandingDraft = { ...storedDraft, ...edited };
+  function updateDraft(patch: Partial<BrandingDraft>) {
+    if (!organization) return;
+    const next = { ...draft, ...patch };
+    if (isSameBrandingFields(next, storedDraft)) {
+      preview.clearDraft();
+      return;
+    }
+    preview.setDraft({ orgId: organization.id, ...next });
+  }
+
   const seeds = useMemo<BrandingSeeds>(
     () => ({ primary: draft.primary, background: draft.background, accent: draft.accent }),
     [draft.primary, draft.background, draft.accent],
@@ -200,7 +209,6 @@ export default function SettingsPage() {
     if (!paletteResult.ok) return;
     try {
       await saveBranding.mutateAsync(draft);
-      setEdited({});
       toast.success(t('color_updated'));
     } catch {
       toast.error(t('save_failed'));
@@ -294,9 +302,7 @@ export default function SettingsPage() {
                         id="brand-color"
                         type="color"
                         value={primaryDisplay}
-                        onChange={(e) =>
-                          setEdited((prev) => ({ ...prev, primary: e.target.value }))
-                        }
+                        onChange={(e) => updateDraft({ primary: e.target.value })}
                         className="h-9 w-16 p-1"
                       />
                       <span className="text-sm text-muted-foreground">{primaryDisplay}</span>
@@ -307,7 +313,7 @@ export default function SettingsPage() {
                         variant="link"
                         size="sm"
                         className="mt-1.5 h-auto p-0 text-xs"
-                        onClick={() => setEdited((prev) => ({ ...prev, primary: null }))}
+                        onClick={() => updateDraft({ primary: null })}
                       >
                         {t('use_default_primary')}
                       </Button>
@@ -327,9 +333,7 @@ export default function SettingsPage() {
                           id="brand-background-color"
                           type="color"
                           value={backgroundDisplay}
-                          onChange={(e) =>
-                            setEdited((prev) => ({ ...prev, background: e.target.value }))
-                          }
+                          onChange={(e) => updateDraft({ background: e.target.value })}
                           className="h-9 w-16 p-1"
                         />
                         <span className="text-sm text-muted-foreground">{backgroundDisplay}</span>
@@ -338,7 +342,7 @@ export default function SettingsPage() {
                           variant="outline"
                           size="sm"
                           disabled={draft.background === null}
-                          onClick={() => setEdited((prev) => ({ ...prev, background: null }))}
+                          onClick={() => updateDraft({ background: null })}
                         >
                           {t('use_default_background')}
                         </Button>
@@ -357,9 +361,7 @@ export default function SettingsPage() {
                           id="brand-accent-color"
                           type="color"
                           value={accentDisplay}
-                          onChange={(e) =>
-                            setEdited((prev) => ({ ...prev, accent: e.target.value }))
-                          }
+                          onChange={(e) => updateDraft({ accent: e.target.value })}
                           className="h-9 w-16 p-1"
                         />
                         <span className="text-sm text-muted-foreground">{accentDisplay}</span>
@@ -368,7 +370,7 @@ export default function SettingsPage() {
                           variant="outline"
                           size="sm"
                           disabled={draft.accent === null}
-                          onClick={() => setEdited((prev) => ({ ...prev, accent: null }))}
+                          onClick={() => updateDraft({ accent: null })}
                         >
                           {t('derive_accent')}
                         </Button>
@@ -386,9 +388,7 @@ export default function SettingsPage() {
                     <Select
                       value={draft.scheme}
                       onValueChange={(value) => {
-                        if (isBrandScheme(value)) {
-                          setEdited((prev) => ({ ...prev, scheme: value }));
-                        }
+                        if (isBrandScheme(value)) updateDraft({ scheme: value });
                       }}
                     >
                       <SelectTrigger id="brand-scheme" className="mt-2 w-full sm:w-56">
@@ -418,7 +418,7 @@ export default function SettingsPage() {
                     </div>
                   )}
 
-                  <div>
+                  <div className="flex items-center gap-2">
                     <Button
                       size="sm"
                       disabled={saveBranding.isPending || !paletteResult.ok}
@@ -426,6 +426,17 @@ export default function SettingsPage() {
                     >
                       {saveBranding.isPending ? t('saving') : t('save_button')}
                     </Button>
+                    {preview.dirty && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={saveBranding.isPending}
+                        onClick={preview.clearDraft}
+                      >
+                        {t('discard_changes')}
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -435,18 +446,6 @@ export default function SettingsPage() {
           )}
         </CardContent>
       </Card>
-
-      {canBrand && organization && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('branding_preview_title')}</CardTitle>
-            <CardDescription>{t('branding_preview_desc')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <BrandingPreview seeds={seeds} />
-          </CardContent>
-        </Card>
-      )}
 
       <Card>
         <CardHeader>

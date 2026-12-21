@@ -19,8 +19,10 @@ whole product:
   reload never flashes the default StudiQ colours or the wrong scheme.
 - Public-facing pages (marketing, auth and service pages) keep the fixed StudiQ
   scheme. Org branding and enforced schemes apply only to product app routes.
-- The settings page shows a live preview of seven key screens in light and dark mode
-  before the admin saves.
+- Color/scheme edits preview immediately across the app on the client only: a
+  top-bar badge says Preview mode / Unsaved theme changes, the manager can walk
+  around product pages, and Save or Discard ends the preview (no seven-screen
+  mock preview).
 
 ## Non-goals (MVP)
 
@@ -227,33 +229,29 @@ between `generateViewport`, `RootLayout` and pages in one request.
 - Response schemas (`UpdateOrganizationSchema` response path, settings fetch, `listOrgs`)
   include the new fields and `brand_scheme`.
 
-## Settings and preview
+## Settings and preview mode
 
 `/manage/settings`:
 
 - Keep the existing logo controls and locked card for plans without `branding`.
 - Primary colour picker keeps the existing label and picker semantics.
-- Add background colour (clearable to default) and accent colour (clearable to derived)
+- Background colour (clearable to default) and accent colour (clearable to derived)
   pickers, plus a scheme select (`Member choice`, `Follow system`, `Light`, `Dark`).
-- Live validation uses the shared generator. Invalid seeds show a localized error next
-  to the affected field and disable Save. Valid edits preview live.
-- One Save writes seeds and scheme in one `PUT /api/v1/organization/:id` (send all four
-  fields so a cleared seed writes null). Invalidate `['orgs']`, so the provider updates
-  the live app without a reload.
-- Add `BrandingPreview`: seven key product screens built from `@studiq/ui` components
-  with fixed sample data, inside a scoped token wrapper:
-  1. Study dashboard (`/app`)
-  2. Quiz session
-  3. Flashcard review
-  4. Stats with charts
-  5. Class assignments (`/edu/assignments`)
-  6. Members table (`/manage/members`)
-  7. Branding settings form (the current page)
-     Each screen renders in light and dark from the draft palette through a local scoped
-     style block (`.brand-preview` and `.brand-preview.dark`). A screen selector and a
-     light/dark toggle switch the preview without touching the real theme. Preview never
-     writes to `document.documentElement`.
-- All new copy exists in `en` and `pl`.
+- No mock screens or live-preview card.
+- Edits write a client-only `BrandingDraft` (`primary`, `background`, `accent`,
+  `scheme`, `orgId`) held in `BrandingProvider` and mirrored to `sessionStorage`
+  keyed by org. Nothing is sent to the API until Save. Drafts from another org are
+  discarded; drafts equal to the saved row clear themselves.
+- `BrandingProvider` applies the draft over the saved branding for the app surface
+  only (`applyBrandingDraft`), including scheme enforcement and the app surface ramp.
+  Invalid seed sets keep the saved palette and preview only the chosen scheme; the
+  settings form shows the constraint error and disables Save.
+- `BrandingPreviewBadge` sits in the AppShell top bar while the draft is dirty:
+  `Preview mode · Unsaved theme changes`, links back to `/manage/settings`, and has a
+  Discard (X) action. The settings form also shows **Discard changes** beside Save.
+- Saving writes all four fields with one `PUT`; when the refetched org snapshot equals
+  the draft the draft clears and the badge disappears. Save does not use the draft
+  until the user clicks it.
 
 ## Migration and tests
 
@@ -269,8 +267,10 @@ db:lint` and `bun run review:changed`.
 - Run `bun run lint`, `bun run typecheck:all`, `bun run knip`, `bun run test:unit`,
   `bun run format:check`, and a production build through `bun run env:build`/`env:ensure`.
 - Local QA: create an organization on a plan with `branding`, edit seeds and scheme,
-  hard reload on a product page, verify first paint has the palette/class and no flash;
-  switch org and personal scope; verify invalid seeds are refused.
+  verify the client draft updates app surfaces and the top-bar badge without an API
+  write, walk the app in preview mode, discard and save, hard reload public and app
+  pages, verify first paint/theme cleanup and surface isolation, switch personal
+  scope, and verify invalid seeds are refused.
 
 ## Flagged existing token uses
 
@@ -324,13 +324,14 @@ Residual notes (not branding leaks, kept out of scope): `<meta name="theme-color
 server-rendered per document and does not update on client-side surface transitions; the
 public signed-in header still reuses account-menu components for dashboard links; some
 marketing previews reuse app components, whose tokens remain fixed by the public scheme
-gate.
+gate. The old seven-screen mock preview was removed in favour of client draft preview
+mode with the top-bar indicator.
 
 ## Delivery phases
 
 1. **MVP (functional)**: migration and columns, palette package and generator tests,
    model/controller/service updates, server resolver and SSR palette/scheme injection,
    `BrandingProvider` and `ThemeSwitch` lock, settings form with three seeds and scheme,
-   seven-screen preview, local build and tests.
-2. **Polish after MVP**: visual refinement of preview screens, threshold tuning,
-   any QA findings, docs (`DESIGN.md` token note) if needed.
+   client draft preview mode with top-bar badge, local build and tests.
+2. **Polish after MVP**: threshold tuning, any QA findings, docs (`DESIGN.md` token
+   note) if needed.

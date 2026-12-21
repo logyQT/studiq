@@ -7,11 +7,18 @@ import {
   type BrandingSnapshot,
 } from '@studiq/palette';
 import { usePathname } from 'next/navigation';
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
 import { BrandingContext, type Branding } from '@/hooks/use-branding';
+import { BrandingDraftContext } from '@/hooks/use-branding-draft';
+import {
+  BRANDING_DRAFT_STORAGE_KEY,
+  isBrandingDraftDirty,
+  parseStoredBrandingDraft,
+  type BrandingDraft,
+} from '@/lib/branding-draft';
 import { resolveRequestSurface } from '@/lib/surface';
 
 function toBranding(snapshot: BrandingSnapshot | null): Branding {
@@ -37,6 +44,25 @@ function toBranding(snapshot: BrandingSnapshot | null): Branding {
     palette: snapshot.palette,
     isEnabled: true,
   };
+}
+
+/**
+ * Apply the unsaved client draft over the saved snapshot. An invalid seed set
+ * (for example an accent still too close to the primary while the manager is
+ * editing) keeps the saved palette and previews only the chosen scheme.
+ */
+function applyBrandingDraft(
+  base: BrandingSnapshot | null,
+  draft: BrandingDraft | null,
+): BrandingSnapshot | null {
+  if (!base || draft?.orgId !== base.orgId) return base;
+  const result = buildBrandingSnapshot({
+    orgId: base.orgId,
+    logoUrl: base.logoUrl,
+    seeds: { primary: draft.primary, background: draft.background, accent: draft.accent },
+    scheme: draft.scheme,
+  });
+  return result.ok ? result.snapshot : { ...base, scheme: draft.scheme };
 }
 
 /**
@@ -91,52 +117,14 @@ function AppBrandingData({
     onSnapshot(live);
   }, [live, onSnapshot]);
 
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const palette = live?.palette ?? null;
-
-    if (palette && live) {
-      root.dataset.brandOrg = live.orgId;
-    } else {
-      delete root.dataset.brandOrg;
-    }
-
-    let style = document.getElementById('brand-palette-live');
-    if (palette && live) {
-      if (!style) {
-        style = document.createElement('style');
-        style.id = 'brand-palette-live';
-        document.head.appendChild(style);
-      }
-      style.textContent = buildRootPaletteCss(palette, live.orgId);
-    } else if (style) {
-      style.textContent = '';
-    }
-  }, [live]);
-
-  // An enforced `system` scheme follows the OS; next-themes cannot force it
-  // through `forcedTheme`, so apply the resolved class while it is active.
-  useLayoutEffect(() => {
-    if (live?.scheme !== 'system') return undefined;
-    const root = document.documentElement;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      root.classList.toggle('dark', media.matches);
-      root.classList.toggle('light', !media.matches);
-      root.style.colorScheme = media.matches ? 'dark' : 'light';
-    };
-    apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
-  }, [live?.scheme]);
-
   return null;
 }
 
 /**
- * Client surface gate for org branding. Public pages get no branding context
- * and no branding reads. The provider element stays the same across surface
- * changes, so a client navigation never remounts the app tree.
+ * Client surface gate and preview-mode controller for org branding. Public
+ * pages get no branding context and no branding reads. App pages apply the
+ * server snapshot plus any unsaved local draft for the whole app tree, so a
+ * manager can walk around the product in preview mode before saving.
  */
 export function BrandingProvider({
   initial,
@@ -150,10 +138,59 @@ export function BrandingProvider({
   const [snapshot, setSnapshot] = useState<BrandingSnapshot | null>(() =>
     surface === 'app' ? initial : null,
   );
+  const [draft, setDraftState] = useState<BrandingDraft | null>(null);
+
+  const setDraft = useCallback((next: BrandingDraft) => {
+    setDraftState(next);
+    try {
+      window.sessionStorage.setItem(BRANDING_DRAFT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Preview still lives in React state when storage is unavailable.
+    }
+  }, []);
+
+  const clearDraft = useCallback(() => {
+    setDraftState(null);
+    try {
+      window.sessionStorage.removeItem(BRANDING_DRAFT_STORAGE_KEY);
+    } catch {
+      // Nothing to clear when storage is unavailable.
+    }
+  }, []);
+
+  // Restore a tab-local preview draft after hydration (client-only state).
+  useEffect(() => {
+    try {
+      const stored = parseStoredBrandingDraft(
+        window.sessionStorage.getItem(BRANDING_DRAFT_STORAGE_KEY),
+      );
+      if (stored) setDraftState(stored);
+    } catch {
+      // Storage can be unavailable; no draft to restore.
+    }
+  }, []);
 
   useEffect(() => {
     setSnapshot(surface === 'app' ? initial : null);
   }, [initial, surface]);
+
+  // A stale draft from another organization never applies to this session.
+  useEffect(() => {
+    if (snapshot && draft && draft.orgId !== snapshot.orgId) clearDraft();
+  }, [clearDraft, draft, snapshot]);
+
+  // Equal to the saved snapshot: preview mode is over (for example after Save
+  // refetches the row, or after editing every field back).
+  useEffect(() => {
+    if (draft && draft.orgId === snapshot?.orgId && !isBrandingDraftDirty(draft, snapshot)) {
+      clearDraft();
+    }
+  }, [clearDraft, draft, snapshot]);
+
+  const effective = useMemo<BrandingSnapshot | null>(() => {
+    if (surface !== 'app') return null;
+    return applyBrandingDraft(snapshot, draft);
+  }, [draft, snapshot, surface]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -165,10 +202,58 @@ export function BrandingProvider({
     }
   }, [surface]);
 
+  useLayoutEffect(() => {
+    if (surface !== 'app') return;
+    const root = document.documentElement;
+    const palette = effective?.palette ?? null;
+
+    if (palette && effective) {
+      root.dataset.brandOrg = effective.orgId;
+    } else {
+      delete root.dataset.brandOrg;
+    }
+
+    const existing = document.getElementById('brand-palette-live');
+    if (palette && effective) {
+      const style = existing ?? document.createElement('style');
+      if (!existing) {
+        style.id = 'brand-palette-live';
+        document.head.appendChild(style);
+      }
+      style.textContent = buildRootPaletteCss(palette, effective.orgId);
+    } else if (existing) {
+      existing.textContent = '';
+    }
+  }, [effective, surface]);
+
+  // An enforced `system` scheme follows the OS; next-themes cannot force it
+  // through `forcedTheme`, so apply the resolved class while it is active.
+  useLayoutEffect(() => {
+    if (surface !== 'app' || effective?.scheme !== 'system') return undefined;
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      root.classList.toggle('dark', media.matches);
+      root.classList.toggle('light', !media.matches);
+      root.style.colorScheme = media.matches ? 'dark' : 'light';
+    };
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [effective?.scheme, surface]);
+
+  const dirty = surface === 'app' && isBrandingDraftDirty(draft, snapshot);
+  const draftState = useMemo(
+    () => ({ draft, dirty, setDraft, clearDraft }),
+    [clearDraft, dirty, draft, setDraft],
+  );
+
   return (
-    <BrandingContext.Provider value={toBranding(surface === 'app' ? snapshot : null)}>
-      {surface === 'app' ? <AppBrandingData initial={initial} onSnapshot={setSnapshot} /> : null}
-      {children}
-    </BrandingContext.Provider>
+    <BrandingDraftContext.Provider value={draftState}>
+      <BrandingContext.Provider value={toBranding(effective)}>
+        {surface === 'app' ? <AppBrandingData initial={initial} onSnapshot={setSnapshot} /> : null}
+        {children}
+      </BrandingContext.Provider>
+    </BrandingDraftContext.Provider>
   );
 }

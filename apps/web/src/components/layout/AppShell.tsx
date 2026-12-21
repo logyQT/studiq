@@ -5,6 +5,7 @@ import type React from 'react';
 import { AppSidebar } from '@/components/app-sidebar';
 import { AppSearch } from '@/components/layout/app-search';
 import { AreaGate } from '@/components/layout/area-gate';
+import { BrandingPreviewBadge } from '@/components/layout/branding-preview-badge';
 import { DashboardBreadcrumbs } from '@/components/layout/DashboardBreadcrumbs';
 import { GlobalShortcuts, ShortcutsButton } from '@/components/layout/global-shortcuts';
 import { NotificationBell } from '@/components/layout/notification-bell';
@@ -54,6 +55,7 @@ export function AppShell({
                 <DashboardBreadcrumbs />
               </div>
               <div className="ml-auto flex items-center gap-1 px-4">
+                <BrandingPreviewBadge />
                 <ShortcutsButton />
                 <NotificationBell />
               </div>
