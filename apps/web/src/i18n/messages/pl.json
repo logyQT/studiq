@@ -71,6 +71,7 @@
     "hint_dismiss": "Ukryj wskazówkę",
     "hint_decks": "Talia to zbiór fiszek o jednym temacie. Utwórz talię, dodaj do niej fiszki, a potem wróć do nich w zakładce Nauka zgodnie z harmonogramem powtórek.",
     "hint_question_banks": "Bank pytań grupuje pytania do testów i kartkówek. Utwórz bank, dodaj pytania, a potem użyj ich w teście.",
+    "hint_quizzes": "Quiz to zestaw pytań do wielokrotnego użytku. Zbuduj go z pytań z banku, a potem użyj do utworzenia kartkówki.",
     "hint_edu_assignments": "Kartkówka to test dla wybranych grup z terminem i limitem czasu. Zbuduj ją z pytań z banku, opublikuj, a wyniki zobaczysz w tym miejscu.",
     "hint_app_assignments": "Tutaj pojawią się kartkówki i sprawdziany od Twoich nauczycieli. Zacznij je przed terminem, bo po jego upływie nie będzie można ich oddać.",
     "hint_topics": "Temat grupuje fiszki i pytania z jednego zagadnienia. Utwórz temat, przypisz do niego materiał, a potem filtruj listy po temacie."
