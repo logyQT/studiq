@@ -5,9 +5,12 @@ import { Printer } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { BackLink } from '@/components/shared/back-link';
+import { ErrorState } from '@/components/shared/empty-state';
+import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { type PrintSettings, usePrintSettings } from '@/hooks/use-print-settings';
+import { detailState } from '@/lib/detail-state';
 import { quizKeys } from '@/lib/query-keys';
 
 interface PrintData {
@@ -36,7 +39,14 @@ export default function PrintQuizClient() {
   const t = useTranslations('EduQuizPrintPage');
   const { settings, ready, saveFailed, updateSetting, saveSettings } = usePrintSettings(id);
 
-  const { data: quiz } = useApiQuery<PrintData>({
+  const {
+    data: quiz,
+    isLoading,
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useApiQuery<PrintData>({
     queryKey: quizKeys.detail(id),
     url: `/api/v1/teacher/quizzes/${id}`,
   });
@@ -44,7 +54,35 @@ export default function PrintQuizClient() {
   // The quiz name is the breadcrumb label; the raw UUID must never render.
   useBreadcrumbLabel(id, quiz?.name);
 
-  if (!quiz) return null;
+  const state = detailState(
+    { isLoading, isPending, isError, error, hasData: quiz !== undefined },
+    [403, 404],
+  );
+
+  if (state === 'loading') {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="h-8 w-48 bg-muted animate-pulse rounded" />
+      </div>
+    );
+  }
+
+  if (state === 'error') {
+    return <ErrorState onRetry={() => void refetch()} />;
+  }
+
+  if (!quiz) {
+    const backToQuizzes = { href: '/edu/quizzes', label: t('back_to_quizzes') };
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <EntityNotFound
+          titleKey="quiz_not_found"
+          descriptionKey="quiz_not_found_desc"
+          fallback={backToQuizzes}
+        />
+      </div>
+    );
+  }
 
   const questions = quiz.quiz_questions
     .toSorted((a, b) => a.order_index - b.order_index)
@@ -52,7 +90,8 @@ export default function PrintQuizClient() {
   const totalPoints = questions.reduce((sum, row) => sum + row.points, 0);
 
   /** A switch keeps its place but shows no value until the saved settings are read. */
-  const switchProps = (key: keyof PrintSettings) => ({
+  const switchProps = (key: keyof PrintSettings, switchId: string) => ({
+    id: switchId,
     checked: settings[key],
     onCheckedChange: (value: boolean) => updateSetting(key, value),
     disabled: !ready,
@@ -89,38 +128,38 @@ export default function PrintQuizClient() {
           <CardContent key={ready ? 'ready' : 'pending'} className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <Label>{t('student_name')}</Label>
+                <Label htmlFor="print-student-name">{t('student_name')}</Label>
                 <p className="text-xs text-muted-foreground">{t('student_name_desc')}</p>
               </div>
-              <Switch {...switchProps('showNameField')} />
+              <Switch {...switchProps('showNameField', 'print-student-name')} />
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <Label>{t('class_field')}</Label>
+                <Label htmlFor="print-class">{t('class_field')}</Label>
                 <p className="text-xs text-muted-foreground">{t('class_field_desc')}</p>
               </div>
-              <Switch {...switchProps('showClassField')} />
+              <Switch {...switchProps('showClassField', 'print-class')} />
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <Label>{t('date_field')}</Label>
+                <Label htmlFor="print-date">{t('date_field')}</Label>
                 <p className="text-xs text-muted-foreground">{t('date_field_desc')}</p>
               </div>
-              <Switch {...switchProps('showDateField')} />
+              <Switch {...switchProps('showDateField', 'print-date')} />
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <Label>{t('points_per_question')}</Label>
+                <Label htmlFor="print-points">{t('points_per_question')}</Label>
                 <p className="text-xs text-muted-foreground">{t('points_per_question_desc')}</p>
               </div>
-              <Switch {...switchProps('showPoints')} />
+              <Switch {...switchProps('showPoints', 'print-points')} />
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <Label>{t('answer_key')}</Label>
+                <Label htmlFor="print-answer-key">{t('answer_key')}</Label>
                 <p className="text-xs text-muted-foreground">{t('answer_key_desc')}</p>
               </div>
-              <Switch {...switchProps('includeAnswerKey')} />
+              <Switch {...switchProps('includeAnswerKey', 'print-answer-key')} />
             </div>
           </CardContent>
         </Card>
@@ -245,13 +284,16 @@ export default function PrintQuizClient() {
               {questions.map((row, i) => {
                 const q = row.question;
                 const correctAnswers = q.question_answers.filter((a) => a.is_correct);
+                const isOpen = q.type === 'open' || q.type === 'spelling';
 
                 return (
                   <p key={row.question_id} className="mb-2">
                     {i + 1}.{' '}
                     {correctAnswers.length > 0
                       ? correctAnswers.map((a) => a.content).join(', ')
-                      : t('open_question')}
+                      : isOpen
+                        ? t('open_question')
+                        : t('answer_key_unavailable')}
                   </p>
                 );
               })}

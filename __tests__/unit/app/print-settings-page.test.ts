@@ -20,20 +20,8 @@ const ALL_ON = {
   includeAnswerKey: true,
 };
 
-const state = vi.hoisted(() => ({
-  ready: true,
-  saveFailed: false,
-  settings: {
-    showNameField: true,
-    showClassField: true,
-    showDateField: true,
-    showPoints: true,
-    includeAnswerKey: true,
-  },
-  updateSetting: vi.fn(),
-  saveSettings: vi.fn(),
-  printButton: null as PrintButtonProps | null,
-  quiz: {
+const state = vi.hoisted(() => {
+  const quiz = {
     id: 'quiz-1',
     name: 'Solar System Quiz',
     description: 'A short quiz about the planets.',
@@ -64,16 +52,49 @@ const state = vi.hoisted(() => ({
         },
       },
     ],
-  },
-}));
+  };
+  return {
+    ready: true,
+    saveFailed: false,
+    settings: {
+      showNameField: true,
+      showClassField: true,
+      showDateField: true,
+      showPoints: true,
+      includeAnswerKey: true,
+    },
+    updateSetting: vi.fn(),
+    saveSettings: vi.fn(),
+    printButton: null as PrintButtonProps | null,
+    quiz,
+    quizTemplate: quiz,
+    quizMissing: false,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  };
+});
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: 'quiz-1' }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...props }: { href: string; children?: React.ReactNode }) =>
     createElement('a', { href, ...props }, children),
 }));
-vi.mock('@/hooks/use-api', () => ({ useApiQuery: () => ({ data: state.quiz }) }));
+vi.mock('@/hooks/use-api', () => ({
+  useApiQuery: () => ({
+    data: state.quizMissing ? undefined : state.quiz,
+    isLoading: state.isLoading,
+    isPending: false,
+    isError: state.isError,
+    error: state.error,
+    refetch: state.refetch,
+  }),
+}));
 vi.mock('@/hooks/use-breadcrumbs', () => ({ useBreadcrumbLabel: vi.fn() }));
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({ data: { permissions: [] } }),
+}));
 vi.mock('@/hooks/use-print-settings', () => ({
   usePrintSettings: () => ({
     settings: state.settings,
@@ -116,6 +137,12 @@ beforeEach(() => {
   state.updateSetting = vi.fn();
   state.saveSettings = vi.fn(() => true);
   state.printButton = null;
+  state.quiz = state.quizTemplate;
+  state.quizMissing = false;
+  state.isLoading = false;
+  state.isError = false;
+  state.error = null;
+  state.refetch = vi.fn();
   printSpy = vi.fn();
   vi.stubGlobal('window', { print: printSpy });
 });
@@ -233,6 +260,85 @@ describe('quiz print page (#852)', () => {
 
     expect(html).toContain('The app cannot save the settings on this device.');
     expect(switches[3]?.checked).toBe(false);
+  });
+
+  it('pairs every switch with its label so it has an accessible name', () => {
+    const { html } = renderPage();
+    const labels = [...html.matchAll(/<label[^>]*for="([^"]+)"[^>]*>([^<]+)<\/label>/g)].map(
+      ([, forId, text]) => ({ forId, text }),
+    );
+    const switchIds = [...html.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(
+      ([tag]) => tag.match(/\bid="([^"]+)"/)?.[1],
+    );
+
+    expect(switchIds).toHaveLength(5);
+    expect(labels.map(({ text }) => text)).toEqual([
+      'Student Name Field',
+      'Class Field',
+      'Date Field',
+      'Points Per Question',
+      'Answer Key',
+    ]);
+    expect(labels.map(({ forId }) => forId)).toEqual(switchIds);
+  });
+
+  it('holds the loading placeholder while the quiz query is in flight', () => {
+    state.quizMissing = true;
+    state.isLoading = true;
+
+    const { html } = renderPage();
+
+    expect(html).toContain('animate-pulse');
+    expect(html).not.toContain('Quiz not found');
+  });
+
+  it('offers a retry when the quiz query fails', () => {
+    state.quizMissing = true;
+    state.isError = true;
+
+    const { html } = renderPage();
+
+    expect(html).toContain('The list could not be loaded');
+    expect(html).toContain('Try again');
+  });
+
+  it('shows the not-found state with a way back when the quiz is missing', () => {
+    state.quizMissing = true;
+
+    const { html } = renderPage();
+
+    expect(html).toContain('Quiz not found');
+    expect(html).toContain('href="/edu/quizzes"');
+    expect(html).toContain('Back to quizzes');
+    expect(html).not.toContain('print-container');
+  });
+
+  it('labels a choice question with an unavailable key instead of calling it open', () => {
+    state.quiz = {
+      ...state.quiz,
+      quiz_questions: [
+        ...state.quiz.quiz_questions,
+        {
+          question_id: 'q-3',
+          order_index: 2,
+          points: 1,
+          question: {
+            id: 'q-3',
+            content: 'Which planet is the largest?',
+            type: 'mcq',
+            question_answers: [
+              { id: 'a-3', content: 'Jupiter', is_correct: false },
+              { id: 'a-4', content: 'Saturn', is_correct: false },
+            ],
+          },
+        },
+      ],
+    };
+
+    const { preview } = renderPage();
+
+    expect(preview).toContain('3. Answer unavailable');
+    expect(preview.match(/\(open question\)/g)).toHaveLength(1);
   });
 
   it.each([

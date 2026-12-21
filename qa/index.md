@@ -132,7 +132,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-ASG-07  | P2 ważny       | Wyniki kartkówki – lista uczniów                                     | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-08  | P1 krytyczny   | Ocena odpowiedzi ucznia (per uczeń)                                  | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-09  | P2 ważny       | Eksport odpowiedzi                                                   | —           | EDU – Panel nauczyciela (/edu)                    |
-| EDU-ASG-10  | P2 ważny       | Wydruk kartkówki i klucz odpowiedzi                                  | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-ASG-10  | P2 ważny       | Wydruk quizu i klucz odpowiedzi                                      | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-11  | P2 ważny       | Kartkówka kolegi z klasy, której uczę                                | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-01  | P2 ważny       | Lista i tworzenie grup                                               | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-02  | P2 ważny       | Zarządzanie członkami grupy                                          | EDU-GRP-01  | EDU – Panel nauczyciela (/edu)                    |

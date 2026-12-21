@@ -3638,6 +3638,7 @@
   },
   "EduQuizPrintPage": {
     "back_to_quiz": "Wróć do quizu",
+    "back_to_quizzes": "Wróć do quizów",
     "print_button": "Drukuj",
     "settings_title": "Ustawienia drukowania",
     "print_hint": "Użyj Drukuj, Ctrl+P lub Cmd+P, aby zapisać podgląd jako PDF.",
@@ -3649,6 +3650,7 @@
     "pts_plural": "{count} pkt",
     "answer_key": "Klucz odpowiedzi",
     "open_question": "(pytanie otwarte)",
+    "answer_key_unavailable": "Odpowiedź niedostępna",
     "student_name": "Pole imienia i nazwiska",
     "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
     "class_field": "Pole klasy",

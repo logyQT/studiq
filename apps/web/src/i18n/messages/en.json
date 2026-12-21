@@ -3638,6 +3638,7 @@
   },
   "EduQuizPrintPage": {
     "back_to_quiz": "Back to quiz",
+    "back_to_quizzes": "Back to quizzes",
     "print_button": "Print",
     "settings_title": "Print Settings",
     "print_hint": "Use Print, Ctrl+P or Cmd+P to save the preview as a PDF.",
@@ -3649,6 +3650,7 @@
     "pts_plural": "{count} pts",
     "answer_key": "Answer Key",
     "open_question": "(open question)",
+    "answer_key_unavailable": "Answer unavailable",
     "student_name": "Student Name Field",
     "student_name_desc": "Show name line on printed tests",
     "class_field": "Class Field",

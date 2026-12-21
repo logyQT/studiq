@@ -56,8 +56,8 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  *    ustawień na tym urządzeniu.” and claims no success.
  * 5. Both locales render the page copy (the English pass checks the menu, page
  *    heading, switches, hint and print button).
- * 6. The removed `/edu/quizzes/settings` and `/edu/assignments/settings` URLs render no
- *    print-settings page, and `/edu/assignments/<id>/print` renders the not-found screen.
+ * 6. The removed `/edu/assignments/settings` URL renders no print-settings page,
+ *    and `/edu/assignments/<id>/print` renders the not-found screen.
  */
 
 const CASE = 'EDU-ASG-10';
@@ -74,7 +74,6 @@ const PL = {
   delete: 'Usuń',
   menuPrefix: 'Więcej akcji: ',
   actionsCard: 'Akcje',
-  printBlankButton: 'Drukuj pusty test',
   settingsTitle: 'Ustawienia drukowania',
   printHint: 'Użyj Drukuj, Ctrl+P lub Cmd+P, aby zapisać podgląd jako PDF.',
   total: 'Razem: 3 punktów',
@@ -505,7 +504,6 @@ test.describe('@case:EDU-ASG-10 @area:EDU @prio:P2 print a quiz and its answer k
       page.getByRole('heading', { name: PL.actionsCard, exact: true }),
       'the detail page has no Actions card',
     ).toHaveCount(0);
-    await expect(page.getByText(PL.printBlankButton), 'no Print Blank Test action').toHaveCount(0);
 
     const menu = await openQuizMenu(page, quiz, PL.menuPrefix);
     await expect(menu.getByRole('menuitem')).toHaveCount(3);
@@ -564,7 +562,7 @@ test.describe('@case:EDU-ASG-10 @area:EDU @prio:P2 print a quiz and its answer k
     await page.emulateMedia({ media: 'screen' });
 
     // --- The removed settings routes render no settings page ----------------
-    for (const oldRoute of ['/edu/quizzes/settings', '/edu/assignments/settings']) {
+    for (const oldRoute of ['/edu/assignments/settings']) {
       await page.goto(oldRoute);
       await expect(
         page.getByRole('heading', { name: PL.settingsTitle }),

@@ -35,9 +35,9 @@ Kartkówka z pytaniami.
   menu whose accessible name is „Więcej akcji: <nazwa quizu>” (English: „More actions: <quiz
   name>”); the menu opens from the keyboard and its items carry the `menuitem` role. Delete is
   withheld without `quiz.templates`; Print stays either way. The page has no „Akcje” card and no
-  „Drukuj pusty test” action. The old `/edu/quizzes/settings`,
-  `/edu/assignments/<id>/print` and `/edu/assignments/settings` routes do not exist (the
-  settings pages are gone; the assignment print path renders the not-found screen).
+  „Drukuj pusty test” action. The old `/edu/assignments/<id>/print` and
+  `/edu/assignments/settings` routes do not exist (the settings page is gone; the
+  assignment print path renders the not-found screen).
 - Print page: `/edu/quizzes/<id>/print` is the page-level settings step before printing. It shows
   the five switches („Pole imienia i nazwiska”, „Pole klasy”, „Pole daty”, „Punkty za pytanie”,
   „Klucz odpowiedzi”), the live print preview and the primary „Drukuj” button (English: „Print”).

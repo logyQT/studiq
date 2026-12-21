@@ -4,8 +4,8 @@ Every case in `qa/cases/` mapped to the technique that should own it. This is th
 classification, not the scoreboard — what has actually shipped is tracked in `#926`
 (which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **205 cases**: 187 end-to-end, 10 API-level,
-  8 manual-owned — four of them carry a partial spec, and all eight are listed
+- **205 cases**: 188 end-to-end, 10 API-level,
+  7 manual-owned — three of them carry a partial spec, and all seven are listed
   with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
   API work is filed under `e2e`, because the UI is what has to be exercised either way.
@@ -24,7 +24,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | APP       |       1 |      0 |      0 |       1 |
 | AUT       |      20 |      0 |      0 |      20 |
 | BIL       |      10 |      0 |      0 |      10 |
-| EDU       |      43 |      0 |      2 |      45 |
+| EDU       |      44 |      0 |      1 |      45 |
 | LIM       |       2 |      1 |      1 |       4 |
 | MGR       |      30 |      0 |      0 |      30 |
 | NFR       |       3 |      0 |      5 |       8 |
@@ -32,7 +32,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
 | STU       |      54 |      1 |      0 |      55 |
-| **total** | **187** | **10** |  **8** | **205** |
+| **total** | **188** | **10** |  **7** | **205** |
 
 ## Cases
 
@@ -80,7 +80,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | EDU-ASG-07  | EDU  | P2   | e2e    |                                                                      |
 | EDU-ASG-08  | EDU  | P1   | e2e    |                                                                      |
 | EDU-ASG-09  | EDU  | P2   | e2e    |                                                                      |
-| EDU-ASG-10  | EDU  | P2   | manual | print layout - needs a print/PDF pipeline, not a DOM assertion       |
+| EDU-ASG-10  | EDU  | P2   | e2e    | menu → print page, per-quiz settings, PDF via page.pdf()             |
 | EDU-ASG-11  | EDU  | P2   | e2e    | kartkówka kolegi na liście, szczegół odmówiony (ADR-0015 6e)         |
 | EDU-DECK-01 | EDU  | P2   | e2e    |                                                                      |
 | EDU-DECK-02 | EDU  | P1   | e2e    |                                                                      |
@@ -246,16 +246,15 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 
 ## Manual-owned, with the reason automation cannot cover the whole case
 
-| case       | reason                                                         | partial spec  |
-| ---------- | -------------------------------------------------------------- | ------------- |
-| EDU-ASG-10 | print layout - needs a print/PDF pipeline, not a DOM assertion | print view    |
-| EDU-QZ-04  | offline/online recovery mid-flow - CDP network emulation       | —             |
-| LIM-02     | mutates plan_limits directly in SQL before the UI check        | the real caps |
-| NFR-03     | theme sweep across key screens - visual judgement              | —             |
-| NFR-05     | keyboard-only walkthrough - focus order, not assertions        | focus order   |
-| NFR-06     | offline behaviour across four flows - CDP emulation            | —             |
-| NFR-07     | console/network dependency sweep - judgement over a whole run  | smoke journey |
-| NFR-08     | cross-browser smoke matrix - needs the browser matrix job      | —             |
+| case      | reason                                                        | partial spec  |
+| --------- | ------------------------------------------------------------- | ------------- |
+| EDU-QZ-04 | offline/online recovery mid-flow - CDP network emulation      | —             |
+| LIM-02    | mutates plan_limits directly in SQL before the UI check       | the real caps |
+| NFR-03    | theme sweep across key screens - visual judgement             | —             |
+| NFR-05    | keyboard-only walkthrough - focus order, not assertions       | focus order   |
+| NFR-06    | offline behaviour across four flows - CDP emulation           | —             |
+| NFR-07    | console/network dependency sweep - judgement over a whole run | smoke journey |
+| NFR-08    | cross-browser smoke matrix - needs the browser matrix job     | —             |
 
 A partial spec pins the part a browser can see; it does not move the case off the
 manual checklist. The four with `—` are the ones with no spec at all.
