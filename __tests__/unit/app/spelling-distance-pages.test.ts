@@ -124,10 +124,9 @@ describe('spelling distance hints on result pages', () => {
 
     const markup = renderToStaticMarkup(createElement(ReviewAssignmentPage));
 
-    expect(markup).toContain(
-      'AppAssignmentReviewPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
-    );
-    expect(markup.match(/AppAssignmentReviewPage\.spelling_distance/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_almost');
+    expect(markup.match(/SpellingFeedback\.verdict_almost/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_correct');
   });
 
   it('shows the distance only on the incorrect spelling answer in attempt grading', () => {
@@ -182,10 +181,9 @@ describe('spelling distance hints on result pages', () => {
 
     const markup = renderToStaticMarkup(createElement(StudentGradingClient));
 
-    expect(markup).toContain(
-      'EduGradingPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
-    );
-    expect(markup.match(/EduGradingPage\.spelling_distance/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_almost');
+    expect(markup.match(/SpellingFeedback\.verdict_almost/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_correct');
   });
 
   it('renders the server distance hint on the per-question grading page', () => {
@@ -205,7 +203,6 @@ describe('spelling distance hints on result pages', () => {
             {
               question_id: 'q-spell',
               text_answer: 'dam',
-              spelling_closeness: 'almost',
               closest_spelling: 'dom',
               teacher_points: null,
               teacher_feedback: null,
@@ -222,6 +219,7 @@ describe('spelling distance hints on result pages', () => {
             {
               question_id: 'q-spell',
               text_answer: 'dom',
+              closest_spelling: 'dom',
               teacher_points: null,
               teacher_feedback: null,
             },
@@ -232,9 +230,8 @@ describe('spelling distance hints on result pages', () => {
 
     const markup = renderToStaticMarkup(createElement(PerQuestionGradingClient));
 
-    expect(markup).toContain(
-      'EduPerQuestionGradingPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
-    );
-    expect(markup.match(/EduPerQuestionGradingPage\.spelling_distance/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_almost');
+    expect(markup.match(/SpellingFeedback\.verdict_almost/g)).toHaveLength(1);
+    expect(markup).toContain('SpellingFeedback.verdict_correct');
   });
 });

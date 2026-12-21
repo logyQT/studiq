@@ -1,8 +1,9 @@
 import {
+  analyzeSpelling,
   closestSpelling,
-  damerauLevenshteinDistance,
   isSpellingCorrect,
   normalizeSpelling,
+  stripDiacritics,
 } from '@studiq/server/lib/spelling';
 import { describe, expect, it } from 'vitest';
 
@@ -31,58 +32,91 @@ describe('spelling grading', () => {
   });
 });
 
-describe('spelling distance', () => {
-  it('counts insertions, deletions, substitutions and adjacent transpositions', () => {
-    expect(damerauLevenshteinDistance('dom', 'dom')).toBe(0);
-    expect(damerauLevenshteinDistance('dom', 'domu')).toBe(1);
-    expect(damerauLevenshteinDistance('domu', 'dom')).toBe(1);
-    expect(damerauLevenshteinDistance('dom', 'dam')).toBe(1);
-    expect(damerauLevenshteinDistance('teh', 'the')).toBe(1);
-    expect(damerauLevenshteinDistance('kitten', 'sitting')).toBe(3);
-    expect(damerauLevenshteinDistance('', 'dom')).toBe(3);
-    expect(damerauLevenshteinDistance('dom', '')).toBe(3);
+describe('spelling feedback analysis', () => {
+  it('strips diacritics including Polish ł', () => {
+    expect(stripDiacritics('Łódź')).toBe('lodz');
+    expect(stripDiacritics('żółty')).toBe('zolty');
   });
 
-  it('uses the same normalisation as grading', () => {
-    expect(damerauLevenshteinDistance('  HOUSE  ', 'house')).toBe(0);
-    expect(damerauLevenshteinDistance('zolc', 'żółć')).toBe(4);
-    expect(damerauLevenshteinDistance('cafe\u0301', 'caf\u00e9')).toBe(0);
+  it.each([
+    ['good moring', 'good morning', 'almost', true],
+    ['the quick fox', 'the quick brown fox', 'almost', true],
+    ['I am very very happy', 'I am very happy', 'almost', true],
+    ['a red big house', 'a big red house', 'word_order', true],
+    ['I like it alot', 'I like it a lot', 'spacing', true],
+    ['any thing works', 'anything works', 'spacing', true],
+    ['zolty', 'żółty', 'diacritics', true],
+    ['dzien dobry przyjacelu', 'dzień dobry przyjacielu', 'almost', true],
+    ['the black cat', 'the black dog', 'almost', true],
+    ['my hovercraft is full', 'the sky is blue', 'not_close', false],
+  ] as const)('classifies %j -> %j as %s', (attempt, target, verdictKey, showDiff) => {
+    const analysis = analyzeSpelling(attempt, target);
+
+    expect(analysis.verdictKey).toBe(verdictKey);
+    expect(analysis.showDiff).toBe(showDiff);
+    expect(analysis.attempt).toBe(attempt);
+    expect(analysis.target).toBe(target);
   });
 
-  it('returns null for an empty answer and picks the nearest accepted spelling', () => {
+  it('collapses whitespace and compares case-insensitively', () => {
+    const analysis = analyzeSpelling('  GOOD   morning  ', 'good morning');
+
+    expect(analysis.distance).toBe(0);
+    expect(analysis.verdictKey).toBe('correct');
+    expect(analysis.verdictLabel).toBe('Correct');
+    expect(analysis.showDiff).toBe(false);
+  });
+
+  it('shows a single inserted letter on the correct line only', () => {
+    const analysis = analyzeSpelling('hous', 'house');
+
+    expect(analysis.verdictKey).toBe('almost');
+    expect(analysis.ops).toEqual([
+      { type: 'equal', from: 'hous', to: 'hous' },
+      { type: 'insert', from: '', to: 'e' },
+    ]);
+  });
+
+  it('keeps an adjacent transposition as one unit', () => {
+    const analysis = analyzeSpelling('freind', 'friend');
+
+    expect(analysis.distance).toBe(1);
+    expect(analysis.ops).toEqual([
+      { type: 'equal', from: 'fr', to: 'fr' },
+      { type: 'transpose', from: 'ei', to: 'ie' },
+      { type: 'equal', from: 'nd', to: 'nd' },
+    ]);
+  });
+
+  it('checks accents before generic closeness', () => {
+    const analysis = analyzeSpelling('zolty', 'żółty');
+
+    expect(analysis.verdictKey).toBe('diacritics');
+    expect(analysis.verdictTone).toBe('amber');
+    expect(analysis.similarity).toBeCloseTo(0.85, 2);
+  });
+
+  it('uses amber for near misses and muted tone for far misses', () => {
+    expect(analyzeSpelling('hous', 'house').verdictTone).toBe('amber');
+    expect(analyzeSpelling('elephant', 'cat').verdictTone).toBe('not_close');
+  });
+});
+
+describe('closestSpelling', () => {
+  it('returns null for an empty answer', () => {
     expect(closestSpelling('   ', ['dom'])).toBeNull();
-    expect(closestSpelling('domu', ['dom', 'domek'])).toEqual({
-      answer: 'dom',
-      distance: 1,
-      similarity: 0.75,
-      closeness: 'almost',
-    });
-    expect(closestSpelling('domek', ['dom', 'domek'])).toEqual({
-      answer: 'domek',
-      distance: 0,
-      similarity: 1,
-      closeness: 'almost',
-    });
   });
 
-  it('keeps the first accepted spelling on a tie', () => {
+  it('picks the accepted spelling with the highest similarity and first on a tie', () => {
+    expect(closestSpelling('domu', ['dom', 'domek'])?.answer).toBe('dom');
     expect(closestSpelling('dam', ['dom', 'dim'])?.answer).toBe('dom');
+    expect(closestSpelling('abcde', ['ab', 'abcdefgh'])?.answer).toBe('abcdefgh');
   });
 
-  it('gates closeness on distance for near misses and normalised similarity otherwise', () => {
-    expect(closestSpelling('dam', ['dom'])?.closeness).toBe('almost');
-    expect(closestSpelling('hous', ['house', 'home'])?.closeness).toBe('almost');
-    expect(closestSpelling('hoos', ['house'])?.closeness).toBe('close');
-    expect(closestSpelling('zolty', ['żółty'])?.closeness).toBe('not_close');
-    expect(closestSpelling('elephant', ['cat'])?.closeness).toBe('not_close');
-  });
+  it('carries the analysis for the closest accepted spelling', () => {
+    const feedback = closestSpelling('freind', ['friend']);
 
-  it('prefers the accepted spelling with the higher normalised similarity', () => {
-    expect(closestSpelling('abcde', ['ab', 'abcdefgh'])).toMatchObject({
-      answer: 'abcdefgh',
-      distance: 3,
-      similarity: 0.625,
-      closeness: 'close',
-    });
+    expect(feedback?.answer).toBe('friend');
+    expect(feedback?.analysis.verdictKey).toBe('almost');
   });
 });

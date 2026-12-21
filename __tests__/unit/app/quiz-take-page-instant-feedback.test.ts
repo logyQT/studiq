@@ -108,19 +108,19 @@ describe('quiz take page with instant feedback', () => {
       },
     });
 
-    expect(markup).toContain('AppQuizTakingPage.feedback_incorrect');
-    expect(markup).toContain('AppQuizTakingPage.correct_spelling');
-    expect(markup).toContain('AppQuizTakingPage.spelling_distance');
-    expect(markup).toContain('&quot;level&quot;:&quot;almost&quot;');
-    expect(markup).toContain('&quot;answer&quot;:&quot;house&quot;');
-    expect(markup).toContain('house / home');
+    expect(markup).toContain('SpellingFeedback.verdict_almost');
+    expect(markup).toContain('SpellingFeedback.yours');
+    expect(markup).toContain('SpellingFeedback.correct');
+    expect(markup).toContain('>e<');
     expect(markup).toContain('house is the English word for dom.');
     expect(markup).toContain('disabled=""');
     expect(markup).toContain('AppQuizTakingPage.submit');
     expect(markup).not.toContain('AppQuizTakingPage.check');
+    expect(markup).not.toContain('AppQuizTakingPage.correct_spelling');
+    expect(markup).not.toContain('AppQuizTakingPage.feedback_incorrect');
   });
 
-  it('omits the spelling distance hint when the checked spelling is correct', () => {
+  it('shows the clean confirmation row when the checked spelling is correct', () => {
     const markup = renderPage(
       {
         'q-spell': {
@@ -135,8 +135,10 @@ describe('quiz take page with instant feedback', () => {
       { answers: { 'q-spell': 'house' } },
     );
 
-    expect(markup).toContain('AppQuizTakingPage.feedback_correct');
-    expect(markup).not.toContain('AppQuizTakingPage.spelling_distance');
+    expect(markup).toContain('SpellingFeedback.verdict_correct');
+    expect(markup).toContain('house');
+    expect(markup).not.toContain('SpellingFeedback.yours');
+    expect(markup).not.toContain('AppQuizTakingPage.feedback_correct');
   });
 
   it('offers submit instead of a disabled check for a blank last question', () => {

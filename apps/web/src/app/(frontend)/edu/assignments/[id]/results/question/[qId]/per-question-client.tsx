@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { BackLink } from '@/components/shared/back-link';
+import { SpellingFeedback } from '@/components/quiz/spelling-feedback';
 import { usePerQuestionGrading } from '@/hooks/use-grading-actions';
 import { awaitsGrade, type GradeDraft, parseGradePoints, resolveGradeDraft } from '@/lib/grading';
 
@@ -29,8 +30,7 @@ interface ResultsData {
     text_answer: string | null;
     /** The published option's text; the answer row itself carries only `selected_option_id`. */
     selected_option_content?: string | null;
-    /** Information-only hint for an incorrect spelling answer. */
-    spelling_closeness?: 'almost' | 'close' | 'not_close';
+    /** The closest accepted spelling chosen by the server for a spelling answer. */
     closest_spelling?: string;
     teacher_points: number | null;
     teacher_feedback: string | null;
@@ -134,6 +134,8 @@ export default function PerQuestionGradingClient() {
           const grade = getGrade(attempt.user_id);
           const isValidPoints = parseGradePoints(grade.points) !== null;
           const gradedPoints = studentData.answer?.teacher_points ?? null;
+          const closestSpelling = studentData.answer?.closest_spelling;
+          const spellingAttempt = studentData.answer?.text_answer;
 
           return (
             <div key={attempt.user_id} className="rounded-lg border p-4 space-y-3">
@@ -146,18 +148,12 @@ export default function PerQuestionGradingClient() {
                 )}
               </div>
 
-              {studentData.answerText ? (
+              {closestSpelling && spellingAttempt?.trim() ? (
+                <SpellingFeedback attempt={spellingAttempt} accepted={[closestSpelling]} />
+              ) : studentData.answerText ? (
                 <p className="text-sm">{t('student_answer', { text: studentData.answerText })}</p>
               ) : (
                 <p className="text-xs text-muted-foreground">{t('no_answer')}</p>
-              )}
-              {studentData.answer?.spelling_closeness && studentData.answer.closest_spelling && (
-                <p className="text-xs text-muted-foreground">
-                  {t('spelling_distance', {
-                    level: studentData.answer.spelling_closeness,
-                    answer: studentData.answer.closest_spelling,
-                  })}
-                </p>
               )}
 
               {studentData.images.length > 0 && (

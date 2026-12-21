@@ -1428,18 +1428,13 @@ export class TeacherAssignmentService {
             const snapshot = questionId ? snapshots.data.get(questionId) : undefined;
             const accepted = acceptedAnswersOf(questionId ? keys.get(questionId) : undefined);
             const spellingHint =
-              snapshot?.type === 'spelling' && !answer.is_correct
-                ? closestSpelling(answer.text_answer || '', accepted)
+              snapshot?.type === 'spelling'
+                ? closestSpelling(answer.text_answer ?? '', accepted)
                 : null;
             return {
               ...answer,
               selected_option_content: selectedOptionContent(snapshots.data, answer),
-              ...(spellingHint
-                ? {
-                    spelling_closeness: spellingHint.closeness,
-                    closest_spelling: spellingHint.answer,
-                  }
-                : {}),
+              ...(spellingHint ? { closest_spelling: spellingHint.answer } : {}),
             };
           }),
           // Derived per attempt, from the items it was actually served (#1069).

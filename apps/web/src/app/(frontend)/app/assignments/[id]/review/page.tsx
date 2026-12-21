@@ -1,11 +1,11 @@
 'use client';
 
-import { closestSpelling } from '@studiq/server/lib/spelling';
 import { CheckCircle, Lock, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { BackLink } from '@/components/shared/back-link';
+import { SpellingFeedback } from '@/components/quiz/spelling-feedback';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { ApiError } from '@/lib/api';
@@ -166,20 +166,17 @@ export default function ReviewAssignmentPage() {
       <div className="space-y-4">
         {review.items.map((item) => {
           const isOpen = item.type === 'open';
-          const showsText = isOpen || item.type === 'spelling';
-          const acceptedSpellings =
-            item.type === 'spelling'
-              ? item.options.filter((option) => option.isCorrect).map((option) => option.content)
-              : [];
-          const spellingHint =
-            item.type === 'spelling' && item.correct === false && item.textAnswer
-              ? closestSpelling(item.textAnswer, acceptedSpellings)
-              : null;
+          const isSpelling = item.type === 'spelling';
+          const acceptedSpellings = isSpelling
+            ? item.options.filter((option) => option.isCorrect).map((option) => option.content)
+            : [];
+          const hasSpellingAttempt = isSpelling && Boolean(item.textAnswer?.trim());
 
           return (
             <div key={item.itemId} className="rounded-lg border p-4 space-y-3">
               <div className="flex items-start gap-3">
                 {item.graded &&
+                  !hasSpellingAttempt &&
                   item.correct !== null &&
                   (item.correct ? (
                     <CheckCircle
@@ -194,7 +191,7 @@ export default function ReviewAssignmentPage() {
                   ))}
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{item.content}</p>
-                  {showsText && review.attemptId && (
+                  {(isOpen || (isSpelling && !hasSpellingAttempt)) && review.attemptId && (
                     <p className="text-sm text-muted-foreground mt-1">
                       {t('your_answer')}:{' '}
                       <span className="whitespace-pre-wrap font-medium text-foreground">
@@ -202,13 +199,10 @@ export default function ReviewAssignmentPage() {
                       </span>
                     </p>
                   )}
-                  {spellingHint && (
-                    <p className="text-sm text-muted-foreground mt-1">
-                      {t('spelling_distance', {
-                        level: spellingHint.closeness,
-                        answer: spellingHint.answer,
-                      })}
-                    </p>
+                  {hasSpellingAttempt && (
+                    <div className="mt-2">
+                      <SpellingFeedback attempt={item.textAnswer} accepted={acceptedSpellings} />
+                    </div>
                   )}
                   {isOpen && review.attemptId && item.teacherPoints == null && (
                     <p className="text-sm text-muted-foreground mt-1">{t('pending_review')}</p>
@@ -226,7 +220,7 @@ export default function ReviewAssignmentPage() {
                 </div>
               </div>
 
-              {!isOpen && item.options.length > 0 && (
+              {!isOpen && item.options.length > 0 && !hasSpellingAttempt && (
                 <div className="flex flex-col gap-2">
                   {item.options.map((option) => {
                     const isSelected = option.id === item.selectedOptionId;

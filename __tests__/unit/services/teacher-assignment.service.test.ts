@@ -1720,7 +1720,7 @@ describe('TeacherAssignmentService', () => {
       );
     });
 
-    it('adds a spelling distance hint only to an incorrect spelling answer', async () => {
+    it('adds the closest accepted spelling to every spelling answer', async () => {
       linkRows.rows = [];
       const attempt = {
         ...attempts[0],
@@ -1798,9 +1798,9 @@ describe('TeacherAssignmentService', () => {
       const rows = asJson<{
         attempts: Array<{ quiz_answers: Array<Record<string, unknown>> }>;
       }>(result.data).attempts[0]?.quiz_answers;
-      expect(rows[0]).toMatchObject({ spelling_closeness: 'almost', closest_spelling: 'house' });
-      expect(rows[1]).not.toHaveProperty('spelling_closeness');
-      expect(rows[2]).not.toHaveProperty('spelling_closeness');
+      expect(rows[0]).toMatchObject({ closest_spelling: 'house' });
+      expect(rows[1]).toMatchObject({ closest_spelling: 'home' });
+      expect(rows[2]).not.toHaveProperty('closest_spelling');
     });
 
     it('lists the auto-graded items, never the open one (#1301)', async () => {

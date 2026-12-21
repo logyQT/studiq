@@ -2,7 +2,7 @@
 
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { CheckCircle, XCircle } from 'lucide-react';
-import { closestSpelling, type SpellingCloseness } from '@studiq/server/lib/spelling';
+import { SpellingFeedback } from '@/components/quiz/spelling-feedback';
 
 export interface QuizReviewAnswer {
   id: string;
@@ -41,7 +41,6 @@ export interface QuizQuestionReviewLabels {
   modelAnswer: string;
   modelAnswerNotCaptured: string;
   correctSpelling: string;
-  spellingDistance: (level: SpellingCloseness, answer: string) => string;
 }
 
 export interface QuizQuestionReviewProps {
@@ -72,10 +71,7 @@ export function QuizQuestionReview({
         .filter((option) => option.is_correct)
         .map((option) => option.content)
     : [];
-  const spellingHint =
-    isSpelling && answer && !answer.is_correct
-      ? closestSpelling(answer.text_answer ?? '', acceptedSpellings)
-      : null;
+  const hasSpellingAttempt = isSpelling && Boolean(answer?.text_answer?.trim());
 
   return (
     <Card>
@@ -90,7 +86,7 @@ export function QuizQuestionReview({
             <Badge variant="outline" className="ml-auto">
               {isAssignment ? labels.badgePendingReview : labels.badgeSelfCheck}
             </Badge>
-          ) : (
+          ) : hasSpellingAttempt ? null : (
             <Badge variant={isCorrect ? 'default' : 'destructive'} className="ml-auto">
               {isCorrect ? labels.badgeCorrect : labels.badgeIncorrect}
             </Badge>
@@ -161,7 +157,7 @@ export function QuizQuestionReview({
             })}
           </div>
         )}
-        {(question.type === 'open' || isSpelling) && (
+        {(question.type === 'open' || (isSpelling && !hasSpellingAttempt)) && (
           <div className="rounded-lg border bg-muted p-3">
             <span className="text-sm text-muted-foreground">{labels.yourAnswer}: </span>
             <span className="font-medium whitespace-pre-wrap">
@@ -169,17 +165,15 @@ export function QuizQuestionReview({
             </span>
           </div>
         )}
-        {isSpelling && (
-          <div className="rounded-lg border bg-primary/5 p-3 text-sm">
-            <span className="font-medium">{labels.correctSpelling}: </span>
-            {acceptedSpellings.length > 0 ? acceptedSpellings.join(' / ') : labels.noAnswer}
-            {spellingHint && (
-              <p className="mt-1 text-muted-foreground">
-                {labels.spellingDistance(spellingHint.closeness, spellingHint.answer)}
-              </p>
-            )}
-          </div>
-        )}
+        {isSpelling &&
+          (hasSpellingAttempt ? (
+            <SpellingFeedback attempt={answer?.text_answer} accepted={acceptedSpellings} />
+          ) : (
+            <div className="rounded-lg border bg-primary/5 p-3 text-sm">
+              <span className="font-medium">{labels.correctSpelling}: </span>
+              {acceptedSpellings.length > 0 ? acceptedSpellings.join(' / ') : labels.noAnswer}
+            </div>
+          ))}
         {question.type === 'open' ? (
           <div className="rounded-lg border bg-primary/5 p-3 text-sm">
             <span className="font-medium">{labels.modelAnswer}: </span>
