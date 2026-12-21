@@ -470,7 +470,7 @@
   },
   "Breadcrumbs": {
     "difficulty": "Poziom trudności",
-    "print_assignment": "Drukuj kartkówkę",
+    "print_quiz": "Drukuj quiz",
     "take_assignment": "Rozwiązywanie kartkówki",
     "assignment_review": "Podsumowanie kartkówki",
     "live_faq": "FAQ",
@@ -3458,7 +3458,6 @@
     "delete_confirm_desc": "Tej operacji nie można cofnąć.",
     "delete_failed": "Błąd usuwania",
     "results": "Wyniki",
-    "print": "Drukuj",
     "questions": "Pytania",
     "total_points": "Suma punktów",
     "deadline": "Termin",
@@ -3471,7 +3470,6 @@
     "target_students_placeholder": "Szukaj uczniów...",
     "no_targets": "Wybierz co najmniej jedną grupę lub ucznia, aby opublikować",
     "actions": "Akcje",
-    "print_blank": "Drukuj pusty test",
     "view_results": "Zobacz wyniki",
     "browse_questions": "Przeglądaj pytania",
     "randomize": "Losuj",
@@ -3699,8 +3697,12 @@
     "locked_desc": "Zapisywanie testów i używanie ich w wielu kartkówkach jest częścią płatnego planu.",
     "locked_cta": "Zobacz plany"
   },
-  "EduAssignmentPrintPage": {
-    "print_hint": "Ta strona jest zoptymalizowana do druku. Użyj Ctrl+P (Cmd+P), aby zapisać jako PDF.",
+  "EduQuizPrintPage": {
+    "back_to_quiz": "Wróć do quizu",
+    "back_to_quizzes": "Wróć do quizów",
+    "print_button": "Drukuj",
+    "settings_title": "Ustawienia drukowania",
+    "print_hint": "Użyj Drukuj, Ctrl+P lub Cmd+P, aby zapisać podgląd jako PDF.",
     "total": "Razem: {points} punktów",
     "name": "Imię i nazwisko:",
     "class": "Klasa:",
@@ -3708,7 +3710,18 @@
     "pts_single": "{count} pkt",
     "pts_plural": "{count} pkt",
     "answer_key": "Klucz odpowiedzi",
-    "open_question": "(pytanie otwarte)"
+    "open_question": "(pytanie otwarte)",
+    "answer_key_unavailable": "Odpowiedź niedostępna",
+    "student_name": "Pole imienia i nazwiska",
+    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
+    "class_field": "Pole klasy",
+    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
+    "date_field": "Pole daty",
+    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
+    "points_per_question": "Punkty za pytanie",
+    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
+    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
+    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "EduAssignmentResultsPage": {
     "not_started": "Nie rozpoczęli ({count})",
@@ -3789,24 +3802,6 @@
     "feedback_placeholder": "Opcjonalnie",
     "saving": "Zapisywanie...",
     "save": "Zapisz ocenę"
-  },
-  "EduAssignmentSettingsPage": {
-    "title": "Ustawienia drukowania",
-    "subtitle": "Skonfiguruj domyślne opcje drukowanych kartkówek",
-    "pdf_defaults": "Domyślne PDF",
-    "student_name": "Pole imienia i nazwiska",
-    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
-    "class_field": "Pole klasy",
-    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
-    "date_field": "Pole daty",
-    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
-    "points_per_question": "Punkty za pytanie",
-    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
-    "answer_key": "Klucz odpowiedzi",
-    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
-    "save": "Zapisz ustawienia",
-    "saved": "Ustawienia zapisane",
-    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "AppAssignmentsPage": {
     "title": "Moje kartkówki",
