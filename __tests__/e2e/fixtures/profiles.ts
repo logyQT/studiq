@@ -16,6 +16,7 @@ const PROFILE_BY_FILE: Record<string, SeedProfile> = {
   'edu-quiz-duplicate.spec.ts': 'content',
   'edu-stats-data-roster.spec.ts': 'content',
   'flashcard-detail.spec.ts': 'content',
+  'flashcard-picker-new-deck.spec.ts': 'content',
   'flashcard-selection.spec.ts': 'content',
   'flashcard-topics.spec.ts': 'content',
   'student-flashcard.spec.ts': 'content',
