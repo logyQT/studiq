@@ -99,8 +99,7 @@ function joinWithAnd(parts: readonly string[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** The question-authoring paragraph for a list of types, embedded in the system prompt. */
-export function questionAuthoringPrompt(types: readonly QuestionType[]): string {
+function questionRuleSentences(types: readonly QuestionType[]): string[] {
   const contracts = types.flatMap((type) => {
     const contract = contractFor(type);
     return contract ? [{ type, contract }] : [];
@@ -127,13 +126,21 @@ export function questionAuthoringPrompt(types: readonly QuestionType[]): string 
     modelAnswer.length > 0
       ? `Every ${joinWithAnd(modelAnswer)} question needs a model answer.`
       : '',
+  ].filter(Boolean);
+}
+
+/** The question-authoring paragraph for a list of types, embedded in the system prompt. */
+export function questionAuthoringPrompt(types: readonly QuestionType[]): string {
+  return [
+    ...questionRuleSentences(types),
     'If the tool reports problems, write the failing questions again. The user reviews the questions and chooses where to save them, so do not repeat them in your final message.',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  ].join(' ');
 }
 
 export const QUESTION_AUTHORING_PROMPT = questionAuthoringPrompt(QUESTION_TYPES);
+
+/** The shared authoring rules for question write tools, derived from every type contract. */
+export const QUESTION_WRITE_AUTHORING_RULES = questionRuleSentences(QUESTION_TYPES).join(' ');
 
 /** Question types as the agent tool description names them. */
 export const QUESTION_TYPES_LIST = QUESTION_TYPES.join(', ');

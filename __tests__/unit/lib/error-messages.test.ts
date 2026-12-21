@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { saveFailureMessage, translateErrorCode } from '@/lib/error-messages';
+import { failureWithReason, saveFailureMessage, translateErrorCode } from '@/lib/error-messages';
 import { ApiError } from '@/lib/api';
 
 const messages: Record<string, string> = {
@@ -47,5 +47,21 @@ describe('saveFailureMessage', () => {
 
   it('keeps the resource line alone for an unknown error', () => {
     expect(saveFailureMessage(new Error('boom'), failed, tErr)).toBe(failed);
+  });
+});
+
+describe('failureWithReason', () => {
+  const failed = 'Failed to move';
+
+  it('adds the reason, a transport failure included', () => {
+    const offline = Object.assign((key: string) => `copy of ${key}`, { has: () => true });
+    expect(failureWithReason(new ApiError('NETWORK_ERROR', 0), failed, offline)).toBe(
+      'Failed to move copy of NETWORK_ERROR',
+    );
+  });
+
+  it('keeps the failure line alone without a code', () => {
+    expect(failureWithReason(new Error('boom'), failed, tErr)).toBe(failed);
+    expect(failureWithReason(new ApiError('', 500), failed, tErr)).toBe(failed);
   });
 });
