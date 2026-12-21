@@ -744,7 +744,7 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
   });
 
-  test('the role page opens by link, enables save on a change and names an unknown role', async ({
+  test('the role page opens by link, guards a changed draft and names an unknown role', async ({
     page,
   }) => {
     const tenant = loadTenant(CASE);
@@ -761,9 +761,22 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeDisabled();
     await expect(editor.getByRole('link', { name: 'Wróć do ról' })).toBeFocused();
 
-    // A changed draft enables the save control.
+    // A changed draft warns before the back control leaves; „Zostań” keeps it.
     await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
     await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    const warning = page.getByRole('dialog', { name: 'Wyjść bez zapisywania?' });
+    await expect(warning).toBeVisible();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    await page
+      .getByRole('dialog', { name: 'Wyjść bez zapisywania?' })
+      .getByRole('button', { name: 'Wyjdź' })
+      .click();
+    await expect(page).toHaveURL(/\/manage\/roles$/);
 
     // An id that names no role shows the not-found card, not a broken editor.
     await page.goto('/manage/roles/00000000-0000-4000-8000-000000000000');

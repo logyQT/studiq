@@ -109,5 +109,6 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
   uprawnień organizacyjnych. `GET /api/v1/organization/groups` zwraca mu 403 (brak
   `member.manage`), co nie wpływa na listy treści.
 - Strona roli otwiera się też z linku i po odświeżeniu. „Zapisz uprawnienia” jest nieaktywne,
-  dopóki nic nie zmieniono. Nieznany identyfikator roli pokazuje kartę „Nie
+  dopóki nic nie zmieniono. Zmieniony szkic ostrzega przed wyjściem („Wyjść bez
+  zapisywania?”: „Zostań” / „Wyjdź”). Nieznany identyfikator roli pokazuje kartę „Nie
   znaleziono roli”.

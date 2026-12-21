@@ -6,9 +6,18 @@ import {
   type CatalogScope,
   type PermissionCatalogKey,
 } from '@studiq/authz';
-import { Button } from '@studiq/ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@studiq/ui';
 import Link from 'next/link';
 import { useState } from 'react';
+import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import {
   CATALOG_KEYS,
   CATALOG_SECTIONS,
@@ -66,6 +75,7 @@ export function RolePermissionEditor({
   const dirty =
     profile !== role.entitlementProfile ||
     CATALOG_KEYS.some((key) => scopes[key] !== baseline[key]);
+  const guard = useLeaveGuard(dirty && !saving);
 
   function grant(key: PermissionCatalogKey, granted: boolean) {
     // A granted key starts at the narrowest scope the caller may grant
@@ -158,6 +168,23 @@ export function RolePermissionEditor({
           {t('perms_save')}
         </Button>
       </div>
+
+      <Dialog open={guard.pendingHref !== null} onOpenChange={(open) => !open && guard.stay()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('leave_title')}</DialogTitle>
+            <DialogDescription>{t('leave_desc')}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={guard.stay}>
+              {t('leave_stay')}
+            </Button>
+            <Button variant="destructive" onClick={guard.leave}>
+              {t('leave_discard')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
