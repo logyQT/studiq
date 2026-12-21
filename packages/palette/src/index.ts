@@ -101,7 +101,6 @@ export interface EffectiveSeeds {
 
 export const DEFAULT_PRIMARY_HEX = '#1244CB';
 export const DEFAULT_BACKGROUND_HEX = '#FAF5EB';
-export const DEFAULT_ACCENT_HEX = '#C1EC16';
 
 /** Fixed lightness ladder and chroma caps for the light surfaces. */
 const LIGHT_LADDER = {
@@ -817,13 +816,3 @@ export function buildRootPaletteCss(palette: PaletteTokens, orgId: string): stri
     `@media not print{:root.dark[data-route-surface="app"][data-brand-org="${id}"]{${declarations(palette.dark)}}}`,
   ].join('\n');
 }
-
-/** Scoped stylesheet for a preview wrapper (`.brand-preview` by default). */
-export function buildScopedPaletteCss(palette: PaletteTokens, selector = '.brand-preview'): string {
-  return [
-    `${selector}{${declarations(palette.light)}}`,
-    `${selector}.dark{${declarations(palette.dark)}}`,
-  ].join('\n');
-}
-
-export { makeColor as createPaletteColor };

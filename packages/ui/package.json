@@ -60,14 +60,10 @@
   },
   "peerDependencies": {
     "next-intl": "*",
-    "next-themes": "*",
     "@studiq/authz": "workspace:*"
   },
   "peerDependenciesMeta": {
     "next-intl": {
-      "optional": true
-    },
-    "next-themes": {
       "optional": true
     },
     "@studiq/authz": {

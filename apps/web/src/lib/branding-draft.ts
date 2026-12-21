@@ -1,6 +1,7 @@
 import { isRecord } from '@/lib/unknown-value';
 import {
   BRAND_HEX_PATTERN,
+  buildBrandingSnapshot,
   isBrandScheme,
   type BrandScheme,
   type BrandingSnapshot,
@@ -74,4 +75,36 @@ export function isSameBrandingFields(a: BrandingFields, b: BrandingFields): bool
     sameColor(a.accent, b.accent) &&
     a.scheme === b.scheme
   );
+}
+
+/**
+ * Apply an unsaved draft over the saved snapshot. An invalid seed set keeps
+ * the saved palette and previews only the chosen scheme; a draft from another
+ * organization never applies.
+ */
+export function applyBrandingDraft(
+  base: BrandingSnapshot | null,
+  draft: BrandingDraft | null,
+): BrandingSnapshot | null {
+  if (!base || draft?.orgId !== base.orgId) return base;
+  const result = buildBrandingSnapshot({
+    orgId: base.orgId,
+    logoUrl: base.logoUrl,
+    seeds: { primary: draft.primary, background: draft.background, accent: draft.accent },
+    scheme: draft.scheme,
+  });
+  return result.ok ? result.snapshot : { ...base, scheme: draft.scheme };
+}
+
+/**
+ * A draft belongs only to its own active organization. `undefined` means the
+ * active scope is not resolved yet; `null` means the personal workspace or no
+ * organization, which has no branding and discards the draft.
+ */
+export function shouldDiscardBrandingDraft(
+  draft: BrandingDraft | null,
+  activeOrgId: string | null | undefined,
+): boolean {
+  if (!draft || activeOrgId === undefined) return false;
+  return activeOrgId === null || draft.orgId !== activeOrgId;
 }

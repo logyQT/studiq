@@ -3,6 +3,7 @@
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
   BRAND_SCHEMES,
+  DEFAULT_BACKGROUND_HEX,
   generatePalette,
   isBrandScheme,
   resolveEffectiveSeeds,
@@ -168,7 +169,7 @@ export default function SettingsPage() {
   const errors = paletteResult.ok ? [] : paletteResult.errors;
   const effective = resolveEffectiveSeeds(seeds);
   const primaryDisplay = draft.primary ?? DEFAULT_BRAND_COLOR;
-  const backgroundDisplay = draft.background ?? '#FAF5EB';
+  const backgroundDisplay = draft.background ?? DEFAULT_BACKGROUND_HEX;
   const accentDisplay = draft.accent ?? effective.accent;
 
   const uploadLogo = useApiMutation({

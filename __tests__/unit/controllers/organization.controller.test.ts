@@ -63,6 +63,7 @@ describe('OrganizationController.update', () => {
       { brandAccentColor: '#123456' },
       { brandScheme: 'dark' },
     ]) {
+      requireEntitlementMock.mockClear();
       const response = await controller.update(holderCtx, ORG_ID, body);
       expect(response).toMatchObject({ success: true });
       expect(requireEntitlementMock).toHaveBeenCalledWith(holderCtx, 'branding');

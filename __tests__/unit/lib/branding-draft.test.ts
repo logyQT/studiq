@@ -1,11 +1,13 @@
 import {
+  applyBrandingDraft,
   isBrandingDraftDirty,
   isSameBrandingFields,
   parseStoredBrandingDraft,
+  shouldDiscardBrandingDraft,
   type BrandingDraft,
   type BrandingFields,
 } from '@/lib/branding-draft';
-import type { BrandingSnapshot } from '@studiq/palette';
+import { buildBrandingSnapshot, type BrandingSnapshot } from '@studiq/palette';
 import { describe, expect, it } from 'vitest';
 
 const fields: BrandingFields = {
@@ -45,5 +47,43 @@ describe('branding draft', () => {
     expect(isBrandingDraftDirty({ ...draft, orgId: 'org-2' }, snapshot)).toBe(false);
     expect(isBrandingDraftDirty(draft, null)).toBe(false);
     expect(isSameBrandingFields(fields, { ...fields, accent: null })).toBe(false);
+  });
+
+  it('discards a draft only once the active organization is known to differ', () => {
+    expect(shouldDiscardBrandingDraft(draft, undefined)).toBe(false);
+    expect(shouldDiscardBrandingDraft(null, 'org-2')).toBe(false);
+    expect(shouldDiscardBrandingDraft(draft, 'org-1')).toBe(false);
+    expect(shouldDiscardBrandingDraft(draft, 'org-2')).toBe(true);
+    expect(shouldDiscardBrandingDraft(draft, null)).toBe(true);
+  });
+
+  it('applies a draft to its own org and keeps the saved palette when the draft seeds are invalid', () => {
+    const saved = buildBrandingSnapshot({
+      orgId: 'org-1',
+      logoUrl: null,
+      seeds: { primary: '#6d28d9', background: '#f5f1fa', accent: '#f2a900' },
+      scheme: 'dark',
+    });
+    if (!saved.ok) throw new Error('fixture palette failed');
+    const base = saved.snapshot;
+
+    const applied = applyBrandingDraft(base, { ...draft, scheme: 'light' });
+    expect(applied?.scheme).toBe('light');
+    expect(applied?.palette).not.toBe(base.palette);
+
+    // Accent equal to primary violates the separation rule: the saved palette stays, only the scheme previews.
+    const invalid = applyBrandingDraft(base, {
+      ...draft,
+      primary: '#123456',
+      background: '#FDF2F8',
+      accent: '#123456',
+      scheme: 'dark',
+    });
+    expect(invalid?.palette).toBe(base.palette);
+    expect(invalid?.primaryColor).toBe(base.primaryColor);
+    expect(invalid?.scheme).toBe('dark');
+
+    expect(applyBrandingDraft(base, { ...draft, orgId: 'org-2' })).toBe(base);
+    expect(applyBrandingDraft(null, draft)).toBeNull();
   });
 });

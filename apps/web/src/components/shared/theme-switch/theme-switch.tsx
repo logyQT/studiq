@@ -3,7 +3,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger, useIsMobile } from '@studiq/ui';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useTheme } from 'next-themes';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   CONTROL_CHROME,
@@ -14,6 +13,7 @@ import {
 } from '@/components/shared/preference-controls';
 import { FOCUS_RING_WITHIN } from '@/components/shared/focus-ring';
 import { useBranding } from '@/hooks/use-branding';
+import { useTheme } from '@/hooks/use-theme';
 import { cn } from '@/lib/utils';
 
 const CHOICES = ['light', 'system', 'dark'] as const;
@@ -25,17 +25,13 @@ const HINT_MS = 1600;
 
 const subscribeNoop = () => () => {};
 
-/** `true` only on the client — `theme`/`resolvedTheme` are unknown during SSR. */
+/** `true` only on the client — `preference` is unknown during SSR. */
 function useMounted() {
   return useSyncExternalStore(
     subscribeNoop,
     () => true,
     () => false,
   );
-}
-
-function toChoice(theme: string | undefined): ThemeChoice {
-  return theme === 'light' || theme === 'dark' ? theme : 'system';
 }
 
 export type ThemeSwitchProps = {
@@ -59,18 +55,16 @@ export type ThemeSwitchProps = {
  * - Semantics are a radiogroup (a `switch` is binary by definition); arrows
  *   move the choice, the choice is announced via a polite live region and
  *   shown in a short hint above the track.
- * - The thumb is animated with WAAPI: next-themes injects
- *   `transition: none !important` while the class flips, which would cancel
- *   a CSS transition mid-flight.
+ * - The thumb is animated with WAAPI so it stays independent of the class flip and CSS transitions.
  */
 export function ThemeSwitch({ size = 'sm', className }: ThemeSwitchProps) {
   const t = useTranslations('ThemeSwitch');
   const { scheme } = useBranding();
   const locked = scheme !== 'user';
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { preference, resolvedTheme, setTheme } = useTheme();
   const mounted = useMounted();
   const isMobile = useIsMobile();
-  const choice = mounted ? toChoice(theme) : null;
+  const choice = mounted ? preference : null;
   const resolved = resolvedTheme === 'dark' ? 'dark' : 'light';
   const box = isMobile || size === 'lg' ? PREFERENCE_GEOMETRY.touch : PREFERENCE_GEOMETRY.compact;
 

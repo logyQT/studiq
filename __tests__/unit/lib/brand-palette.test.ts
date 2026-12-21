@@ -1,7 +1,6 @@
 import {
   BRAND_TOKEN_NAMES,
   buildRootPaletteCss,
-  buildScopedPaletteCss,
   generatePalette,
   hexToOklch,
   type BrandingSeeds,
@@ -212,16 +211,6 @@ describe('palette CSS builders', () => {
     expect(css).toContain('--primary:');
     expect(css).toContain('--app-surface-ramp:linear-gradient(');
     expect(css).not.toContain('<');
-  });
-
-  it('scopes preview variables to the preview wrapper', () => {
-    const result = generatePalette({ primary: '#1244CB', background: null, accent: null });
-    if (!result.ok) throw new Error('expected default palette');
-    const css = buildScopedPaletteCss(result.palette, '.brand-preview');
-    expect(css).toContain('.brand-preview{');
-    expect(css).toContain('.brand-preview.dark{');
-    expect(css).toContain('--app-surface-ramp:linear-gradient(');
-    expect(css).toContain('--app-surface-light:');
   });
 
   it('neutralises unsafe org ids', () => {

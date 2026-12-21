@@ -63,7 +63,7 @@ whole product:
 - `useBranding` reads `/api/v1/me/orgs` and `/api/v1/me/entitlements` on the client.
   `BrandAccent` writes `--brand-accent*` custom properties in an effect, and only
   `nav-main` consumes them.
-- Theme is `next-themes` 0.4.6: class attribute, `system` default, `localStorage` key
+- Theme was `next-themes` 0.4.6: class attribute, `system` default, `localStorage` key
   `theme`, blocking inline script. The server never knows the theme or the palette.
   `viewport.themeColor` and `manifest.ts` are static.
 - Design tokens live in `apps/web/src/app/globals.css` as CSS custom properties for
@@ -111,7 +111,8 @@ no React, Next or Supabase imports. No second implementation of the rules is all
   warm paper hue (85°) for light mode and the primary hue (cobalt-like) for dark mode,
   at the fixed lightness ladder below.
 - Accent seed: `brandAccentColor`; when null derive it from the primary hue
-  (`hue + 180°`) at accent lightness `0.880` and chroma `0.210`, clamped to gamut.
+  (`hue + 180°`) at target chroma `0.210`, searching lightness `0.60..0.90` for the
+  highest gamut-clamped chroma that keeps the accent readable in one mode.
 - Scheme does not change the generator output. Both mode maps are always produced.
 
 ### Computation
@@ -156,9 +157,9 @@ The generator returns `{ ok: true, light, dark, lightHex, darkHex }` or
   `--signal` reach at least 4.5:1.
 - Controls: `--input` reaches at least 3:1 on `--background` and `--card`.
 - Charts: every chart token reaches at least 3:1 on `--card`.
-- Seed separation, OKLab ΔE ≥ 0.12:
-  - derived primary against derived accent in both modes;
-  - derived accent against derived background/card in both modes.
+- Seed separation:
+  - OKLab chroma distance ≥ 0.06 between primary and accent in both modes;
+  - OKLab ΔE ≥ 0.12 between accent and background/card in both modes.
 - Error shape: `{ field: 'brandAccentColor' | 'brandBackgroundColor' | 'brandColor',
 code: 'ACCENT_TOO_CLOSE_TO_PRIMARY' | 'ACCENT_TOO_CLOSE_TO_BACKGROUND' }`.
   When the accent is derived, no separation error can occur.
@@ -190,14 +191,17 @@ Render path:
 
 - `RootLayout` and `generateViewport` call the cached resolver once per request.
 - When a palette exists, render a `<style id="brand-palette">` block in `<head>` scoped
-  to the organization: `:root[data-brand-org="<orgId>"]` for light tokens and
-  `@media not print { :root.dark[data-brand-org="<orgId>"] }` for dark tokens. Set
-  `data-brand-org` on `<html>` when the palette applies. A different organization's
-  block cannot bleed into another tenant.
-- When the organization enforces `light` or `dark`, set that class on `<html>` server-side
-  and pass `forcedTheme` to `next-themes`. For `system`, use a dedicated storage key so
-  the blocking script follows the OS instead of the member's saved choice. For `user`,
-  the member's `theme` key applies.
+  to the organization: `:root[data-route-surface="app"][data-brand-org="<orgId>"]` for
+  light tokens and
+  `@media not print { :root.dark[data-route-surface="app"][data-brand-org="<orgId>"] }`
+  for dark tokens. Set `data-brand-org` on `<html>` when the palette applies. A different
+  organization's block cannot bleed into another tenant.
+- When the organization enforces `light` or `dark`, set that class on `<html>` server-side.
+  A blocking `#theme-init` script in `<head>` resolves `user`, `system` and fixed schemes
+  against the single member storage key `theme` before the first paint. `ThemeProvider`
+  overlays the enforced scheme on top of the member's saved choice without rewriting it;
+  leaving the lock restores the saved choice, and `system` follows OS changes. `ThemeSwitch`
+  shows the enforced choice while locked.
 - Pass the initial snapshot to a `BrandingProvider` client context. `useBranding()`
   reads that context, so the logo and accent exist in the first HTML.
 - `BrandingProvider` also reads `useOrgs()` and `useEntitlements()`. Once both answer for

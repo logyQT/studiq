@@ -14,9 +14,11 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { BrandingContext, type Branding } from '@/hooks/use-branding';
 import { BrandingDraftContext } from '@/hooks/use-branding-draft';
 import {
+  applyBrandingDraft,
   BRANDING_DRAFT_STORAGE_KEY,
   isBrandingDraftDirty,
   parseStoredBrandingDraft,
+  shouldDiscardBrandingDraft,
   type BrandingDraft,
 } from '@/lib/branding-draft';
 import { resolveRequestSurface } from '@/lib/surface';
@@ -47,25 +49,6 @@ function toBranding(snapshot: BrandingSnapshot | null): Branding {
 }
 
 /**
- * Apply the unsaved client draft over the saved snapshot. An invalid seed set
- * (for example an accent still too close to the primary while the manager is
- * editing) keeps the saved palette and previews only the chosen scheme.
- */
-function applyBrandingDraft(
-  base: BrandingSnapshot | null,
-  draft: BrandingDraft | null,
-): BrandingSnapshot | null {
-  if (!base || draft?.orgId !== base.orgId) return base;
-  const result = buildBrandingSnapshot({
-    orgId: base.orgId,
-    logoUrl: base.logoUrl,
-    seeds: { primary: draft.primary, background: draft.background, accent: draft.accent },
-    scheme: draft.scheme,
-  });
-  return result.ok ? result.snapshot : { ...base, scheme: draft.scheme };
-}
-
-/**
  * App-only branding reads. Mounted only while the route is on the app surface,
  * so signed-in visitors on public pages never issue org/entitlement queries for
  * branding. Reports the live snapshot to the outer provider so the child tree
@@ -74,13 +57,31 @@ function applyBrandingDraft(
 function AppBrandingData({
   initial,
   onSnapshot,
+  onOrgId,
 }: {
   initial: BrandingSnapshot | null;
   onSnapshot: (snapshot: BrandingSnapshot | null) => void;
+  onOrgId: (orgId: string | null | undefined) => void;
 }) {
   const { user, isLoading: authLoading } = useAuth();
   const { orgs, activeOrg, activeScope, hasOrgsData } = useOrgs();
   const { data: entitlements } = useEntitlements();
+
+  const resolvedOrgId = useMemo<string | null | undefined>(() => {
+    if (authLoading) return undefined;
+    if (!user) return null;
+    if (!hasOrgsData) return undefined;
+    if (!activeOrg) {
+      // First-org auto-selection is about to name an org; wait for it.
+      if (activeScope === 'unset' && orgs.length > 0) return undefined;
+      return null;
+    }
+    return activeOrg.id;
+  }, [authLoading, user, hasOrgsData, activeOrg, activeScope, orgs]);
+
+  useLayoutEffect(() => {
+    onOrgId(resolvedOrgId);
+  }, [onOrgId, resolvedOrgId]);
 
   const live = useMemo<BrandingSnapshot | null>(() => {
     if (authLoading) return initial;
@@ -135,10 +136,12 @@ export function BrandingProvider({
 }) {
   const pathname = usePathname();
   const surface = resolveRequestSurface(pathname || '/');
+  const { user, isLoading: authLoading } = useAuth();
   const [snapshot, setSnapshot] = useState<BrandingSnapshot | null>(() =>
     surface === 'app' ? initial : null,
   );
   const [draft, setDraftState] = useState<BrandingDraft | null>(null);
+  const [resolvedOrgId, setResolvedOrgId] = useState<string | null | undefined>(undefined);
 
   const setDraft = useCallback((next: BrandingDraft) => {
     setDraftState(next);
@@ -174,10 +177,16 @@ export function BrandingProvider({
     setSnapshot(surface === 'app' ? initial : null);
   }, [initial, surface]);
 
-  // A stale draft from another organization never applies to this session.
+  // A stale draft never survives a logout or a switch away from its organization,
+  // including a switch to the personal workspace (resolvedOrgId === null).
   useEffect(() => {
-    if (snapshot && draft && draft.orgId !== snapshot.orgId) clearDraft();
-  }, [clearDraft, draft, snapshot]);
+    if (!draft) return;
+    if (!authLoading && !user) {
+      clearDraft();
+      return;
+    }
+    if (shouldDiscardBrandingDraft(draft, resolvedOrgId)) clearDraft();
+  }, [authLoading, clearDraft, draft, resolvedOrgId, user]);
 
   // Equal to the saved snapshot: preview mode is over (for example after Save
   // refetches the row, or after editing every field back).
@@ -226,22 +235,6 @@ export function BrandingProvider({
     }
   }, [effective, surface]);
 
-  // An enforced `system` scheme follows the OS; next-themes cannot force it
-  // through `forcedTheme`, so apply the resolved class while it is active.
-  useLayoutEffect(() => {
-    if (surface !== 'app' || effective?.scheme !== 'system') return undefined;
-    const root = document.documentElement;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      root.classList.toggle('dark', media.matches);
-      root.classList.toggle('light', !media.matches);
-      root.style.colorScheme = media.matches ? 'dark' : 'light';
-    };
-    apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
-  }, [effective?.scheme, surface]);
-
   const dirty = surface === 'app' && isBrandingDraftDirty(draft, snapshot);
   const draftState = useMemo(
     () => ({ draft, dirty, setDraft, clearDraft }),
@@ -251,7 +244,9 @@ export function BrandingProvider({
   return (
     <BrandingDraftContext.Provider value={draftState}>
       <BrandingContext.Provider value={toBranding(effective)}>
-        {surface === 'app' ? <AppBrandingData initial={initial} onSnapshot={setSnapshot} /> : null}
+        {surface === 'app' ? (
+          <AppBrandingData initial={initial} onSnapshot={setSnapshot} onOrgId={setResolvedOrgId} />
+        ) : null}
         {children}
       </BrandingContext.Provider>
     </BrandingDraftContext.Provider>

@@ -1,77 +1,91 @@
 'use client';
 
-import {
-  useTheme,
-  ThemeProvider as NextThemesProvider,
-  type ThemeProviderProps,
-} from 'next-themes';
-import { useLayoutEffect, useRef } from 'react';
-import type { BrandScheme } from '@studiq/palette';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useBranding } from '@/hooks/use-branding';
+import { ThemeContext, type ThemeContextValue } from '@/hooks/use-theme';
+import {
+  isThemePreference,
+  parseStoredTheme,
+  readStoredTheme,
+  resolveTheme,
+  THEME_STORAGE_KEY,
+  type ThemePreference,
+} from '@/lib/theme';
 
-/**
- * Applies the member's saved theme immediately when an organization scheme
- * lock (fixed light/dark or system) stops applying, before the next paint.
- * next-themes owns the steady state; this avoids a stale forced class on the
- * first public page after an app session.
- */
-function RestoreStoredTheme({ scheme }: { scheme: BrandScheme }) {
-  const { setTheme } = useTheme();
-  const wasLocked = useRef(scheme !== 'user');
-
-  useLayoutEffect(() => {
-    const previous = wasLocked.current;
-    const locked = scheme !== 'user';
-    wasLocked.current = locked;
-    if (!previous || locked) return;
-
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem('theme');
-    } catch {
-      // Storage can be unavailable; the default system scheme still applies.
-    }
-    const next = stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
-    setTheme(next);
-
-    const root = document.documentElement;
-    const dark =
-      next === 'dark' ||
-      (next === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    root.classList.toggle('dark', dark);
-    root.classList.toggle('light', !dark);
-    root.style.colorScheme = dark ? 'dark' : 'light';
-  }, [scheme, setTheme]);
-
-  return null;
+function readSystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
 /**
- * Theme provider wrapped by the org branding rules. A fixed `light` or `dark`
- * scheme becomes `forcedTheme`; a fixed `system` scheme switches to its own
- * storage key so the blocking script follows the OS instead of the member's
- * saved choice. `user` leaves the normal `theme` key alone.
+ * Owns the member's saved theme choice and the organization scheme lock. The
+ * saved `theme` key is never rewritten while a lock is active: a fixed light,
+ * dark or system scheme is computed on top of it, and removing the lock paints
+ * the saved choice again. The pre-paint script in the root layout mirrors the
+ * same resolution for hard reloads and first paint.
  */
-export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { scheme } = useBranding();
-  const forcedTheme = scheme === 'light' || scheme === 'dark' ? scheme : undefined;
-  const storageKey = scheme === 'system' ? 'studiq-brand-system' : 'theme';
-  const scriptProps =
-    typeof window === 'undefined' ? undefined : { type: 'application/json' as const };
-
-  return (
-    <NextThemesProvider
-      scriptProps={scriptProps}
-      attribute="class"
-      defaultTheme="system"
-      enableSystem
-      disableTransitionOnChange
-      forcedTheme={forcedTheme}
-      storageKey={storageKey}
-      {...props}
-    >
-      <RestoreStoredTheme scheme={scheme} />
-      {children}
-    </NextThemesProvider>
+  const [memberTheme, setMemberTheme] = useState<ThemePreference>(() =>
+    typeof window === 'undefined' ? 'system' : readStoredTheme(),
   );
+  const [systemPrefersDark, setSystemPrefersDark] = useState(readSystemPrefersDark);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => setSystemPrefersDark(media.matches);
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return;
+      setMemberTheme(parseStoredTheme(event.newValue));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const { preference, resolved } = resolveTheme(scheme, memberTheme, systemPrefersDark);
+
+  // Apply in a layout effect so a scheme change (preview, org switch, route to a
+  // public page) paints the right class before the browser shows the frame.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', resolved === 'dark');
+    root.classList.toggle('light', resolved === 'light');
+    root.style.colorScheme = resolved;
+  }, [resolved]);
+
+  const setTheme = useCallback(
+    (value: ThemePreference | ((previous: ThemePreference) => ThemePreference)) => {
+      setMemberTheme((previous) => {
+        const candidate = typeof value === 'function' ? value(previous) : value;
+        const next = isThemePreference(candidate) ? candidate : 'system';
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch {
+          // The in-memory choice still applies when storage is unavailable.
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme: memberTheme,
+      preference,
+      resolvedTheme: resolved,
+      systemTheme: systemPrefersDark ? 'dark' : 'light',
+      setTheme,
+    }),
+    [memberTheme, preference, resolved, setTheme, systemPrefersDark],
+  );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

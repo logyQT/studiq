@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import { StagingBanner } from '@/components/layout/StagingBanner';
 import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
+import { AppToaster } from '@/components/providers/AppToaster';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandingProvider } from '@/components/providers/BrandingProvider';
 import { PagePerformance } from '@/components/providers/PagePerformance';
@@ -14,11 +15,12 @@ import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
 import { readActiveBranding, readRequestSurface } from '@/lib/branding-server';
 import { INSTALLED_LAUNCH_REDIRECT } from '@/lib/installed-app';
+import { buildThemeInitScript } from '@/lib/theme';
 
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
 import '@/app/globals.css';
-import { buildRootPaletteCss } from '@studiq/palette';
-import { Sonner, ToastProvider } from '@studiq/ui';
+import { buildRootPaletteCss, DEFAULT_BACKGROUND_HEX } from '@studiq/palette';
+import { ToastProvider } from '@studiq/ui';
 import { isStagingEnv } from '@studiq/server/lib/app-env';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { preconnectOrigin } from '@/lib/preconnect-origin';
@@ -100,7 +102,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export async function generateViewport(): Promise<Viewport> {
   const surface = await readRequestSurface();
   const branding = surface === 'app' ? await readActiveBranding() : null;
-  const light = branding?.palette?.lightHex.background ?? '#FAF5EB';
+  const light = branding?.palette?.lightHex.background ?? DEFAULT_BACKGROUND_HEX;
   const dark = branding?.palette?.darkHex.background ?? '#050C1B';
   const forcedScheme =
     branding?.scheme === 'light' || branding?.scheme === 'dark' ? branding.scheme : null;
@@ -159,6 +161,9 @@ export default async function RootLayout({
     surface === 'app' && (branding?.scheme === 'light' || branding?.scheme === 'dark')
       ? branding.scheme
       : null;
+  const themeInitScript = buildThemeInitScript(
+    surface === 'app' ? (branding?.scheme ?? 'user') : 'user',
+  );
 
   const supabaseOrigin = preconnectOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL || '');
 
@@ -180,6 +185,11 @@ export default async function RootLayout({
             dangerouslySetInnerHTML={{ __html: paletteCss }}
           />
         )}
+        <script
+          id="theme-init"
+          // eslint-disable-next-line react/no-danger -- pre-paint theme class from a fixed scheme enum.
+          dangerouslySetInnerHTML={{ __html: themeInitScript }}
+        />
         {/*
           Inline on purpose: this must run before the first paint, and the
           payload is a constant in `@/lib/installed-app`, not user input.
@@ -199,21 +209,7 @@ export default async function RootLayout({
                   <LocaleAnnouncerProvider>
                     <LastRouteRecorder />
                     <ToastProvider>{children}</ToastProvider>
-                    <Sonner
-                      position="top-center"
-                      offset={{ top: 'var(--toast-offset-top)' }}
-                      mobileOffset={{ top: 'var(--toast-offset-top)' }}
-                      richColors
-                      duration={4000}
-                      toastOptions={{
-                        classNames: {
-                          success: 'toast-success',
-                          error: 'toast-error',
-                          warning: 'toast-warning',
-                          info: 'toast-info',
-                        },
-                      }}
-                    />
+                    <AppToaster />
                   </LocaleAnnouncerProvider>
                 </ThemeProvider>
               </BrandingProvider>
