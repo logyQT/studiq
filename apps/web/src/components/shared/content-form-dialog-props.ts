@@ -32,4 +32,6 @@ export interface ContentFormDialogProps {
   bodyKey?: number;
   /** Why the last save was refused; the dialog stays open with the fields intact. */
   error?: string;
+  /** True while the save request runs: a second submit and a cancel are refused. */
+  submitting?: boolean;
 }

@@ -29,6 +29,7 @@ import { clearRatingsUnsaved, warnRatingsUnsaved } from '@/lib/practice-save-war
 import { useApiQuery } from '@/hooks/use-api';
 import { canUndoRating, type PendingRating, splitPending, withoutRated } from '@/lib/review-undo';
 import { exitOutcome, finaliseSession } from '@/lib/session-finalise';
+import { loadAllPracticePages, parsePracticePreparePage } from '@/lib/practice-paging';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -321,11 +322,18 @@ export default function SessionClient(props: SessionClientProps) {
           const params = new URLSearchParams();
           if (props.deckId) params.set('deckIds', props.deckId);
           if (topicIds.length > 0) params.set('topicIds', topicIds.join(','));
-          const data = await apiGet<unknown>(
-            `/api/v1/flashcards/practice/prepare?${params.toString()}`,
-          );
+          params.set('limit', '100');
+          const prepared = await loadAllPracticePages(async (cursor) => {
+            const pageParams = new URLSearchParams(params);
+            if (cursor) pageParams.set('cursor', cursor);
+            const data = await apiGet<unknown>(
+              `/api/v1/flashcards/practice/prepare?${pageParams.toString()}`,
+            );
+            if (cancelled) return { items: [], nextCursor: null, hasMore: false };
+            return parsePracticePreparePage(data);
+          });
           if (cancelled) return;
-          const shuffled = shuffleArray(mapCards(data));
+          const shuffled = shuffleArray(mapCards(prepared));
           setCards(shuffled);
           setCramQueue(shuffled);
           setHasMore(false);

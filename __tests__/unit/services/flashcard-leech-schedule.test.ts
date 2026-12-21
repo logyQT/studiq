@@ -420,39 +420,34 @@ describe('FlashcardPracticeService leech ladder', () => {
 
   it('returns the suspension and rest fields and filters state=suspended', async () => {
     const restUntil = '2027-01-01T00:00:00.000Z';
-    const cards = builder({
-      data: [{ id: 'fc-1', front: 'front', back: 'back', created_at: '2026-01-01' }],
+    mock.rpc.mockResolvedValue({
+      data: {
+        items: [
+          {
+            id: 'fc-1',
+            front: 'front',
+            back: 'back',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            state: 'leech',
+            totalAttempts: 0,
+            correctRate: 0,
+            lastPracticedAt: null,
+            easinessFactor: 2.5,
+            intervalValue: 10,
+            intervalUnit: 'days',
+            nextReviewAt: '2026-11-01T00:00:00.000Z',
+            repetitions: 3,
+            isLeech: true,
+            suspended: true,
+            leechStage: 2,
+            leechRestUntil: restUntil,
+            learningStep: 0,
+            mistakeCount: 0,
+          },
+        ],
+        hasMore: false,
+      },
       error: null,
-    });
-    const states = builder({
-      data: [
-        {
-          flashcard_id: 'fc-1',
-          learning_state: 'review',
-          is_leech: true,
-          leech_stage: 2,
-          leech_rest_until: restUntil,
-          easiness_factor: 2.5,
-          interval_days: 10,
-          interval_unit: 'days',
-          next_review_at: '2026-11-01T00:00:00.000Z',
-          repetitions: 3,
-          learning_step: 0,
-        },
-      ],
-      error: null,
-    });
-    const suspensions = builder({ data: [{ flashcard_id: 'fc-1' }], error: null });
-    const practice = builder({ data: [], error: null });
-    const decks = builder({ data: [], error: null });
-
-    mock.from.mockImplementation((table: string) => {
-      if (table === 'flashcards') return cards;
-      if (table === 'flashcard_review_state') return states;
-      if (table === 'suspended_cards') return suspensions;
-      if (table === 'flashcard_practice') return practice;
-      if (table === 'suspended_decks') return decks;
-      return builder();
     });
 
     const suspended = statsItems(await service.getAllCardStats(ctx, { state: 'suspended' }));
@@ -464,6 +459,10 @@ describe('FlashcardPracticeService leech ladder', () => {
       leechStage: 2,
       leechRestUntil: restUntil,
     });
+    expect(mock.rpc).toHaveBeenCalledWith(
+      'get_card_stats_page',
+      expect.objectContaining({ p_state: 'suspended' }),
+    );
 
     // `state` stays `leech`, so the leech filter still finds the resting card.
     const leeched = statsItems(await service.getAllCardStats(ctx, { state: 'leech' }));
