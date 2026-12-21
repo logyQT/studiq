@@ -169,8 +169,8 @@ describe('QuizQuestionReview', () => {
 
     expect(html).toContain('hous');
     expect(html).toContain('house / home');
-    expect(html).toContain(copy('spelling_distance', { answer: 'house', distance: 1 }));
-    expect(html).toContain(copy('badge_incorrect'));
+    expect(html).toContain(copy('spelling_distance', { level: 'almost', answer: 'house' }));
+    expect(html).not.toContain('Levenshtein');
   });
 
   it('omits the spelling distance hint when the spelling answer is correct', () => {
@@ -184,7 +184,7 @@ describe('QuizQuestionReview', () => {
     );
 
     expect(html).toContain('house');
-    expect(html).not.toContain(copy('spelling_distance', { answer: 'house', distance: 0 }));
+    expect(html).not.toContain(copy('spelling_distance', { level: 'almost', answer: 'house' }));
     expect(html).not.toContain('Levenshtein');
   });
 

@@ -2,7 +2,7 @@
 
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { CheckCircle, XCircle } from 'lucide-react';
-import { closestSpelling } from '@studiq/server/lib/spelling';
+import { closestSpelling, type SpellingCloseness } from '@studiq/server/lib/spelling';
 
 export interface QuizReviewAnswer {
   id: string;
@@ -41,7 +41,7 @@ export interface QuizQuestionReviewLabels {
   modelAnswer: string;
   modelAnswerNotCaptured: string;
   correctSpelling: string;
-  spellingDistance: (answer: string, distance: number) => string;
+  spellingDistance: (level: SpellingCloseness, answer: string) => string;
 }
 
 export interface QuizQuestionReviewProps {
@@ -175,7 +175,7 @@ export function QuizQuestionReview({
             {acceptedSpellings.length > 0 ? acceptedSpellings.join(' / ') : labels.noAnswer}
             {spellingHint && (
               <p className="mt-1 text-muted-foreground">
-                {labels.spellingDistance(spellingHint.answer, spellingHint.distance)}
+                {labels.spellingDistance(spellingHint.closeness, spellingHint.answer)}
               </p>
             )}
           </div>

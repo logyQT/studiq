@@ -125,7 +125,7 @@ describe('spelling distance hints on result pages', () => {
     const markup = renderToStaticMarkup(createElement(ReviewAssignmentPage));
 
     expect(markup).toContain(
-      'AppAssignmentReviewPage.spelling_distance:{&quot;answer&quot;:&quot;dom&quot;,&quot;distance&quot;:1}',
+      'AppAssignmentReviewPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
     );
     expect(markup.match(/AppAssignmentReviewPage\.spelling_distance/g)).toHaveLength(1);
   });
@@ -183,7 +183,7 @@ describe('spelling distance hints on result pages', () => {
     const markup = renderToStaticMarkup(createElement(StudentGradingClient));
 
     expect(markup).toContain(
-      'EduGradingPage.spelling_distance:{&quot;answer&quot;:&quot;dom&quot;,&quot;distance&quot;:1}',
+      'EduGradingPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
     );
     expect(markup.match(/EduGradingPage\.spelling_distance/g)).toHaveLength(1);
   });
@@ -205,7 +205,7 @@ describe('spelling distance hints on result pages', () => {
             {
               question_id: 'q-spell',
               text_answer: 'dam',
-              spelling_distance: 1,
+              spelling_closeness: 'almost',
               closest_spelling: 'dom',
               teacher_points: null,
               teacher_feedback: null,
@@ -233,7 +233,7 @@ describe('spelling distance hints on result pages', () => {
     const markup = renderToStaticMarkup(createElement(PerQuestionGradingClient));
 
     expect(markup).toContain(
-      'EduPerQuestionGradingPage.spelling_distance:{&quot;answer&quot;:&quot;dom&quot;,&quot;distance&quot;:1}',
+      'EduPerQuestionGradingPage.spelling_distance:{&quot;level&quot;:&quot;almost&quot;,&quot;answer&quot;:&quot;dom&quot;}',
     );
     expect(markup.match(/EduPerQuestionGradingPage\.spelling_distance/g)).toHaveLength(1);
   });

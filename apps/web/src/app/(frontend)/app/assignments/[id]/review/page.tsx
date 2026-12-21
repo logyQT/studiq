@@ -205,8 +205,8 @@ export default function ReviewAssignmentPage() {
                   {spellingHint && (
                     <p className="text-sm text-muted-foreground mt-1">
                       {t('spelling_distance', {
+                        level: spellingHint.closeness,
                         answer: spellingHint.answer,
-                        distance: spellingHint.distance,
                       })}
                     </p>
                   )}

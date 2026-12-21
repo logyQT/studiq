@@ -1436,7 +1436,7 @@ export class TeacherAssignmentService {
               selected_option_content: selectedOptionContent(snapshots.data, answer),
               ...(spellingHint
                 ? {
-                    spelling_distance: spellingHint.distance,
+                    spelling_closeness: spellingHint.closeness,
                     closest_spelling: spellingHint.answer,
                   }
                 : {}),

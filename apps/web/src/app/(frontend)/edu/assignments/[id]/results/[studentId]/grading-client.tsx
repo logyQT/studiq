@@ -242,8 +242,8 @@ function GradingSheet() {
                     {spellingHint && (
                       <p className="text-muted-foreground">
                         {t('spelling_distance', {
+                          level: spellingHint.closeness,
                           answer: spellingHint.answer,
-                          distance: spellingHint.distance,
                         })}
                       </p>
                     )}

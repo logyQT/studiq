@@ -1,7 +1,7 @@
 import {
   closestSpelling,
+  damerauLevenshteinDistance,
   isSpellingCorrect,
-  levenshteinDistance,
   normalizeSpelling,
 } from '@studiq/server/lib/spelling';
 import { describe, expect, it } from 'vitest';
@@ -32,29 +32,57 @@ describe('spelling grading', () => {
 });
 
 describe('spelling distance', () => {
-  it('counts insertions, deletions and substitutions', () => {
-    expect(levenshteinDistance('dom', 'dom')).toBe(0);
-    expect(levenshteinDistance('dom', 'domu')).toBe(1);
-    expect(levenshteinDistance('domu', 'dom')).toBe(1);
-    expect(levenshteinDistance('dom', 'dam')).toBe(1);
-    expect(levenshteinDistance('kitten', 'sitting')).toBe(3);
-    expect(levenshteinDistance('', 'dom')).toBe(3);
-    expect(levenshteinDistance('dom', '')).toBe(3);
+  it('counts insertions, deletions, substitutions and adjacent transpositions', () => {
+    expect(damerauLevenshteinDistance('dom', 'dom')).toBe(0);
+    expect(damerauLevenshteinDistance('dom', 'domu')).toBe(1);
+    expect(damerauLevenshteinDistance('domu', 'dom')).toBe(1);
+    expect(damerauLevenshteinDistance('dom', 'dam')).toBe(1);
+    expect(damerauLevenshteinDistance('teh', 'the')).toBe(1);
+    expect(damerauLevenshteinDistance('kitten', 'sitting')).toBe(3);
+    expect(damerauLevenshteinDistance('', 'dom')).toBe(3);
+    expect(damerauLevenshteinDistance('dom', '')).toBe(3);
   });
 
   it('uses the same normalisation as grading', () => {
-    expect(levenshteinDistance('  HOUSE  ', 'house')).toBe(0);
-    expect(levenshteinDistance('zolc', 'żółć')).toBe(4);
-    expect(levenshteinDistance('cafe\u0301', 'caf\u00e9')).toBe(0);
+    expect(damerauLevenshteinDistance('  HOUSE  ', 'house')).toBe(0);
+    expect(damerauLevenshteinDistance('zolc', 'żółć')).toBe(4);
+    expect(damerauLevenshteinDistance('cafe\u0301', 'caf\u00e9')).toBe(0);
   });
 
   it('returns null for an empty answer and picks the nearest accepted spelling', () => {
     expect(closestSpelling('   ', ['dom'])).toBeNull();
-    expect(closestSpelling('domu', ['dom', 'domek'])).toEqual({ answer: 'dom', distance: 1 });
-    expect(closestSpelling('domek', ['dom', 'domek'])).toEqual({ answer: 'domek', distance: 0 });
+    expect(closestSpelling('domu', ['dom', 'domek'])).toEqual({
+      answer: 'dom',
+      distance: 1,
+      similarity: 0.75,
+      closeness: 'almost',
+    });
+    expect(closestSpelling('domek', ['dom', 'domek'])).toEqual({
+      answer: 'domek',
+      distance: 0,
+      similarity: 1,
+      closeness: 'almost',
+    });
   });
 
   it('keeps the first accepted spelling on a tie', () => {
-    expect(closestSpelling('dam', ['dom', 'dim'])).toEqual({ answer: 'dom', distance: 1 });
+    expect(closestSpelling('dam', ['dom', 'dim'])?.answer).toBe('dom');
+  });
+
+  it('gates closeness on distance for near misses and normalised similarity otherwise', () => {
+    expect(closestSpelling('dam', ['dom'])?.closeness).toBe('almost');
+    expect(closestSpelling('hous', ['house', 'home'])?.closeness).toBe('almost');
+    expect(closestSpelling('hoos', ['house'])?.closeness).toBe('close');
+    expect(closestSpelling('zolty', ['żółty'])?.closeness).toBe('not_close');
+    expect(closestSpelling('elephant', ['cat'])?.closeness).toBe('not_close');
+  });
+
+  it('prefers the accepted spelling with the higher normalised similarity', () => {
+    expect(closestSpelling('abcde', ['ab', 'abcdefgh'])).toMatchObject({
+      answer: 'abcdefgh',
+      distance: 3,
+      similarity: 0.625,
+      closeness: 'close',
+    });
   });
 });

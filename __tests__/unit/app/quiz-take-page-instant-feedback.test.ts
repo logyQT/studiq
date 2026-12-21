@@ -111,7 +111,7 @@ describe('quiz take page with instant feedback', () => {
     expect(markup).toContain('AppQuizTakingPage.feedback_incorrect');
     expect(markup).toContain('AppQuizTakingPage.correct_spelling');
     expect(markup).toContain('AppQuizTakingPage.spelling_distance');
-    expect(markup).toContain('&quot;distance&quot;:1');
+    expect(markup).toContain('&quot;level&quot;:&quot;almost&quot;');
     expect(markup).toContain('&quot;answer&quot;:&quot;house&quot;');
     expect(markup).toContain('house / home');
     expect(markup).toContain('house is the English word for dom.');
