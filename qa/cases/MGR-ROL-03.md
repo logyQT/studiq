@@ -75,7 +75,7 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
   licznikiem uprawnień („0 uprawnień” przed edycją). Kolumna „Akcje” ma jeden
   przycisk menu „Więcej akcji: <nazwa>”; jego menu zawiera pozycje „Uprawnienia”,
   „Edytuj” i „Usuń” (rola systemowa nie ma „Usuń”).
-- Edytor to dialog „Edytuj uprawnienia: <nazwa>” z **całym katalogem uprawnień**: 44
+- Edytor to osobna strona `/manage/roles/<id>` „Edytuj uprawnienia: <nazwa>” (#1820) z **całym katalogem uprawnień**: 44
   wiersze w 10 sekcjach (Fiszki, Talie, Tematy, Pytania, Banki pytań, Testy, Kartkówki,
   Statystyki, Grupy, Organizacja). Każdy wiersz ma checkbox i zakresy ograniczone do
   `allowed_scopes` danego klucza — łącznie 113 opcji zakresu (content 31 × 3, grupy
@@ -85,11 +85,11 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
   niestandardowa go nie otrzymuje, a Admin ma go na stałe — edytor nigdy nie przyznaje
   własności organizacji.
 - Pod listą znajduje się „Profil uprawnień” (Wszystkie / Uczeń / Brak). Rola
-  niestandardowa startuje z „Brak” i zapis dialogu utrwala wybór razem z uprawnieniami;
+  niestandardowa startuje z „Brak” i zapis strony utrwala wybór razem z uprawnieniami;
   `GET /api/v1/organization/roles/<id>` zwraca `entitlementProfile`. W roli systemowej
-  wybór jest ukryty — profil Admina (`all`) nie jest edytowalny z tego dialogu.
+  wybór jest ukryty — profil Admina (`all`) nie jest edytowalny z tej strony.
 - „Zapisz uprawnienia” pokazuje toast „Uprawnienia zaktualizowane” (sonner), zamyka
-  dialog i odświeża licznik na liście („20 uprawnień”, bo zaznaczono 20 kluczy
+  wraca na listę i odświeża licznik na liście („20 uprawnień”, bo zaznaczono 20 kluczy
   treściowych). Ponowne otwarcie edytora pokazuje zapisane zakresy jako zaznaczone;
   `GET /api/v1/organization/roles/<id>` zwraca dokładnie 20 wierszy uprawnień z wybranym
   zakresem, a żądanie zapisu zawiera 44 wpisy (pozostałe z `scope: null`).
@@ -108,3 +108,6 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
   **uprawnień treściowych** roli (zakresy Własne / Grupa / Organizacja), nie jej
   uprawnień organizacyjnych. `GET /api/v1/organization/groups` zwraca mu 403 (brak
   `member.manage`), co nie wpływa na listy treści.
+- Strona roli otwiera się też z linku i po odświeżeniu. „Zapisz uprawnienia” jest nieaktywne,
+  dopóki nic nie zmieniono. Nieznany identyfikator roli pokazuje kartę „Nie
+  znaleziono roli”.

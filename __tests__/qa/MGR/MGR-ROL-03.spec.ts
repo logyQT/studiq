@@ -453,9 +453,13 @@ async function readRolePermissions(page: Page, roleId: string): Promise<RolePerm
 async function openPermissionEditor(page: Page, roleName: string) {
   await page.getByRole('button', { name: `Więcej akcji: ${roleName}`, exact: true }).click();
   await page.getByRole('menuitem', { name: 'Uprawnienia', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText(`Edytuj uprawnienia: ${roleName}`)).toBeVisible();
-  return dialog;
+  // #1820: the matrix is the body of the role's own page, not a dialog.
+  await page.waitForURL(/\/manage\/roles\/[0-9a-f-]{36}$/);
+  const editor = page.locator('main');
+  await expect(
+    editor.getByRole('heading', { name: `Edytuj uprawnienia: ${roleName}` }),
+  ).toBeVisible();
+  return editor;
 }
 
 /** Every ticked row back to „not granted” — the editor's reset is unticking, not an empty payload. */
@@ -556,12 +560,12 @@ async function saveRoleScope(page: Page, context: CaseContext, scope: Scope): Pr
   );
   expect(body.permissions.filter((entry) => entry.scope !== null)).toHaveLength(tickedFor(scope));
 
-  // Step 3: toast „Uprawnienia zaktualizowane”, dialog closes, list reloads.
+  // Step 3: toast „Uprawnienia zaktualizowane”, back on the list, which reloads.
   await expect(
     page.locator('[data-sonner-toast]').filter({ hasText: TOAST_SAVED }),
     'save toast',
   ).toBeVisible();
-  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/manage\/roles$/);
   await expect(row.getByText(`${tickedFor(scope)} uprawnień`)).toBeVisible();
 
   // The write persisted exactly the chosen scopes, not a subset or a stale merge.
@@ -587,8 +591,8 @@ async function saveRoleScope(page: Page, context: CaseContext, scope: Scope): Pr
   await expect(reopened.locator('input[data-perm-radio="true"]:checked')).toHaveCount(
     tickedFor(scope),
   );
-  await reopened.getByRole('button', { name: CANCEL_LABEL }).click();
-  await expect(reopened).toHaveCount(0);
+  await reopened.getByRole('link', { name: CANCEL_LABEL }).click();
+  await expect(page).toHaveURL(/\/manage\/roles$/);
 }
 
 /** A visible text match: the cards render both a mobile and a desktop copy. */
@@ -698,16 +702,22 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     const resetDialog = await openPermissionEditor(page, ROLE_NAME);
     await expect(resetDialog.locator('[data-perm-row]')).toHaveCount(CATALOG_ROWS);
     await clearAllGrants(resetDialog);
-    const resetRequest = page.waitForRequest(
-      (request) =>
-        request.method() === 'PUT' &&
-        new URL(request.url()).pathname === `/api/v1/organization/roles/${roleId}/permissions`,
-    );
-    await resetDialog.getByRole('button', { name: SAVE_LABEL }).click();
-    const resetBody = asJson<SaveBody>((await resetRequest).postDataJSON());
-    expect(resetBody.permissions, 'reset sends every catalog key').toHaveLength(CATALOG_ROWS);
-    expect(resetBody.permissions.every((entry) => entry.scope === null)).toBe(true);
-    await expect(resetDialog).toHaveCount(0);
+    const resetSave = resetDialog.getByRole('button', { name: SAVE_LABEL });
+    if (await resetSave.isEnabled()) {
+      const resetRequest = page.waitForRequest(
+        (request) =>
+          request.method() === 'PUT' &&
+          new URL(request.url()).pathname === `/api/v1/organization/roles/${roleId}/permissions`,
+      );
+      await resetSave.click();
+      const resetBody = asJson<SaveBody>((await resetRequest).postDataJSON());
+      expect(resetBody.permissions, 'reset sends every catalog key').toHaveLength(CATALOG_ROWS);
+      expect(resetBody.permissions.every((entry) => entry.scope === null)).toBe(true);
+    } else {
+      // A role that holds nothing has no change to save (#1820): leave through „Anuluj”.
+      await resetDialog.getByRole('link', { name: CANCEL_LABEL }).click();
+    }
+    await expect(page).toHaveURL(/\/manage\/roles$/);
     expect(await readRolePermissions(page, roleId), 'a reset role holds no rows').toHaveLength(0);
 
     const roleRow = page.getByRole('row', { name: new RegExp(ROLE_NAME) });
@@ -732,5 +742,31 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await expectReaderContent(page, context, 'organization');
 
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
+  });
+
+  test('the role page opens by link, enables save on a change and names an unknown role', async ({
+    page,
+  }) => {
+    const tenant = loadTenant(CASE);
+    await signInAs(page, tenant, 'manager', /\/manage$/);
+    const roleId = await ensureCustomRole(page);
+
+    // A deep link and a reload show the matrix at once; nothing is saved without a change.
+    await page.goto(`/manage/roles/${roleId}`);
+    const editor = page.locator('main');
+    await expect(
+      editor.getByRole('heading', { level: 1, name: `Edytuj uprawnienia: ${ROLE_NAME}` }),
+    ).toBeVisible();
+    await expect(editor.locator('[data-perm-row]')).toHaveCount(CATALOG_ROWS);
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeDisabled();
+    await expect(editor.getByRole('link', { name: 'Wróć do ról' })).toBeFocused();
+
+    // A changed draft enables the save control.
+    await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+
+    // An id that names no role shows the not-found card, not a broken editor.
+    await page.goto('/manage/roles/00000000-0000-4000-8000-000000000000');
+    await expect(page.getByRole('heading', { name: 'Nie znaleziono roli' })).toBeVisible();
   });
 });
