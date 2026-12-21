@@ -1,0 +1,274 @@
+# Org Brand Palettes
+
+Status: implementation spec for the org branding rework.
+Scope: main web app (`apps/web`) and shared packages (`packages/server`, `packages/palette`).
+All changes ship in one feature branch and one PR.
+
+## Goal
+
+Let an organization on a plan with the `branding` entitlement apply its identity to the
+whole product:
+
+- Three seed colours: primary, background, accent. Each seed is optional except primary
+  in practice; missing seeds fall back to defined defaults.
+- The platform computes full light and dark token maps from the seeds. Admins do not
+  edit tokens.
+- An organization can set the scheme: `user` (member choice), `light`, `dark` or
+  `system`. A fixed scheme is enforced for members while the organization is active.
+- The scheme, palette and logo resolve on the server before the first paint. A hard
+  reload never flashes the default StudiQ colours or the wrong scheme.
+- The settings page shows a live preview of seven key screens in light and dark mode
+  before the admin saves.
+
+## Non-goals (MVP)
+
+- Branded pre-auth pages (`/login`, `/register`, `/`). They keep StudiQ branding because
+  there is no active organization before sign-in.
+- Branded e-mail templates.
+- Custom fonts, radii, spacing, logos on static PWA icons, or per-user overrides.
+- Token-level editing or arbitrary CSS.
+
+## Current state
+
+- `organizations` carries `logo_url` and `brand_color` (one `#rrggbb` hex) from
+  `supabase/migrations/20260920000002_org_branding.sql`.
+- `branding` is a plan entitlement. `UpdateOrganizationSchema` validates the hex;
+  `organization.controller.ts` requires `org.settings.manage` and the `branding`
+  entitlement when the body carries branding fields.
+- `useBranding` reads `/api/v1/me/orgs` and `/api/v1/me/entitlements` on the client.
+  `BrandAccent` writes `--brand-accent*` custom properties in an effect, and only
+  `nav-main` consumes them.
+- Theme is `next-themes` 0.4.6: class attribute, `system` default, `localStorage` key
+  `theme`, blocking inline script. The server never knows the theme or the palette.
+  `viewport.themeColor` and `manifest.ts` are static.
+- Design tokens live in `apps/web/src/app/globals.css` as CSS custom properties for
+  light (`:root`) and dark (`.dark`, wrapped in `@media not print`). `DESIGN.md`
+  defines contrast floors: text 4.5:1, control edges 3:1, primary-foreground flips
+  between paper and ink, and no out-of-sRGB values.
+- `active_org_id` is an HttpOnly cookie. `withAuth` honours it only after an `org_members`
+  row proves membership. `active_scope=personal` selects the personal layer.
+  `org.service.listOrgs` has no order; the client auto-selects the first membership when
+  the scope is `unset`.
+
+## Data model
+
+Migration `20261221120000_org_brand_palettes.sql`:
+
+- Keep `organizations.brand_color` as the primary seed. Existing values stay valid.
+- Add `brand_background_color text` (nullable seed).
+- Add `brand_accent_color text` (nullable seed).
+- Add `brand_scheme text not null default 'user'` with
+  `check (brand_scheme in ('user', 'system', 'light', 'dark'))`.
+
+API fields map one to one:
+
+| API field              | DB column                | Meaning                             |
+| ---------------------- | ------------------------ | ----------------------------------- |
+| `brandColor`           | `brand_color`            | Primary seed (`#rrggbb` or null)    |
+| `brandBackgroundColor` | `brand_background_color` | Background seed (`#rrggbb` or null) |
+| `brandAccentColor`     | `brand_accent_color`     | Accent seed (`#rrggbb` or null)     |
+| `brandScheme`          | `brand_scheme`           | `user`, `system`, `light` or `dark` |
+| `logoUrl`              | `logo_url`               | Unchanged                           |
+
+All seeds accept `null` to clear the value. `brandScheme` is always present in responses
+(default `user`). `org.service.listOrgs` returns the new fields on each membership so the
+client can build the live palette on an org switch without another request.
+
+## Palette generator (`packages/palette`)
+
+A pure, dependency-free workspace package shared by the server and the browser. It holds
+no React, Next or Supabase imports. No second implementation of the rules is allowed.
+
+### Inputs and defaults
+
+- Primary seed: `brandColor`; when null use `#1244CB` (the current cobalt).
+- Background seed: `brandBackgroundColor`; when null use the current design surfaces:
+  warm paper hue (85°) for light mode and the primary hue (cobalt-like) for dark mode,
+  at the fixed lightness ladder below.
+- Accent seed: `brandAccentColor`; when null derive it from the primary hue
+  (`hue + 180°`) at accent lightness `0.880` and chroma `0.210`, clamped to gamut.
+- Scheme does not change the generator output. Both mode maps are always produced.
+
+### Computation
+
+1. Convert each hex seed to OKLCH.
+2. Every token uses a fixed lightness ladder from `DESIGN.md`; the seed supplies hue and
+   bounded chroma only. Lightness never comes from the seed, so text and border contrast
+   hold for every hue and chroma.
+3. Clamp chroma into the sRGB gamut by reducing chroma at fixed lightness and hue. No
+   token may be out of gamut; every token has a hex value for `viewport.themeColor`.
+4. Output token groups matching the existing CSS variables:
+   - Primary: `--primary`, `--primary-foreground`, `--cobalt-hover`, `--ring`, `--info`,
+     `--sidebar-primary`, `--sidebar-primary-foreground`.
+   - Primary foreground picks ink or paper by measured WCAG contrast.
+   - Background: `--background`, `--foreground`, `--card`, `--card-foreground`,
+     `--popover`, `--popover-foreground`, `--secondary`, `--secondary-foreground`,
+     `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--border`,
+     `--input`, `--sidebar`, `--sidebar-foreground`, `--sidebar-accent`,
+     `--sidebar-accent-foreground`, `--sidebar-border`, `--sidebar-ring`.
+   - Surface tint chroma is capped so a saturated background seed still reads as paper.
+   - Accent: `--signal`, `--signal-foreground` (ink or paper by contrast).
+   - Charts: `--chart-1` follows primary; `--chart-2..5` rotate evenly from the primary
+     hue at fixed lightness/chroma, clamped for contrast on card; `--chart-6` stays red.
+   - Semantic values stay fixed: `--destructive`, `--destructive-foreground`, `--success`,
+     `--warning` (the current light and dark values). Paper grain and dither stay fixed.
+
+### Constraints
+
+The generator returns `{ ok: true, light, dark, lightHex, darkHex }` or
+`{ ok: false, errors }`. Checks run on the derived tokens in both modes.
+
+- Gamut: every token is inside sRGB.
+- Text contrast: `--foreground` and `--muted-foreground` reach at least 4.5:1 on
+  `--background` and `--card`.
+- Primary: reaches at least 4.5:1 on `--background` and `--card`; the generator adjusts
+  primary lightness within its mode ladder if a seed would fall short.
+- Foregrounds: `--primary-foreground` on `--primary` and `--signal-foreground` on
+  `--signal` reach at least 4.5:1.
+- Controls: `--input` reaches at least 3:1 on `--background` and `--card`.
+- Charts: every chart token reaches at least 3:1 on `--card`.
+- Seed separation, OKLab ΔE ≥ 0.12:
+  - derived primary against derived accent in both modes;
+  - derived accent against derived background/card in both modes.
+- Error shape: `{ field: 'brandAccentColor' | 'brandBackgroundColor' | 'brandColor',
+code: 'ACCENT_TOO_CLOSE_TO_PRIMARY' | 'ACCENT_TOO_CLOSE_TO_BACKGROUND' }`.
+  When the accent is derived, no separation error can occur.
+
+Default seeds must satisfy every rule. Tests sweep the hue wheel, several chromas, greys
+and extremes, assert gamut and every ratio, and pin the default output.
+
+## Server resolution and no-flash rendering
+
+Add a server resolver (`packages/server/src/lib/branding.ts` plus a cached app wrapper):
+
+1. Read the session claims with the same verification as `withAuth`. No valid user or no
+   valid account type returns null.
+2. Choose the active organization:
+   - If `active_org_id` is set, use it only when an `org_members` row exists.
+   - Otherwise, if `active_scope=personal`, return null.
+   - Otherwise, if the caller has memberships, use the first membership in
+     deterministic order (earliest `joined_at`, then organization id). The client
+     auto-select list uses the same order, so the first auto-selection lands on the
+     organization already painted. Server branding therefore also covers the cold start
+     before the cookie exists.
+3. Resolve entitlements through the single `entitlementResolver` with a minimal
+   `RequestContext`. Return null when `branding` is not in the resolved set.
+4. Read the organization branding row. Build the resolved snapshot:
+   `{ orgId, logoUrl, primaryColor, backgroundColor, accentColor, scheme, palette }`.
+   `palette` is null when all three seeds are null; scheme still applies when set.
+
+Render path:
+
+- `RootLayout` and `generateViewport` call the cached resolver once per request.
+- When a palette exists, render a `<style id="brand-palette">` block in `<head>` scoped
+  to the organization: `:root[data-brand-org="<orgId>"]` for light tokens and
+  `@media not print { :root.dark[data-brand-org="<orgId>"] }` for dark tokens. Set
+  `data-brand-org` on `<html>` when the palette applies. A different organization's
+  block cannot bleed into another tenant.
+- When the organization enforces `light` or `dark`, set that class on `<html>` server-side
+  and pass `forcedTheme` to `next-themes`. For `system`, use a dedicated storage key so
+  the blocking script follows the OS instead of the member's saved choice. For `user`,
+  the member's `theme` key applies.
+- Pass the initial snapshot to a `BrandingProvider` client context. `useBranding()`
+  reads that context, so the logo and accent exist in the first HTML.
+- `BrandingProvider` also reads `useOrgs()` and `useEntitlements()`. Once both answer for
+  the active org, it recomputes the snapshot with the shared generator (same rules) and
+  updates `data-brand-org` plus a live style block (`#brand-palette-live`) for org
+  switches and settings saves without a reload. Pending reads keep the server snapshot,
+  so the first render never drops the palette.
+- `generateViewport` takes `themeColor` from the generated `--background` hex for light
+  and dark. `manifest.ts` stays static.
+- `ThemeSwitch` stays visible but disabled with an accessible tooltip when the org
+  enforces a scheme. It re-enables in personal scope or an org with `user` scheme.
+- Remove the old client-only `BrandAccent` and the `--brand-accent*` tokens. The full
+  palette now overrides the standard tokens; `nav-main` uses `--sidebar-accent`.
+
+Performance: the layout query runs on document loads only. `cache()` deduplicates it
+between `generateViewport`, `RootLayout` and pages in one request.
+
+## API and validation
+
+- `UpdateOrganizationSchema`: seeds accept `#rrggbb` or null; `brandScheme` accepts the
+  four literals. Reject other values with `VALIDATION_INVALID_INPUT`.
+- Controller: require `org.settings.manage` as today; require the `branding` entitlement
+  when the raw body carries any branding field (logo, three seeds, scheme).
+- Cross-seed constraints need the effective seeds (incoming values merged over the
+  existing row). The update path validates the merged seeds with the shared generator
+  before writing. Failure returns 422 `UNPROCESSABLE_ENTITY` with field issues carrying
+  the generator error code.
+- `organization.service` writes only provided fields; nullable values write SQL null.
+- Response schemas (`UpdateOrganizationSchema` response path, settings fetch, `listOrgs`)
+  include the new fields and `brand_scheme`.
+
+## Settings and preview
+
+`/manage/settings`:
+
+- Keep the existing logo controls and locked card for plans without `branding`.
+- Primary colour picker keeps the existing label and picker semantics.
+- Add background colour (clearable to default) and accent colour (clearable to derived)
+  pickers, plus a scheme select (`Member choice`, `Follow system`, `Light`, `Dark`).
+- Live validation uses the shared generator. Invalid seeds show a localized error next
+  to the affected field and disable Save. Valid edits preview live.
+- One Save writes seeds and scheme in one `PUT /api/v1/organization/:id` (send all four
+  fields so a cleared seed writes null). Invalidate `['orgs']`, so the provider updates
+  the live app without a reload.
+- Add `BrandingPreview`: seven key product screens built from `@studiq/ui` components
+  with fixed sample data, inside a scoped token wrapper:
+  1. Study dashboard (`/app`)
+  2. Quiz session
+  3. Flashcard review
+  4. Stats with charts
+  5. Class assignments (`/edu/assignments`)
+  6. Members table (`/manage/members`)
+  7. Branding settings form (the current page)
+     Each screen renders in light and dark from the draft palette through a local scoped
+     style block (`.brand-preview` and `.brand-preview.dark`). A screen selector and a
+     light/dark toggle switch the preview without touching the real theme. Preview never
+     writes to `document.documentElement`.
+- All new copy exists in `en` and `pl`.
+
+## Migration and tests
+
+- Migration: timestamped file under `supabase/migrations/`; update generated
+  `packages/server/src/types/database.ts` by hand for the three columns; run `bun run
+db:lint` and `bun run review:changed`.
+- Palette package tests: baseline, hue sweep, gamut, contrast floors, separation errors,
+  deterministic output.
+- Model tests: nullable seeds, scheme enum, invalid hex.
+- Controller/service tests: entitlement gate covers new fields; update writes new
+  columns; listOrgs returns them.
+- Existing QA tests keep working: `brandColor` API and the `Kolor marki` label stay.
+- Run `bun run lint`, `bun run typecheck:all`, `bun run knip`, `bun run test:unit`,
+  `bun run format:check`, and a production build through `bun run env:build`/`env:ensure`.
+- Local QA: create an organization on a plan with `branding`, edit seeds and scheme,
+  hard reload on a product page, verify first paint has the palette/class and no flash;
+  switch org and personal scope; verify invalid seeds are refused.
+
+## Flagged existing token uses
+
+These are pre-existing labels or uses that the generator must not hide by tuning a token:
+
+- **`--accent` / `--sidebar-accent` are neutral hover surfaces, not the brand accent.** The
+  admin's "accent" seed maps to `--signal` and `--signal-foreground` (the product accent
+  fill). Mapping it onto `--accent` would retint every shadcn hover surface (71 utilities)
+  and break the contrast assumptions there. Keep the seed field named "accent" and keep the
+  token split.
+- **`--destructive-foreground` is used as a dark chart colour** in
+  `apps/web/src/app/(frontend)/edu/stats/activity/page.tsx` (`activeStudents.dark`). That
+  token means text on a destructive fill (dark ink), not a readable chart red. The
+  generator keeps both destructive tokens at their fixed values, so this behaviour is
+  unchanged and flagged for a separate chart-token fix instead of being masked here.
+- **`--cobalt-hover` is the generic primary hover token.** The name says cobalt, but
+  components consume it as the hover of `--primary` (`Navbar`, `CtaButton`, quiz result
+  preview). The generator writes it from the primary seed, which is correct behaviour
+  under a stale name; renaming it is outside this rework.
+
+## Delivery phases
+
+1. **MVP (functional)**: migration and columns, palette package and generator tests,
+   model/controller/service updates, server resolver and SSR palette/scheme injection,
+   `BrandingProvider` and `ThemeSwitch` lock, settings form with three seeds and scheme,
+   seven-screen preview, local build and tests.
+2. **Polish after MVP**: visual refinement of preview screens, threshold tuning,
+   any QA findings, docs (`DESIGN.md` token note) if needed.

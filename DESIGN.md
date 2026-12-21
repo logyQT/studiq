@@ -501,9 +501,10 @@ Everything lands in `apps/web/src/app/globals.css` (`:root`, `.dark`, `@theme in
 | `--signal-foreground`          | `0.175 0.022 264`           | `0.175 0.022 264`           |
 | `--cobalt-hover`               | `0.560 0.200 264`           | `0.620 0.170 264`           |
 
-`--radius` is **not** in this table on purpose (§Shape). `--brand-accent` keeps pointing at
-`--primary` and follows cobalt automatically; `--brand-accent-soft` mixes into `--accent`,
-which is now a warm neutral, so org branding stays coherent.
+`--radius` is **not** in this table on purpose (§Shape). Org branding derives a complete
+light and dark palette from up to three seed colours and overrides these tokens on the root
+element; unbranded organizations keep the values above. The generator lives in
+`packages/palette` and the rules are in `SPEC.md`.
 
 Additions to `@theme inline` (none of these exist today, so `bg-signal` silently does
 nothing until they are declared):

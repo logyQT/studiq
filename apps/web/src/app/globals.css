@@ -50,22 +50,6 @@
 @custom-variant hover-capable (@media (hover: hover));
 
 :root {
-  /*
-   * Org brand accent (issue #108). Defaults to --primary so apps render
-   * identically to default StudiQ branding. BrandAccent.tsx overrides this
-   * with the org's brand_color only when the `branding` feature is enabled.
-   * Scoped consumers only — deliberately NOT aliased onto --primary/--accent,
-   * which would retheme every surface in the app.
-   */
-  --brand-accent: var(--primary);
-  /*
-   * Soft/highlight variants default to the EXACT colors the nav and sidebar
-   * already use, so orgs without branding render pixel-identically to today.
-   * BrandAccent.tsx blends the org color into each base when branding is on.
-   */
-  --brand-accent-soft: var(--accent);
-  --brand-accent-sidebar: var(--sidebar-accent);
-
   /* Surfaces — warm paper, never #fff */
   --background: oklch(0.972 0.014 85);
   --foreground: oklch(0.175 0.022 264);

@@ -12,7 +12,7 @@
 `branding` is the Campus tier, so „Kolor marki” is not rendered on this Hub tenant. The case
 checks the locked state: the lock card replaces the colour field, a `PUT` with `brandColor`
 returns **403 FORBIDDEN**, and a colour seeded on the row (the state a Campus org would have
-left) is not painted into `--brand-accent`.
+left) is not painted into the org palette (`data-brand-org` / `#brand-palette`).
 
 ## Prerequisite (verbatim)
 

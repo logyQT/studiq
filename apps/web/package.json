@@ -31,6 +31,7 @@
     "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@opentelemetry/semantic-conventions": "^1.45.0",
     "@studiq/authz": "workspace:*",
+    "@studiq/palette": "workspace:*",
     "@studiq/server": "workspace:*",
     "@studiq/ui": "workspace:*",
     "@supabase/ssr": "^0.12.7",

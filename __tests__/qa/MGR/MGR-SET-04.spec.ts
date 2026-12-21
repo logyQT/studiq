@@ -87,12 +87,14 @@ test('hides the colour field and refuses a write when the plan does not grant br
   await expect(settings.locator('input[type="color"]')).toHaveCount(0);
   await expect(settings.getByText(STORED_COLOR, { exact: true })).toHaveCount(0);
 
-  // The accent is only injected when the entitlement is on, so the stored
-  // colour must not reach the document's custom property.
-  const accent = await page.evaluate(() =>
-    document.documentElement.style.getPropertyValue('--brand-accent').trim(),
-  );
-  expect(accent, 'the stored brand colour is not painted').toBe('');
+  // The palette is only injected when the entitlement is on, so the stored
+  // colour must not reach the document's brand palette or theme tokens.
+  const brand = await page.evaluate(() => ({
+    org: document.documentElement.getAttribute('data-brand-org'),
+    palette: document.getElementById('brand-palette')?.textContent ?? '',
+  }));
+  expect(brand.org, 'no org palette is attached').toBeNull();
+  expect(brand.palette, 'the stored brand colour is not painted').not.toContain(STORED_COLOR);
 
   // --- The API refuses the write -------------------------------------------
   const attempt = await page.request.put(ORG_API(orgId), { data: { brandColor: REJECTED_COLOR } });

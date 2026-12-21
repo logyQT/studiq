@@ -235,6 +235,11 @@ describe('OrganizationService', () => {
   describe('update', () => {
     it('writes logo_url and brand_color when provided', async () => {
       let capturedUpdate: unknown;
+      const current = chain({
+        brand_color: null,
+        brand_background_color: null,
+        brand_accent_color: null,
+      });
       const c = chain({
         id: 'org-1',
         name: 'Org',
@@ -245,7 +250,7 @@ describe('OrganizationService', () => {
         capturedUpdate = data;
         return c;
       });
-      mock.from.mockReturnValueOnce(c);
+      mock.from.mockReturnValueOnce(current).mockReturnValueOnce(c);
 
       const result = await service.update('org-1', {
         logoUrl: 'https://x/logo.png',
@@ -257,6 +262,54 @@ describe('OrganizationService', () => {
         logo_url: 'https://x/logo.png',
         brand_color: '#112233',
       });
+    });
+
+    it('validates merged seeds and writes the palette fields', async () => {
+      let capturedUpdate: unknown;
+      const current = chain({
+        brand_color: '#1244CB',
+        brand_background_color: null,
+        brand_accent_color: null,
+      });
+      const c = chain({ id: 'org-1' });
+      c.update = vi.fn((data: unknown) => {
+        capturedUpdate = data;
+        return c;
+      });
+      mock.from.mockReturnValueOnce(current).mockReturnValueOnce(c);
+
+      const result = await service.update('org-1', {
+        brandBackgroundColor: '#102030',
+        brandAccentColor: '#EEDD22',
+        brandScheme: 'dark',
+      });
+
+      expect(result.success).toBe(true);
+      expect(capturedUpdate).toEqual({
+        brand_background_color: '#102030',
+        brand_accent_color: '#EEDD22',
+        brand_scheme: 'dark',
+      });
+    });
+
+    it('refuses seeds whose derived accent is too close to the primary', async () => {
+      const current = chain({
+        brand_color: null,
+        brand_background_color: null,
+        brand_accent_color: null,
+      });
+      mock.from.mockReturnValueOnce(current);
+
+      const result = await service.update('org-1', {
+        brandColor: '#1244CB',
+        brandAccentColor: '#1244CB',
+      });
+
+      expect(result).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+      if (result.success) return;
+      expect(result.details?.[0]?.path).toEqual(['brandAccentColor']);
+      expect(result.details?.[0]?.message).toBe('ACCENT_TOO_CLOSE_TO_PRIMARY');
+      expect(mock.from).toHaveBeenCalledTimes(1);
     });
 
     it('only writes fields that are actually provided', async () => {

@@ -57,10 +57,16 @@ describe('OrganizationController.update', () => {
   });
 
   it('requires the branding entitlement as well when the body carries branding', async () => {
-    const response = await controller.update(holderCtx, ORG_ID, { brandColor: '#123456' });
-
-    expect(response).toMatchObject({ success: true });
-    expect(requireEntitlementMock).toHaveBeenCalledWith(holderCtx, 'branding');
+    for (const body of [
+      { brandColor: '#123456' },
+      { brandBackgroundColor: '#123456' },
+      { brandAccentColor: '#123456' },
+      { brandScheme: 'dark' },
+    ]) {
+      const response = await controller.update(holderCtx, ORG_ID, body);
+      expect(response).toMatchObject({ success: true });
+      expect(requireEntitlementMock).toHaveBeenCalledWith(holderCtx, 'branding');
+    }
   });
 
   it('refuses a Member-role caller before the body or the feature is touched', async () => {

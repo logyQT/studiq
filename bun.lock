@@ -91,6 +91,7 @@
         "@opentelemetry/sdk-trace-base": "^2.12.1",
         "@opentelemetry/semantic-conventions": "^1.45.0",
         "@studiq/authz": "workspace:*",
+        "@studiq/palette": "workspace:*",
         "@studiq/server": "workspace:*",
         "@studiq/ui": "workspace:*",
         "@supabase/ssr": "^0.12.7",
@@ -146,6 +147,13 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/palette": {
+      "name": "@studiq/palette",
+      "version": "0.0.1",
+      "devDependencies": {
+        "typescript": "^7.0.2",
+      },
+    },
     "packages/server": {
       "name": "@studiq/server",
       "version": "0.0.1",
@@ -153,6 +161,7 @@
         "@ai-sdk/openai-compatible": "^3.0.100",
         "@opentelemetry/api": "^1.10.0",
         "@studiq/authz": "workspace:*",
+        "@studiq/palette": "workspace:*",
         "@supabase/ssr": "^0.12.7",
         "@supabase/supabase-js": "^2.120.0",
         "ai": "^7.1.1",
@@ -884,6 +893,8 @@
     "@studiq/admin": ["@studiq/admin@workspace:apps/admin"],
 
     "@studiq/authz": ["@studiq/authz@workspace:packages/authz"],
+
+    "@studiq/palette": ["@studiq/palette@workspace:packages/palette"],
 
     "@studiq/server": ["@studiq/server@workspace:packages/server"],
 
