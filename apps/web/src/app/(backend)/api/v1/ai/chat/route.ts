@@ -24,13 +24,20 @@ import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-que
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
 import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
 import { addFlashcardsTool } from '@studiq/server/agents/tools/write/add-flashcards.tool';
+import { addQuestionsTool } from '@studiq/server/agents/tools/write/add-questions.tool';
 import { createDeckTool } from '@studiq/server/agents/tools/write/create-deck.tool';
+import { createQuestionBankTool } from '@studiq/server/agents/tools/write/create-question-bank.tool';
 import { deleteDeckTool } from '@studiq/server/agents/tools/write/delete-deck.tool';
 import { deleteFlashcardsTool } from '@studiq/server/agents/tools/write/delete-flashcards.tool';
+import { deleteQuestionBankTool } from '@studiq/server/agents/tools/write/delete-question-bank.tool';
+import { deleteQuestionsTool } from '@studiq/server/agents/tools/write/delete-questions.tool';
 import { moveFlashcardsTool } from '@studiq/server/agents/tools/write/move-flashcards.tool';
+import { moveQuestionTool } from '@studiq/server/agents/tools/write/move-question.tool';
 import { isWriteToolName } from '@studiq/server/agents/tools/write/names';
 import { updateDeckTool } from '@studiq/server/agents/tools/write/update-deck.tool';
 import { updateFlashcardTool } from '@studiq/server/agents/tools/write/update-flashcard.tool';
+import { updateQuestionBankTool } from '@studiq/server/agents/tools/write/update-question-bank.tool';
+import { updateQuestionTool } from '@studiq/server/agents/tools/write/update-question.tool';
 import {
   modelName,
   providerName,
@@ -101,23 +108,51 @@ function isByokEffort(value: string): value is ByokReasoningEffort {
 }
 
 /**
- * A trace-safe view of one tool input. Write tools carry user content (card
- * text, deck names and descriptions), so their trace keeps IDs, counts and
- * field-presence flags only. Read and generic tool inputs stay as they are.
+ * A trace-safe view of one tool input. Write tools carry user content (card or
+ * question text, deck or bank names and descriptions), so their trace keeps
+ * IDs, counts and field-presence flags only. Read and generic tool inputs stay
+ * as they are.
  */
 function traceToolInput(toolName: string, input: unknown): string {
   if (!isWriteToolName(toolName)) return JSON.stringify(input).slice(0, 500);
   const o = isRecord(input) ? input : {};
   const summary: Record<string, unknown> = {};
-  for (const key of ['deckId', 'sourceDeckId', 'targetDeckId', 'flashcardId']) {
+  for (const key of [
+    'deckId',
+    'sourceDeckId',
+    'targetDeckId',
+    'flashcardId',
+    'bankId',
+    'questionId',
+    'targetBankId',
+  ]) {
     const value = o[key];
     if (typeof value === 'string') summary[key] = value;
   }
   if (toolName === 'add_flashcards') summary.count = Array.isArray(o.cards) ? o.cards.length : 0;
+  if (toolName === 'add_questions') {
+    summary.count = Array.isArray(o.questions) ? o.questions.length : 0;
+  }
   if (toolName === 'move_flashcards' || toolName === 'delete_flashcards') {
     summary.count = Array.isArray(o.flashcardIds) ? o.flashcardIds.length : 0;
   }
-  for (const key of ['name', 'description', 'front', 'back']) {
+  if (toolName === 'delete_questions') {
+    summary.count = Array.isArray(o.questionIds) ? o.questionIds.length : 0;
+  }
+  if (toolName === 'update_question') {
+    summary.answerCount = Array.isArray(o.answers) ? o.answers.length : 0;
+  }
+  for (const key of [
+    'name',
+    'description',
+    'front',
+    'back',
+    'type',
+    'content',
+    'answers',
+    'explanation',
+    'modelAnswer',
+  ]) {
     if (o[key] !== undefined) summary[`has${key.charAt(0).toUpperCase()}${key.slice(1)}`] = true;
   }
   return JSON.stringify(summary).slice(0, 500);
@@ -253,6 +288,13 @@ const chatTools = {
   update_flashcard: updateFlashcardTool,
   move_flashcards: moveFlashcardsTool,
   delete_flashcards: deleteFlashcardsTool,
+  create_question_bank: createQuestionBankTool,
+  update_question_bank: updateQuestionBankTool,
+  delete_question_bank: deleteQuestionBankTool,
+  add_questions: addQuestionsTool,
+  update_question: updateQuestionTool,
+  move_question: moveQuestionTool,
+  delete_questions: deleteQuestionsTool,
   finish: finishTool,
 };
 

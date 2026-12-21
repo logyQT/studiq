@@ -602,9 +602,10 @@ describe('QuestionService', () => {
     it('updates question and returns it', async () => {
       const updated = { id: 'q-1', content: 'Updated' };
       const stored = chain(CURRENT);
+      const write = chain(updated);
 
       mock.from.mockReturnValueOnce(stored);
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValueOnce(write);
       mock.from.mockReturnValueOnce(chain(updated));
 
       const result = await service.update('q-1', { content: 'Updated' }, ctx);
@@ -614,6 +615,24 @@ describe('QuestionService', () => {
       // The stored item is read without the explanation: a user-session select of it is refused at
       // the database boundary (#1180).
       expect(firstCall(stored.select)[0]).not.toContain('explanation');
+      expect(write.eq).toHaveBeenCalledWith('id', 'q-1');
+      expect(write.neq).toHaveBeenCalledWith('status', 'deleted');
+    });
+
+    it('moves a question to another bank without a scalar PATCH', async () => {
+      const updated = { id: 'q-1', content: 'Question' };
+      const move = chain(null);
+
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValueOnce(move);
+      mock.from.mockReturnValueOnce(chain(updated));
+
+      const result = await service.update('q-1', { bankId: 'bank-2' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(move.update).toHaveBeenCalledWith({ bank_id: 'bank-2' });
+      expect(move.update).not.toHaveBeenCalledWith({});
+      expect(mock.from).toHaveBeenCalledTimes(3);
     });
 
     it('keeps an update inside the caller NULL-org rows without an active org (#1710)', async () => {

@@ -1,0 +1,22 @@
+{
+  "key": "STU-58:reject-create",
+  "case": "STU-58",
+  "match": { "lastUserContains": "STU-58 odrzuć bank", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_create_bank_rejected",
+          "name": "create_question_bank",
+          "arguments": { "name": "STU-58 Odrzucony Bank" }
+        }
+      ],
+      "usage": { "input": 220, "output": 40 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "content": "Utworzenie banku pytań zostało anulowane.",
+      "usage": { "input": 420, "output": 20 }
+    }
+  ]
+}
