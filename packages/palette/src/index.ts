@@ -311,6 +311,9 @@ function fitPrimary(seed: PaletteColor, surface: PaletteColor, dark: boolean): P
  * fixed bright rung only allows high chroma for yellow-green hues; blue and
  * violet have their gamut peak lower down.
  */
+/** A small margin above the WCAG floor absorbs hex and rounded-OKLCH rounding. */
+const ACCENT_TEXT_CONTRAST = TEXT_CONTRAST + 0.2;
+
 function makeAccent(hue: number, targetChroma: number): PaletteColor {
   const ink = makeColor(0.175, 0.022, 264);
   const paper = makeColor(0.972, 0.014, 85);
@@ -319,8 +322,8 @@ function makeAccent(hue: number, targetChroma: number): PaletteColor {
   for (let lightness = 0.6; lightness <= 0.9001; lightness += 0.02) {
     const candidate = makeColor(lightness, targetChroma, hue);
     const readable =
-      contrastRatio(candidate, ink) >= TEXT_CONTRAST ||
-      contrastRatio(candidate, paper) >= TEXT_CONTRAST;
+      contrastRatio(candidate, ink) >= ACCENT_TEXT_CONTRAST ||
+      contrastRatio(candidate, paper) >= ACCENT_TEXT_CONTRAST;
     if (!readable) continue;
     const score = candidate.c + lightness * 0.001;
     if (score > bestScore) {
@@ -645,19 +648,23 @@ function buildMode(options: {
 
 /** Resolve the effective seeds (null accent derives from the primary hue). */
 export function resolveEffectiveSeeds(seeds: BrandingSeeds): EffectiveSeeds {
-  const primary = seeds.primary ?? DEFAULT_PRIMARY_HEX;
-  const primaryColor = fromHex(primary);
+  const validPrimary =
+    seeds.primary && BRAND_HEX_PATTERN.test(seeds.primary) ? seeds.primary : DEFAULT_PRIMARY_HEX;
+  const validBackground =
+    seeds.background && BRAND_HEX_PATTERN.test(seeds.background) ? seeds.background : null;
+  const validAccent = seeds.accent && BRAND_HEX_PATTERN.test(seeds.accent) ? seeds.accent : null;
+  const primaryColor = fromHex(validPrimary);
   let accent: string;
   let derivedAccent = false;
-  if (seeds.accent) {
-    accent = seeds.accent.toUpperCase();
+  if (validAccent) {
+    accent = validAccent.toUpperCase();
   } else {
     accent = makeAccent(primaryColor.h + 180, 0.21).hex;
     derivedAccent = true;
   }
   return {
-    primary: primary.toUpperCase(),
-    background: seeds.background ? seeds.background.toUpperCase() : null,
+    primary: validPrimary.toUpperCase(),
+    background: validBackground ? validBackground.toUpperCase() : null,
     accent,
     derivedAccent,
   };

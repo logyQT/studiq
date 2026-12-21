@@ -1,8 +1,10 @@
 import {
   BRAND_TOKEN_NAMES,
   buildRootPaletteCss,
+  DEFAULT_PRIMARY_HEX,
   generatePalette,
   hexToOklch,
+  resolveEffectiveSeeds,
   type BrandingSeeds,
 } from '@studiq/palette';
 import { describe, expect, it } from 'vitest';
@@ -158,6 +160,33 @@ describe('generatePalette', () => {
         }
       }
     }
+  });
+
+  it('keeps the derived accent foreground readable for low-lightness primaries', () => {
+    for (const primary of ['#2E2705', '#1F1D14', '#605939']) {
+      const result = generatePalette({ primary, background: null, accent: null });
+      expect(result.ok, primary).toBe(true);
+      if (!result.ok) continue;
+      for (const mode of ['light', 'dark'] as const) {
+        const hex = result.palette[`${mode}Hex`];
+        expect(
+          contrast(hex['signal-foreground'], hex.signal),
+          `${primary} ${mode} signal foreground`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('resolves malformed stored seeds to safe defaults instead of throwing', () => {
+    const effective = resolveEffectiveSeeds({
+      primary: 'not-a-colour',
+      background: '#XYZXYZ',
+      accent: 'purple',
+    });
+    expect(effective.primary).toBe(DEFAULT_PRIMARY_HEX);
+    expect(effective.background).toBeNull();
+    expect(effective.derivedAccent).toBe(true);
+    expect(effective.accent).toMatch(/^#[0-9A-F]{6}$/);
   });
 
   it('rejects an accent too close to the primary', () => {

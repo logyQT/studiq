@@ -157,10 +157,6 @@ export default async function RootLayout({
     surface === 'app' && branding?.palette && branding.orgId
       ? buildRootPaletteCss(branding.palette, branding.orgId)
       : null;
-  const forcedScheme =
-    surface === 'app' && (branding?.scheme === 'light' || branding?.scheme === 'dark')
-      ? branding.scheme
-      : null;
   const themeInitScript = buildThemeInitScript(
     surface === 'app' ? (branding?.scheme ?? 'user') : 'user',
   );
@@ -170,10 +166,9 @@ export default async function RootLayout({
   return (
     <html
       lang={locale}
-      className={`bg-background ${archivo.variable}${forcedScheme === 'dark' ? ' dark' : ''}`}
+      className={`bg-background ${archivo.variable}`}
       data-route-surface={surface}
       data-brand-org={surface === 'app' && branding?.palette ? branding.orgId : undefined}
-      style={forcedScheme ? { colorScheme: forcedScheme } : undefined}
       suppressHydrationWarning
     >
       <head>

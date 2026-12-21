@@ -2,6 +2,7 @@
 
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
+  BRAND_HEX_PATTERN,
   BRAND_SCHEMES,
   DEFAULT_BACKGROUND_HEX,
   generatePalette,
@@ -50,6 +51,10 @@ function errorKeyFor(code: string): string | null {
   if (code === 'ACCENT_TOO_CLOSE_TO_BACKGROUND') return 'error_accent_too_close_to_background';
   if (code === 'INVALID_COLOR') return 'error_invalid_color';
   return null;
+}
+
+function displayColor(value: string | null, fallback: string): string {
+  return value && BRAND_HEX_PATTERN.test(value) ? value : fallback;
 }
 
 interface OrganizationDetail {
@@ -168,9 +173,9 @@ export default function SettingsPage() {
   const paletteResult = useMemo(() => generatePalette(seeds), [seeds]);
   const errors = paletteResult.ok ? [] : paletteResult.errors;
   const effective = resolveEffectiveSeeds(seeds);
-  const primaryDisplay = draft.primary ?? DEFAULT_BRAND_COLOR;
-  const backgroundDisplay = draft.background ?? DEFAULT_BACKGROUND_HEX;
-  const accentDisplay = draft.accent ?? effective.accent;
+  const primaryDisplay = displayColor(draft.primary, DEFAULT_BRAND_COLOR);
+  const backgroundDisplay = displayColor(draft.background, DEFAULT_BACKGROUND_HEX);
+  const accentDisplay = displayColor(draft.accent, effective.accent);
 
   const uploadLogo = useApiMutation({
     mutationFn: (file: File) => apiUploadFile(`/api/v1/organization/${activeOrg?.id}/logo`, file),
