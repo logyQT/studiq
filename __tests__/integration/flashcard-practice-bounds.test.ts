@@ -1037,7 +1037,7 @@ interface BatchResponse {
   error?: string;
 }
 
-const BATCH_MIGRATION = 'supabase/migrations/20261219200000_practice_batch_write_rpc.sql';
+const BATCH_MIGRATION = 'supabase/migrations/20261222000000_practice_batch_write_rpc.sql';
 
 async function seedCards(
   user: TestUserFixture,
