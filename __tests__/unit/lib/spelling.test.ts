@@ -120,6 +120,14 @@ describe('spelling feedback analysis', () => {
     expect(leadingMissing.verdictKey).toBe('almost');
   });
 
+  it('keeps a far multi-word miss Not close when no split match exists', () => {
+    const analysis = analyzeSpelling('foo bar', 'baz qux quux');
+
+    expect(analysis.distance).toBe(3);
+    expect(analysis.verdictKey).toBe('not_close');
+    expect(analysis.showDiff).toBe(false);
+  });
+
   it('keeps hierarchical spacing on one-word split/merge and leading character edits', () => {
     expect(analyzeSpelling('alot', 'a lot').verdictKey).toBe('spacing');
     expect(analyzeSpelling('anything', 'any thing').verdictKey).toBe('spacing');
