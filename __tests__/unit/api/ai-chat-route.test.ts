@@ -1731,12 +1731,12 @@ describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
     getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
   });
 
-  it('registers all seven write tools with needsApproval true', async () => {
+  it('registers all fourteen write tools with needsApproval true', async () => {
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
     );
 
-    expect(WRITE_TOOL_NAMES).toHaveLength(7);
+    expect(WRITE_TOOL_NAMES).toHaveLength(14);
     for (const name of WRITE_TOOL_NAMES) {
       const tool = capturedStreamConfig?.tools?.[name];
       expect(isRecord(tool) && tool.needsApproval === true, name).toBe(true);
@@ -1793,6 +1793,83 @@ describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
       { flashcardId: 'card-1', hasFront: true, hasBack: true },
       { deckId: 'deck-1', hasName: true, hasDescription: true },
       { hasName: true, hasDescription: true },
+    ]);
+  });
+
+  it('redacts question text, answers and explanations from the step trace tool input', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    if (!capturedOnStepFinish) throw new Error('the route passed no onStepFinish');
+    vi.mocked(enqueueTrace).mockClear();
+
+    const questionContent = 'SECRET QUESTION CONTENT';
+    const answerText = 'SECRET ANSWER TEXT';
+    const explanation = 'SECRET EXPLANATION TEXT';
+    const modelAnswer = 'SECRET MODEL ANSWER TEXT';
+    const name = 'SECRET BANK NAME';
+    const description = 'SECRET BANK DESCRIPTION';
+    capturedOnStepFinish({
+      stepNumber: 1,
+      finishReason: 'tool-calls',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      toolCalls: [
+        { toolName: 'create_question_bank', input: { name, description } },
+        { toolName: 'update_question_bank', input: { bankId: 'bank-1', name, description } },
+        { toolName: 'delete_question_bank', input: { bankId: 'bank-1' } },
+        {
+          toolName: 'add_questions',
+          input: {
+            bankId: 'bank-1',
+            questions: [
+              { type: 'open', content: questionContent, modelAnswer, answers: [] },
+              { type: 'open', content: questionContent, modelAnswer, answers: [] },
+            ],
+          },
+        },
+        {
+          toolName: 'update_question',
+          input: {
+            questionId: 'question-1',
+            type: 'open',
+            content: questionContent,
+            answers: [{ content: answerText, isCorrect: true }],
+            explanation,
+            modelAnswer,
+          },
+        },
+        { toolName: 'move_question', input: { questionId: 'question-1', targetBankId: 'bank-2' } },
+        { toolName: 'delete_questions', input: { questionIds: ['question-1', 'question-2'] } },
+      ],
+    });
+
+    const traced = JSON.stringify(vi.mocked(enqueueTrace).mock.calls);
+    expect(traced).not.toContain(questionContent);
+    expect(traced).not.toContain(answerText);
+    expect(traced).not.toContain(explanation);
+    expect(traced).not.toContain(modelAnswer);
+    expect(traced).not.toContain(name);
+    expect(traced).not.toContain(description);
+    const inputs = vi
+      .mocked(enqueueTrace)
+      .mock.calls.filter(([event]) => event.eventType === 'tool_call')
+      .map(([event]) => JSON.parse(String(event.data.toolInput)) as unknown);
+    expect(inputs).toEqual([
+      { hasName: true, hasDescription: true },
+      { bankId: 'bank-1', hasName: true, hasDescription: true },
+      { bankId: 'bank-1' },
+      { bankId: 'bank-1', count: 2 },
+      {
+        questionId: 'question-1',
+        answerCount: 1,
+        hasType: true,
+        hasContent: true,
+        hasAnswers: true,
+        hasExplanation: true,
+        hasModelAnswer: true,
+      },
+      { questionId: 'question-1', targetBankId: 'bank-2' },
+      { count: 2 },
     ]);
   });
 });
