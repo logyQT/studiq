@@ -30,7 +30,9 @@ vi.mock('react', async (importOriginal) => ({
   },
 }));
 
-const KEY = 'assignment-print-settings';
+const KEY = 'quiz-print-settings';
+const QUIZ_A = 'quiz-a';
+const QUIZ_B = 'quiz-b';
 
 const ALL_ON = {
   showNameField: true,
@@ -48,6 +50,10 @@ const ALL_OFF = {
   includeAnswerKey: false,
 };
 
+function savedStore(byQuiz: Record<string, object> = {}, lastUsed: object | null = null) {
+  return JSON.stringify({ lastUsed, byQuiz });
+}
+
 function stubStorage(entries: Record<string, string> = {}): Map<string, string> {
   const store = new Map(Object.entries(entries));
   vi.stubGlobal('localStorage', {
@@ -58,10 +64,10 @@ function stubStorage(entries: Record<string, string> = {}): Map<string, string> 
 }
 
 /** One render pass; returns what the component saw. */
-function render() {
+function render(quizId = QUIZ_A) {
   const rendered: Array<ReturnType<typeof usePrintSettings>> = [];
   function Probe() {
-    rendered.push(usePrintSettings());
+    rendered.push(usePrintSettings(quizId));
     return null;
   }
   mount.effects.length = 0;
@@ -72,10 +78,10 @@ function render() {
 }
 
 /** The first render, its effects, then the render that follows them. */
-function renderMounted() {
-  render();
+function renderMounted(quizId = QUIZ_A) {
+  render(quizId);
   for (const effect of mount.effects) effect.run();
-  return render();
+  return render(quizId);
 }
 
 describe('usePrintSettings (#852)', () => {
@@ -90,7 +96,7 @@ describe('usePrintSettings (#852)', () => {
   it('is not ready on the first render, on the server and on a browser with saved settings', () => {
     // The server has no `localStorage` at all.
     const server = render();
-    stubStorage({ [KEY]: JSON.stringify(ALL_OFF) });
+    stubStorage({ [KEY]: savedStore({ [QUIZ_A]: ALL_OFF }) });
     const browser = render();
 
     expect([server.settings, server.ready]).toEqual([ALL_ON, false]);
@@ -98,7 +104,7 @@ describe('usePrintSettings (#852)', () => {
   });
 
   it('ignores a change and a save before the read, so the saved entry stays', () => {
-    const saved = JSON.stringify(ALL_OFF);
+    const saved = savedStore({ [QUIZ_A]: ALL_OFF });
     const store = stubStorage({ [KEY]: saved });
 
     render().updateSetting('showPoints', true);
@@ -108,10 +114,19 @@ describe('usePrintSettings (#852)', () => {
     expect(store.get(KEY)).toBe(saved);
   });
 
-  it('loads the saved settings once mounted', () => {
-    stubStorage({ [KEY]: JSON.stringify(ALL_OFF) });
+  it('loads the saved settings of this quiz once mounted', () => {
+    stubStorage({ [KEY]: savedStore({ [QUIZ_A]: ALL_OFF }, ALL_ON) });
 
     expect(renderMounted()).toMatchObject({ settings: ALL_OFF, ready: true });
+  });
+
+  it('starts a quiz without saved settings from the last used settings', () => {
+    stubStorage({ [KEY]: savedStore({ [QUIZ_A]: ALL_OFF }, { ...ALL_ON, showPoints: false }) });
+
+    expect(renderMounted(QUIZ_B)).toMatchObject({
+      settings: { ...ALL_ON, showPoints: false },
+      ready: true,
+    });
   });
 
   it('reads storage on mount only, so a later render cannot undo an unsaved change', () => {
@@ -122,27 +137,52 @@ describe('usePrintSettings (#852)', () => {
   });
 
   it('keeps the default for a setting the saved entry does not have', () => {
-    stubStorage({ [KEY]: JSON.stringify({ showPoints: false }) });
+    stubStorage({ [KEY]: savedStore({ [QUIZ_A]: { showPoints: false } }) });
 
     expect(renderMounted().settings).toEqual({ ...ALL_ON, showPoints: false });
   });
 
-  it('updates one setting and keeps the others, without saving it', () => {
-    const saved = JSON.stringify(ALL_OFF);
-    const store = stubStorage({ [KEY]: saved });
+  it('updates one setting and saves it immediately for this quiz and as last used', () => {
+    const store = stubStorage();
 
-    renderMounted().updateSetting('showClassField', true);
+    renderMounted().updateSetting('showClassField', false);
 
-    expect(render().settings).toEqual({ ...ALL_OFF, showClassField: true });
-    expect(store.get(KEY)).toBe(saved);
+    expect(renderMounted().settings).toEqual({ ...ALL_ON, showClassField: false });
+    expect(JSON.parse(store.get(KEY) ?? '')).toEqual({
+      lastUsed: { ...ALL_ON, showClassField: false },
+      byQuiz: { [QUIZ_A]: { ...ALL_ON, showClassField: false } },
+    });
   });
 
-  it('saves the current settings, which the next mount loads', () => {
+  it('keeps each quiz’s settings apart and gives a new quiz the last used ones', () => {
+    const store = stubStorage({
+      [KEY]: savedStore({ [QUIZ_A]: ALL_OFF }, ALL_OFF),
+    });
+
+    renderMounted(QUIZ_B).updateSetting('showClassField', true);
+
+    expect(JSON.parse(store.get(KEY) ?? '')).toEqual({
+      lastUsed: { ...ALL_OFF, showClassField: true },
+      byQuiz: { [QUIZ_A]: ALL_OFF, [QUIZ_B]: { ...ALL_OFF, showClassField: true } },
+    });
+
+    mount.state = undefined;
+    expect(renderMounted(QUIZ_A).settings).toEqual(ALL_OFF);
+    mount.state = undefined;
+    expect(renderMounted(QUIZ_B).settings).toEqual({ ...ALL_OFF, showClassField: true });
+    mount.state = undefined;
+    expect(renderMounted('quiz-c').settings).toEqual({ ...ALL_OFF, showClassField: true });
+  });
+
+  it('saves the current settings again, which a later mount loads', () => {
     const store = stubStorage();
     renderMounted().updateSetting('includeAnswerKey', false);
 
     expect(render().saveSettings()).toBe(true);
-    expect(JSON.parse(store.get(KEY) ?? '')).toEqual({ ...ALL_ON, includeAnswerKey: false });
+    expect(JSON.parse(store.get(KEY) ?? '')).toEqual({
+      lastUsed: { ...ALL_ON, includeAnswerKey: false },
+      byQuiz: { [QUIZ_A]: { ...ALL_ON, includeAnswerKey: false } },
+    });
 
     mount.state = undefined;
     expect(renderMounted().settings).toEqual({ ...ALL_ON, includeAnswerKey: false });
@@ -151,7 +191,7 @@ describe('usePrintSettings (#852)', () => {
   it.each([
     ['no entry', {}],
     ['an empty entry', { [KEY]: '' }],
-    ['malformed JSON', { [KEY]: '{"showPoints":' }],
+    ['malformed JSON', { [KEY]: '{"lastUsed":' }],
     ['a JSON null', { [KEY]: 'null' }],
     ['a JSON string', { [KEY]: '"off"' }],
     ['a JSON array', { [KEY]: '[false]' }],
@@ -161,17 +201,33 @@ describe('usePrintSettings (#852)', () => {
     expect(renderMounted()).toMatchObject({ settings: ALL_ON, ready: true });
   });
 
-  it('takes only the boolean values of the known settings, and saves only those', () => {
-    const entry = { showNameField: 'false', showClassField: 0, showDateField: null };
+  it('takes only the boolean values of the known settings', () => {
+    const entry = {
+      showNameField: 'false',
+      showClassField: 0,
+      showDateField: null,
+      showPoints: false,
+      unknown: false,
+    };
     const store = stubStorage({
-      [KEY]: JSON.stringify({ ...entry, showPoints: false, unknown: false }),
+      [KEY]: savedStore({ [QUIZ_A]: entry }, { showClassField: false }),
     });
 
-    const mounted = renderMounted();
+    const quizA = renderMounted();
+    expect(quizA.settings).toStrictEqual({ ...ALL_ON, showPoints: false });
 
-    expect(mounted.settings).toStrictEqual({ ...ALL_ON, showPoints: false });
-    mounted.saveSettings();
-    expect(JSON.parse(store.get(KEY) ?? '')).toStrictEqual({ ...ALL_ON, showPoints: false });
+    mount.state = undefined;
+    const quizB = renderMounted(QUIZ_B);
+    expect(quizB.settings).toStrictEqual({ ...ALL_ON, showClassField: false });
+
+    quizB.saveSettings();
+    expect(JSON.parse(store.get(KEY) ?? '')).toEqual({
+      lastUsed: { ...ALL_ON, showClassField: false },
+      byQuiz: {
+        [QUIZ_A]: { ...ALL_ON, showPoints: false },
+        [QUIZ_B]: { ...ALL_ON, showClassField: false },
+      },
+    });
   });
 
   it.each(['QuotaExceededError', 'SecurityError'])(
@@ -185,13 +241,20 @@ describe('usePrintSettings (#852)', () => {
       });
       renderMounted().updateSetting('showPoints', false);
 
+      expect(render()).toMatchObject({
+        settings: { ...ALL_ON, showPoints: false },
+        saveFailed: true,
+      });
       expect(render().saveSettings()).toBe(false);
-      expect(render().settings).toEqual({ ...ALL_ON, showPoints: false });
+      expect(render()).toMatchObject({
+        settings: { ...ALL_ON, showPoints: false },
+        saveFailed: true,
+      });
     },
   );
 
   it('is ready with the defaults when the browser has no storage', () => {
-    expect(renderMounted()).toMatchObject({ settings: ALL_ON, ready: true });
+    expect(renderMounted()).toMatchObject({ settings: ALL_ON, ready: true, saveFailed: false });
   });
 
   it('falls back to the defaults when storage cannot be read', () => {

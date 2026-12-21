@@ -3299,6 +3299,10 @@ export type Database = {
           overdue: number;
         }[];
       };
+      get_review_load_counts: {
+        Args: { p_bases?: string[]; p_fuzz?: number };
+        Returns: Json;
+      };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
         Args: { p_limit?: number; p_organization_id: string; p_user_id: string };
@@ -3480,6 +3484,16 @@ export type Database = {
         Returns: {
           user_id: string;
         }[];
+      };
+      save_practice_batch: {
+        Args: {
+          p_filter_type?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_practice: Json;
+          p_states: Json;
+        };
+        Returns: Json;
       };
       search_decks: {
         Args: {
