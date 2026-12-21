@@ -114,13 +114,6 @@ export const DueBreakdownSchema = z.object({
 
 export type DueBreakdownResponse = z.infer<typeof DueBreakdownSchema>;
 
-export interface PracticeSummary {
-  total: number;
-  correct: number;
-  wrong: number;
-  lastPracticedAt: string | null;
-}
-
 export interface CardStatsItem {
   id: string;
   front: string;
@@ -219,6 +212,56 @@ export interface CardStatsResponse {
   nextCursor: string | null;
   hasMore: boolean;
 }
+
+/** One card row of `get_card_stats_page` (a `json` column). */
+export const CardStatsItemSchema = z.object({
+  id: z.string(),
+  front: z.string(),
+  back: z.string(),
+  createdAt: z.string().nullish().default(null),
+  state: z.string(),
+  totalAttempts: z.number(),
+  correctRate: z.number(),
+  lastPracticedAt: z.string().nullish().default(null),
+  easinessFactor: z.number().nullish().default(null),
+  intervalValue: z.number().nullish().default(null),
+  intervalUnit: z.enum(['minutes', 'days']).nullish().default(null),
+  nextReviewAt: z.string().nullish().default(null),
+  repetitions: z.number().nullish().default(null),
+  isLeech: z.boolean(),
+  suspended: z.boolean(),
+  leechStage: z.number(),
+  leechRestUntil: z.string().nullish().default(null),
+  learningStep: z.number().nullish().default(null),
+  mistakeCount: z.number(),
+});
+
+/** One keyset page of `get_card_stats_page`. */
+export const CardStatsPageSchema = z.object({
+  items: z.array(CardStatsItemSchema).default([]),
+  hasMore: z.boolean().default(false),
+});
+
+export type CardStatsPage = z.infer<typeof CardStatsPageSchema>;
+
+/** Payload of `get_practice_stats_summary`. */
+export const PracticeStatsSummarySchema = z.object({
+  totalPracticed: z.number(),
+  totalDue: z.number(),
+  totalCardsReviewed: z.number(),
+  averageEasinessFactor: z.number(),
+});
+
+export type PracticeStatsSummary = z.infer<typeof PracticeStatsSummarySchema>;
+
+/** Payload of `get_flashcard_practice_aggregate`. */
+export const FlashcardPracticeAggregateSchema = z.object({
+  totalAttempts: z.number(),
+  correctAttempts: z.number(),
+  responseTimeMsSum: z.number(),
+});
+
+export type FlashcardPracticeAggregate = z.infer<typeof FlashcardPracticeAggregateSchema>;
 
 /** One card of `get_practice_cards_page` (also a `json` column). */
 export const PracticeCardSchema = registry.register(

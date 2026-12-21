@@ -82,7 +82,11 @@ export class FlashcardDeckService {
         group_id: gid,
       }));
       const { error: ae } = await supabase.from('deck_groups').insert(rows);
-      if (ae) return toDbFailure(ae);
+      if (ae) {
+        // A group deck without its links is visible only to its creator (#1991).
+        await supabase.from('flashcard_decks').delete().eq('id', deck.id);
+        return toDbFailure(ae);
+      }
     }
 
     if (data.flashcardIds && data.flashcardIds.length > 0) {

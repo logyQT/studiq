@@ -3208,6 +3208,17 @@ export type Database = {
           visibility: Database['public']['Enums']['visibility_type'];
         }[];
       };
+      get_card_stats_page: {
+        Args: {
+          p_after_id?: string;
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_state?: string;
+        };
+        Returns: Json;
+      };
       get_due_breakdown: {
         Args: {
           p_created_by?: string;
@@ -3231,6 +3242,10 @@ export type Database = {
           p_topic_ids?: string[];
           p_user_id: string;
         };
+        Returns: Json;
+      };
+      get_flashcard_practice_aggregate: {
+        Args: { p_flashcard_id: string };
         Returns: Json;
       };
       get_practice_cards_page: {
@@ -3264,6 +3279,10 @@ export type Database = {
           p_personal_only?: boolean;
           p_user_id: string;
         };
+        Returns: Json;
+      };
+      get_practice_stats_summary: {
+        Args: { p_personal_only?: boolean };
         Returns: Json;
       };
       get_review_forecast: {

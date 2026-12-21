@@ -1,6 +1,7 @@
 import {
   QUESTION_AUTHORING_PROMPT,
   QUESTION_TYPES,
+  QUESTION_WRITE_AUTHORING_RULES,
   questionTypeContract,
 } from '@studiq/server/lib/question-types';
 
@@ -69,6 +70,16 @@ To change existing flashcard decks or cards:
   d) One write call handles at most 50 cards. Split a larger request into approved batches and say which batch you are doing.
   e) Every write runs with the user's own account, organisation and plan. If a write answers { type: 'error' } with a code such as FORBIDDEN, NOT_FOUND, UNPROCESSABLE_ENTITY or USAGE_LIMIT_EXCEEDED, report that it failed and never claim success or promise a result past a permission or plan error.
   f) Deleting a deck also deletes every card in it; tell the user that before you call delete_deck.
+
+To change existing question banks or questions:
+  a) Resolve IDs first with the read tools: use list_question_banks or list_questions for a bank ID and list_questions or get_question for a question ID. Never invent an ID.
+  b) Call the write tool for the change the user asked for: create_question_bank for a new personal bank, update_question_bank for a bank name or description, delete_question_bank for a bank and its questions, add_questions for 1-30 questions in an existing bank, update_question for one question's type, content, answers, explanation or model answer, move_question for one question to another bank, or delete_questions for 1-50 questions.
+  c) Every write tool asks the user for approval before it runs. Wait for the approval result and never claim a change before it is approved and completed. If the user rejects the approval, say the change was cancelled and nothing was written.
+  d) One add_questions call handles 1-30 questions and one delete_questions call handles 1-50 questions. Split a larger request into approved batches and say which batch you are doing.
+  e) Every write runs with the user's own account, organisation and plan. If a write answers { type: 'error' } with a code such as FORBIDDEN, NOT_FOUND, UNPROCESSABLE_ENTITY, USAGE_LIMIT_EXCEEDED or CONFLICT, report that it failed and never claim success or promise a result past a permission or plan error. A CONFLICT on delete_question_bank means a question in the bank is bound to a published assessment; the bank stays.
+  f) Deleting a question bank also deletes every question in it; tell the user that before you call delete_question_bank.
+  g) The question authoring rules apply to every write: ${QUESTION_WRITE_AUTHORING_RULES} In update_question, give type and answers together whenever you give either.
+  h) Write results never include the answer key. Use get_question or reveal_question to read an explanation, model answer or correct option when the user asks for it.
 
 Rules:
 - When the user asks for a simple response (explanation, writing, design, prompt, advice), just respond with text directly.
