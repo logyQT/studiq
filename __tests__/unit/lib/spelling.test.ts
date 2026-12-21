@@ -58,13 +58,22 @@ describe('spelling feedback analysis', () => {
     expect(analysis.target).toBe(target);
   });
 
-  it('collapses whitespace and compares case-insensitively', () => {
-    const analysis = analyzeSpelling('  GOOD   morning  ', 'good morning');
+  it('collapses outer whitespace and compares case-insensitively', () => {
+    const analysis = analyzeSpelling('  GOOD morning  ', 'good morning');
 
     expect(analysis.distance).toBe(0);
     expect(analysis.verdictKey).toBe('correct');
     expect(analysis.verdictLabel).toBe('Correct');
     expect(analysis.showDiff).toBe(false);
+  });
+
+  it('shows a spacing diff instead of Correct when grading rejects internal whitespace', () => {
+    expect(isSpellingCorrect('good  morning', ['good morning'])).toBe(false);
+
+    const analysis = analyzeSpelling('good  morning', 'good morning');
+    expect(analysis.verdictKey).toBe('spacing');
+    expect(analysis.showDiff).toBe(true);
+    expect(closestSpelling('good  morning', ['good morning'])?.analysis.verdictKey).toBe('spacing');
   });
 
   it('shows a single inserted letter on the correct line only', () => {

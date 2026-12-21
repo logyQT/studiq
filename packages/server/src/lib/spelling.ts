@@ -78,7 +78,7 @@ const VERDICT_LABELS: Record<VerdictKey, string> = {
 };
 
 function cleanPhrase(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').normalize('NFC');
+  return value.normalize('NFC').trim();
 }
 
 /**
@@ -515,7 +515,15 @@ function analyzeHierarchical(attempt: string, target: string): SpellingAnalysis 
 export function analyzeSpelling(rawAttempt: string, rawTarget: string): SpellingAnalysis {
   const attempt = cleanPhrase(rawAttempt);
   const target = cleanPhrase(rawTarget);
-  return analyzeHierarchical(attempt, target);
+  const analysis = analyzeHierarchical(attempt, target);
+  if (
+    analysis.verdictKey === 'correct' &&
+    normalizeSpelling(attempt) !== normalizeSpelling(target)
+  ) {
+    const spacing = analyzeNaiveChar(attempt, target);
+    return { ...spacing, showDiff: true, ...verdictFor('spacing', 'amber') };
+  }
+  return analysis;
 }
 
 /**

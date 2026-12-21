@@ -22,12 +22,12 @@ const VERDICT_KEYS = {
 
 const TONE = {
   correct: {
-    row: 'text-[#56d364]',
-    dot: 'bg-[#3fb950]',
+    row: 'text-success',
+    dot: 'bg-success',
   },
   amber: {
-    row: 'text-[#e3b341]',
-    dot: 'bg-[#d29922]',
+    row: 'text-warning',
+    dot: 'bg-warning',
   },
   not_close: {
     row: 'text-muted-foreground',
@@ -37,10 +37,10 @@ const TONE = {
 
 const HIGHLIGHT = {
   wrong:
-    'rounded-[3px] border-b-[1.5px] border-dotted border-[rgba(248,81,73,0.85)] bg-[rgba(248,81,73,0.16)] px-0.5 text-[#ff7b72]',
+    'rounded-[3px] border-b-[1.5px] border-dotted border-destructive bg-destructive/15 px-0.5 text-destructive',
   right:
-    'rounded-[3px] border-b-[1.5px] border-solid border-[rgba(63,185,80,0.85)] bg-[rgba(63,185,80,0.16)] px-0.5 text-[#56d364]',
-  soft: 'rounded-[3px] border-b-[1.5px] border-dashed border-[rgba(210,153,34,0.85)] bg-[rgba(210,153,34,0.16)] px-0.5 text-[#e3b341]',
+    'rounded-[3px] border-b-[1.5px] border-solid border-success bg-success/15 px-0.5 text-success',
+  soft: 'rounded-[3px] border-b-[1.5px] border-dashed border-warning bg-warning/15 px-0.5 text-warning',
 } as const;
 
 function highlighted(value: string, kind: keyof typeof HIGHLIGHT, key: number): ReactNode {
@@ -85,6 +85,7 @@ function opKinds(type: CharOp['type'] | WordOp['type']): { yours: SlotKind; corr
 function renderOps(
   ops: readonly (CharOp | WordOp)[],
   separated: boolean,
+  softEdits = false,
 ): { yours: ReactNode[]; correct: ReactNode[] } {
   const yours: ReactNode[] = [];
   const correct: ReactNode[] = [];
@@ -102,7 +103,12 @@ function renderOps(
       return;
     }
 
-    const kinds = opKinds(op.type);
+    let kinds = opKinds(op.type);
+    if (softEdits) {
+      const soft = (slot: SlotKind): SlotKind =>
+        slot === null || slot === 'plain' ? slot : 'soft';
+      kinds = { yours: soft(kinds.yours), correct: soft(kinds.correct) };
+    }
     if (kinds.yours) {
       yours.push(kinds.yours === 'plain' ? op.from : highlighted(op.from, kinds.yours, index * 2));
     }
@@ -145,7 +151,7 @@ export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedb
         >
           <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden="true" />
           <span>{t(VERDICT_KEYS.correct)}</span>
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[rgba(63,185,80,0.16)] text-[13px] font-bold text-[#56d364]">
+          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success/15 text-[13px] font-bold text-success">
             ✓
           </span>
           <span className="text-lg font-medium tracking-[0.015em] text-foreground">
@@ -159,7 +165,12 @@ export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedb
   let yours: ReactNode = analysis.attempt;
   let correct: ReactNode = analysis.target;
   if (analysis.showDiff) {
-    const rendered = renderOps(analysis.ops, analysis.ops[0]?.type.startsWith('word-') === true);
+    const wordOps = analysis.ops[0]?.type.startsWith('word-') === true;
+    const rendered = renderOps(
+      analysis.ops,
+      wordOps,
+      analysis.verdictKey === 'spacing' && !wordOps,
+    );
     yours = rendered.yours;
     correct = rendered.correct;
   }
@@ -174,13 +185,13 @@ export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedb
         <span className="text-right text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase select-none">
           {t('yours')}
         </span>
-        <span className="text-lg leading-[1.6] tracking-[0.015em] break-words text-foreground/55">
+        <span className="text-lg leading-[1.6] tracking-[0.015em] break-words whitespace-pre-wrap text-muted-foreground">
           {yours}
         </span>
         <span className="text-right text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase select-none">
           {t('correct')}
         </span>
-        <span className="text-lg leading-[1.6] font-medium tracking-[0.015em] break-words text-foreground">
+        <span className="text-lg leading-[1.6] font-medium tracking-[0.015em] break-words whitespace-pre-wrap text-foreground">
           {correct}
         </span>
       </div>

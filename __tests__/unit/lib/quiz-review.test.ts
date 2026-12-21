@@ -176,7 +176,7 @@ describe('QuizQuestionReview', () => {
     expect(html).toContain(feedbackCopy('yours'));
     expect(html).toContain(feedbackCopy('correct'));
     expect(html).toContain(
-      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-[rgba(63,185,80,0.85)] bg-[rgba(63,185,80,0.16)] px-0.5 text-[#56d364]">e</span>',
+      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-success bg-success/15 px-0.5 text-success">e</span>',
     );
     expect(html).not.toContain(copy('correct_spelling'));
     expect(html).not.toContain('Levenshtein');

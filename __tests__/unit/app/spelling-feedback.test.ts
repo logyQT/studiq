@@ -22,9 +22,10 @@ describe('SpellingFeedback', () => {
     expect(html).toContain(copy('yours'));
     expect(html).toContain(copy('correct'));
     expect(html).toContain(
-      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-[rgba(63,185,80,0.85)] bg-[rgba(63,185,80,0.16)] px-0.5 text-[#56d364]">e</span>',
+      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-success bg-success/15 px-0.5 text-success">e</span>',
     );
     expect(html).not.toContain('Levenshtein');
+    expect(html).not.toContain('#');
   });
 
   it('keeps a transposition as one red / green unit', () => {
@@ -41,8 +42,17 @@ describe('SpellingFeedback', () => {
     const html = render('zolty', ['żółty']);
 
     expect(html).toContain(copy('verdict_diacritics'));
-    expect(html).toContain('text-[#e3b341]');
+    expect(html).toContain('text-warning');
     expect(html).toContain('border-dashed');
+  });
+
+  it('treats internal double spacing as a Check spacing result', () => {
+    const html = render('good  morning', ['good morning']);
+
+    expect(html).toContain(copy('verdict_spacing'));
+    expect(html).not.toContain('<span>Correct</span>');
+    expect(html).toContain('text-warning');
+    expect(html).toContain('whitespace-pre-wrap');
   });
 
   it('labels word order and spacing with their own verdicts', () => {
