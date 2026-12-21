@@ -47,5 +47,6 @@ export function questionReviewLabels(
     modelAnswer: t('model_answer'),
     modelAnswerNotCaptured: t('model_answer_not_captured'),
     correctSpelling: t('correct_spelling'),
+    spellingDistance: (answer, distance) => t('spelling_distance', { answer, distance }),
   };
 }

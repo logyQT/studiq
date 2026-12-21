@@ -174,6 +174,7 @@ const APP_QUIZ_REVIEW_KEYS = [
   'type_open',
   'type_spelling',
   'correct_spelling',
+  'spelling_distance',
   'your_answer',
   'no_answer',
   'explanation',

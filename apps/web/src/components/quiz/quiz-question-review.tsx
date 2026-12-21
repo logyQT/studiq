@@ -2,6 +2,7 @@
 
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { CheckCircle, XCircle } from 'lucide-react';
+import { closestSpelling } from '@studiq/server/lib/spelling';
 
 export interface QuizReviewAnswer {
   id: string;
@@ -40,6 +41,7 @@ export interface QuizQuestionReviewLabels {
   modelAnswer: string;
   modelAnswerNotCaptured: string;
   correctSpelling: string;
+  spellingDistance: (answer: string, distance: number) => string;
 }
 
 export interface QuizQuestionReviewProps {
@@ -70,6 +72,10 @@ export function QuizQuestionReview({
         .filter((option) => option.is_correct)
         .map((option) => option.content)
     : [];
+  const spellingHint =
+    isSpelling && answer && !answer.is_correct
+      ? closestSpelling(answer.text_answer ?? '', acceptedSpellings)
+      : null;
 
   return (
     <Card>
@@ -167,6 +173,11 @@ export function QuizQuestionReview({
           <div className="rounded-lg border bg-primary/5 p-3 text-sm">
             <span className="font-medium">{labels.correctSpelling}: </span>
             {acceptedSpellings.length > 0 ? acceptedSpellings.join(' / ') : labels.noAnswer}
+            {spellingHint && (
+              <p className="mt-1 text-muted-foreground">
+                {labels.spellingDistance(spellingHint.answer, spellingHint.distance)}
+              </p>
+            )}
           </div>
         )}
         {question.type === 'open' ? (

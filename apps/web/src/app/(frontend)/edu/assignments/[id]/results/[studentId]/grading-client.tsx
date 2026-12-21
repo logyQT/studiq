@@ -1,5 +1,6 @@
 'use client';
 
+import { closestSpelling } from '@studiq/server/lib/spelling';
 import { Button, Input, Label, Textarea } from '@studiq/ui';
 import { Check, ImageIcon } from 'lucide-react';
 import { useParams } from 'next/navigation';
@@ -184,6 +185,15 @@ function GradingSheet() {
             const options = aq.question.question_answers;
             const selectedOption = options.find((o) => o.id === studentAnswer?.selected_option_id);
             const correctOptions = options.filter((o) => o.is_correct);
+            const spellingHint =
+              aq.question.type === 'spelling' &&
+              studentAnswer?.is_correct === false &&
+              studentAnswer.text_answer
+                ? closestSpelling(
+                    studentAnswer.text_answer,
+                    correctOptions.map((o) => o.content),
+                  )
+                : null;
             const grade = getGrade(aq.question_id);
             const parsedPoints = parseGradePoints(grade.points);
             const tooBig = exceedsGradeMax(parsedPoints, aq.max_points);
@@ -229,6 +239,14 @@ function GradingSheet() {
                         answer: correctOptions.map((o) => o.content).join(', ') || t('no_answer'),
                       })}
                     </p>
+                    {spellingHint && (
+                      <p className="text-muted-foreground">
+                        {t('spelling_distance', {
+                          answer: spellingHint.answer,
+                          distance: spellingHint.distance,
+                        })}
+                      </p>
+                    )}
                   </div>
                 )}
 

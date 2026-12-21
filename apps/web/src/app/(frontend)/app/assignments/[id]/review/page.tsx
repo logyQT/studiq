@@ -1,5 +1,6 @@
 'use client';
 
+import { closestSpelling } from '@studiq/server/lib/spelling';
 import { CheckCircle, Lock, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -166,6 +167,14 @@ export default function ReviewAssignmentPage() {
         {review.items.map((item) => {
           const isOpen = item.type === 'open';
           const showsText = isOpen || item.type === 'spelling';
+          const acceptedSpellings =
+            item.type === 'spelling'
+              ? item.options.filter((option) => option.isCorrect).map((option) => option.content)
+              : [];
+          const spellingHint =
+            item.type === 'spelling' && item.correct === false && item.textAnswer
+              ? closestSpelling(item.textAnswer, acceptedSpellings)
+              : null;
 
           return (
             <div key={item.itemId} className="rounded-lg border p-4 space-y-3">
@@ -191,6 +200,14 @@ export default function ReviewAssignmentPage() {
                       <span className="whitespace-pre-wrap font-medium text-foreground">
                         {item.textAnswer || t('no_answer')}
                       </span>
+                    </p>
+                  )}
+                  {spellingHint && (
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t('spelling_distance', {
+                        answer: spellingHint.answer,
+                        distance: spellingHint.distance,
+                      })}
                     </p>
                   )}
                   {isOpen && review.attemptId && item.teacherPoints == null && (

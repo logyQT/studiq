@@ -1,5 +1,8 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
-import { readAssignmentSnapshots } from '@studiq/server/lib/assignment-snapshot';
+import {
+  readAssignmentSnapshotKeys,
+  readAssignmentSnapshots,
+} from '@studiq/server/lib/assignment-snapshot';
 import { TeacherAssignmentService } from '@studiq/server/services/teacher-assignment.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { asJson } from '#test/helpers/json';
@@ -1715,6 +1718,89 @@ describe('TeacherAssignmentService', () => {
       expect(row?.quiz_answers[1]?.selected_option_content, 'a skipped answer has no option').toBe(
         null,
       );
+    });
+
+    it('adds a spelling distance hint only to an incorrect spelling answer', async () => {
+      linkRows.rows = [];
+      const attempt = {
+        ...attempts[0],
+        quiz_answers: [
+          {
+            question_id: 'q-spell-wrong',
+            text_answer: 'hous',
+            is_correct: false,
+            teacher_points: null,
+            teacher_feedback: null,
+          },
+          {
+            question_id: 'q-spell-right',
+            text_answer: 'home',
+            is_correct: true,
+            teacher_points: null,
+            teacher_feedback: null,
+          },
+          {
+            question_id: 'q-mcq-wrong',
+            selected_option_id: 'option-b',
+            text_answer: null,
+            is_correct: false,
+            teacher_points: null,
+            teacher_feedback: null,
+          },
+        ],
+      };
+      vi.mocked(readAssignmentSnapshots).mockResolvedValueOnce({
+        success: true,
+        data: new Map([
+          [
+            'q-spell-wrong',
+            { id: 'q-spell-wrong', content: 'dom', type: 'spelling', question_answers: [] },
+          ],
+          [
+            'q-spell-right',
+            { id: 'q-spell-right', content: 'dom', type: 'spelling', question_answers: [] },
+          ],
+          ['q-mcq-wrong', { id: 'q-mcq-wrong', content: 'Q?', type: 'mcq', question_answers: [] }],
+        ]),
+      });
+      vi.mocked(readAssignmentSnapshotKeys).mockResolvedValueOnce(
+        new Map([
+          [
+            'q-spell-wrong',
+            {
+              explanation: null,
+              modelAnswer: null,
+              correctOptionIds: [],
+              acceptedAnswers: ['house', 'home'],
+            },
+          ],
+          [
+            'q-spell-right',
+            {
+              explanation: null,
+              modelAnswer: null,
+              correctOptionIds: [],
+              acceptedAnswers: ['house', 'home'],
+            },
+          ],
+        ]),
+      );
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+        )
+        .mockReturnValue(chain([attempt]));
+
+      const result = await service.getResults(assignmentId, ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const rows = asJson<{
+        attempts: Array<{ quiz_answers: Array<Record<string, unknown>> }>;
+      }>(result.data).attempts[0]?.quiz_answers;
+      expect(rows?.[0]).toMatchObject({ spelling_distance: 1, closest_spelling: 'house' });
+      expect(rows?.[1]).not.toHaveProperty('spelling_distance');
+      expect(rows?.[2]).not.toHaveProperty('spelling_distance');
     });
 
     it('lists the auto-graded items, never the open one (#1301)', async () => {

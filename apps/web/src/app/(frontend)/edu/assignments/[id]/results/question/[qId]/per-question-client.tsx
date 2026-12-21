@@ -29,6 +29,9 @@ interface ResultsData {
     text_answer: string | null;
     /** The published option's text; the answer row itself carries only `selected_option_id`. */
     selected_option_content?: string | null;
+    /** Information-only hint for an incorrect spelling answer. */
+    spelling_distance?: number;
+    closest_spelling?: string;
     teacher_points: number | null;
     teacher_feedback: string | null;
   }>;
@@ -148,6 +151,15 @@ export default function PerQuestionGradingClient() {
               ) : (
                 <p className="text-xs text-muted-foreground">{t('no_answer')}</p>
               )}
+              {studentData.answer?.spelling_distance != null &&
+                studentData.answer.closest_spelling && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('spelling_distance', {
+                      answer: studentData.answer.closest_spelling,
+                      distance: studentData.answer.spelling_distance,
+                    })}
+                  </p>
+                )}
 
               {studentData.images.length > 0 && (
                 <div className="flex flex-wrap gap-2">

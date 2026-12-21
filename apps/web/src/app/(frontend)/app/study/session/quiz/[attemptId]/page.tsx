@@ -1,6 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import { closestSpelling } from '@studiq/server/lib/spelling';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
@@ -175,6 +176,10 @@ export default function QuizTakingPage() {
             ? t('correct_answer_is', { answer: correctLabels.join(', ') })
             : null
       : null;
+  const spellingHint =
+    currentQuestion?.type === 'spelling' && currentFeedback?.correct === false
+      ? closestSpelling(answers[currentQuestion.id] ?? '', currentFeedback.acceptedAnswers)
+      : null;
 
   function isAnswered(index: number): boolean {
     const question = questions[index];
@@ -288,6 +293,14 @@ export default function QuizTakingPage() {
                       : t('feedback_self_check')}
                 </p>
                 {feedbackAnswerLine && <p className="mt-1">{feedbackAnswerLine}</p>}
+                {spellingHint && (
+                  <p className="mt-1">
+                    {t('spelling_distance', {
+                      answer: spellingHint.answer,
+                      distance: spellingHint.distance,
+                    })}
+                  </p>
+                )}
                 {currentFeedback.explanation && (
                   <p className="mt-2 text-muted-foreground">{currentFeedback.explanation}</p>
                 )}
