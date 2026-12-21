@@ -5,29 +5,43 @@ import {
   ThemeProvider as NextThemesProvider,
   type ThemeProviderProps,
 } from 'next-themes';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { BrandScheme } from '@studiq/palette';
 import { useBranding } from '@/hooks/use-branding';
 
 /**
- * Restores the member's saved theme after an organization's fixed `system`
- * scheme stops applying. NextThemes keeps the state from the brand storage key
- * until the saved key is reapplied.
+ * Applies the member's saved theme immediately when an organization scheme
+ * lock (fixed light/dark or system) stops applying, before the next paint.
+ * next-themes owns the steady state; this avoids a stale forced class on the
+ * first public page after an app session.
  */
-function RestoreStoredTheme({ systemLocked }: { systemLocked: boolean }) {
+function RestoreStoredTheme({ scheme }: { scheme: BrandScheme }) {
   const { setTheme } = useTheme();
-  const wasLocked = useRef(systemLocked);
+  const wasLocked = useRef(scheme !== 'user');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = wasLocked.current;
-    wasLocked.current = systemLocked;
-    if (!previous || systemLocked) return;
+    const locked = scheme !== 'user';
+    wasLocked.current = locked;
+    if (!previous || locked) return;
+
+    let stored: string | null = null;
     try {
-      const stored = window.localStorage.getItem('theme');
-      if (stored === 'light' || stored === 'dark' || stored === 'system') setTheme(stored);
+      stored = window.localStorage.getItem('theme');
     } catch {
       // Storage can be unavailable; the default system scheme still applies.
     }
-  }, [setTheme, systemLocked]);
+    const next = stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+    setTheme(next);
+
+    const root = document.documentElement;
+    const dark =
+      next === 'dark' ||
+      (next === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    root.classList.toggle('dark', dark);
+    root.classList.toggle('light', !dark);
+    root.style.colorScheme = dark ? 'dark' : 'light';
+  }, [scheme, setTheme]);
 
   return null;
 }
@@ -56,7 +70,7 @@ export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
       storageKey={storageKey}
       {...props}
     >
-      <RestoreStoredTheme systemLocked={scheme === 'system'} />
+      <RestoreStoredTheme scheme={scheme} />
       {children}
     </NextThemesProvider>
   );

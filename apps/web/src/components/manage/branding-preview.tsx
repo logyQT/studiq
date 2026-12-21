@@ -313,7 +313,7 @@ export function BrandingPreview({ seeds }: { seeds: BrandingSeeds }) {
           <style>{css}</style>
           <div
             className={cn(
-              'brand-preview min-h-[21rem] rounded-control bg-background p-4 text-foreground shadow-sm',
+              'brand-preview min-h-[21rem] rounded-control bg-app-surface p-4 text-foreground shadow-sm',
               mode === 'dark' && 'dark',
             )}
           >

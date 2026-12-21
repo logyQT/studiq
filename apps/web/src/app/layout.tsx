@@ -12,7 +12,7 @@ import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
-import { readActiveBranding } from '@/lib/branding-server';
+import { readActiveBranding, readRequestSurface } from '@/lib/branding-server';
 import { INSTALLED_LAUNCH_REDIRECT } from '@/lib/installed-app';
 
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
@@ -98,7 +98,8 @@ export async function generateMetadata(): Promise<Metadata> {
  * Konfiguracja viewport dla responsywności i PWA.
  */
 export async function generateViewport(): Promise<Viewport> {
-  const branding = await readActiveBranding();
+  const surface = await readRequestSurface();
+  const branding = surface === 'app' ? await readActiveBranding() : null;
   const light = branding?.palette?.lightHex.background ?? '#FAF5EB';
   const dark = branding?.palette?.darkHex.background ?? '#050C1B';
   const forcedScheme =
@@ -146,13 +147,18 @@ export default async function RootLayout({
   const messages = await getMessages();
   const staging = isStagingEnv();
   const stagingBannerDismissed = staging && (await cookies()).has(STAGING_BANNER_COOKIE);
-  const branding = await readActiveBranding();
+  const surface = await readRequestSurface();
+  // Branding and enforced scheme belong to the product app only. Public pages
+  // keep the fixed StudiQ paper scheme even when an org is active in the session.
+  const branding = surface === 'app' ? await readActiveBranding() : null;
   const paletteCss =
-    branding?.palette && branding.orgId
+    surface === 'app' && branding?.palette && branding.orgId
       ? buildRootPaletteCss(branding.palette, branding.orgId)
       : null;
   const forcedScheme =
-    branding?.scheme === 'light' || branding?.scheme === 'dark' ? branding.scheme : null;
+    surface === 'app' && (branding?.scheme === 'light' || branding?.scheme === 'dark')
+      ? branding.scheme
+      : null;
 
   const supabaseOrigin = preconnectOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL || '');
 
@@ -160,7 +166,8 @@ export default async function RootLayout({
     <html
       lang={locale}
       className={`bg-background ${archivo.variable}${forcedScheme === 'dark' ? ' dark' : ''}`}
-      data-brand-org={branding?.palette ? branding.orgId : undefined}
+      data-route-surface={surface}
+      data-brand-org={surface === 'app' && branding?.palette ? branding.orgId : undefined}
       style={forcedScheme ? { colorScheme: forcedScheme } : undefined}
       suppressHydrationWarning
     >
@@ -187,7 +194,7 @@ export default async function RootLayout({
         <NextIntlClientProvider messages={messages}>
           <QueryProvider>
             <AuthProvider>
-              <BrandingProvider initial={branding}>
+              <BrandingProvider initial={surface === 'app' ? branding : null}>
                 <ThemeProvider>
                   <LocaleAnnouncerProvider>
                     <LastRouteRecorder />

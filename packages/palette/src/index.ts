@@ -36,6 +36,8 @@ export interface PaletteTokens {
 
 export const BRAND_TOKEN_NAMES = [
   'background',
+  'app-surface-light',
+  'app-surface-shade',
   'foreground',
   'card',
   'card-foreground',
@@ -475,6 +477,17 @@ function buildMode(options: {
     input = makeColor(LIGHT_LADDER.input, 0.02, primarySeed.h);
   }
 
+  const appSurfaceLight = makeColor(
+    clamp01(background.l + (dark ? 0.04 : 0.018)),
+    background.c * 0.8,
+    background.h,
+  );
+  const appSurfaceShade = makeColor(
+    clamp01(background.l - (dark ? 0.04 : 0.058)),
+    background.c * 1.05,
+    background.h,
+  );
+
   const primary = fitPrimary(primarySeed, background, dark);
   const primaryHover = makeColor(
     clamp01(primary.l + (dark ? -0.06 : 0.105)),
@@ -496,8 +509,10 @@ function buildMode(options: {
     ? ([primary.l, 0.72, 0.76, 0.72, 0.74] as const)
     : ([primary.l, 0.41, 0.425, 0.43, 0.39] as const);
 
-  const map = (primaryColor: PaletteColor) => ({
+  const map = (primaryColor: PaletteColor): Record<BrandToken, PaletteColor> => ({
     background,
+    'app-surface-light': appSurfaceLight,
+    'app-surface-shade': appSurfaceShade,
     foreground,
     card,
     'card-foreground': foreground,
@@ -541,6 +556,8 @@ function buildMode(options: {
   const colors: Record<BrandToken, PaletteColor> = map(primary);
   const tokens: Record<BrandToken, string> = {
     background: colors.background.css,
+    'app-surface-light': colors['app-surface-light'].css,
+    'app-surface-shade': colors['app-surface-shade'].css,
     foreground: colors.foreground.css,
     card: colors.card.css,
     'card-foreground': colors['card-foreground'].css,
@@ -582,6 +599,8 @@ function buildMode(options: {
   };
   const hex: Record<BrandToken, string> = {
     background: colors.background.hex,
+    'app-surface-light': colors['app-surface-light'].hex,
+    'app-surface-shade': colors['app-surface-shade'].hex,
     foreground: colors.foreground.hex,
     card: colors.card.hex,
     'card-foreground': colors['card-foreground'].hex,
@@ -771,8 +790,15 @@ export function buildBrandingSnapshot(input: {
 }
 
 /** CSS declarations for one token map. */
+function surfaceRamp(tokens: Record<BrandToken, string>): string {
+  return `linear-gradient(to bottom right,${tokens['app-surface-light']} 0%,${tokens.background} 28%,${tokens.background} 72%,${tokens['app-surface-shade']} 100%)`;
+}
+
 function declarations(tokens: Record<BrandToken, string>): string {
-  return BRAND_TOKEN_NAMES.map((name) => `--${name}:${tokens[name]}`).join(';');
+  return [
+    ...BRAND_TOKEN_NAMES.map((name) => `--${name}:${tokens[name]}`),
+    `--app-surface-ramp:${surfaceRamp(tokens)}`,
+  ].join(';');
 }
 
 function sanitizeId(value: string): string {
@@ -787,8 +813,8 @@ export function buildRootPaletteCss(palette: PaletteTokens, orgId: string): stri
   const id = sanitizeId(orgId);
   if (!id) return '';
   return [
-    `:root[data-brand-org="${id}"]{${declarations(palette.light)}}`,
-    `@media not print{:root.dark[data-brand-org="${id}"]{${declarations(palette.dark)}}}`,
+    `:root[data-route-surface="app"][data-brand-org="${id}"]{${declarations(palette.light)}}`,
+    `@media not print{:root.dark[data-route-surface="app"][data-brand-org="${id}"]{${declarations(palette.dark)}}}`,
   ].join('\n');
 }
 

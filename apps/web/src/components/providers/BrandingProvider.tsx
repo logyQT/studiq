@@ -6,11 +6,13 @@ import {
   isBrandScheme,
   type BrandingSnapshot,
 } from '@studiq/palette';
-import { useLayoutEffect, useMemo } from 'react';
+import { usePathname } from 'next/navigation';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
 import { BrandingContext, type Branding } from '@/hooks/use-branding';
+import { resolveRequestSurface } from '@/lib/surface';
 
 function toBranding(snapshot: BrandingSnapshot | null): Branding {
   if (!snapshot) {
@@ -38,17 +40,17 @@ function toBranding(snapshot: BrandingSnapshot | null): Branding {
 }
 
 /**
- * Client half of org branding. The server snapshot covers the first paint;
- * this provider keeps the palette and scheme in sync after an org switch or a
- * settings save once the orgs and entitlements reads agree on the active org.
- * Pending reads keep the server snapshot instead of dropping the palette.
+ * App-only branding reads. Mounted only while the route is on the app surface,
+ * so signed-in visitors on public pages never issue org/entitlement queries for
+ * branding. Reports the live snapshot to the outer provider so the child tree
+ * (ThemeProvider and pages) keeps a stable identity across surface changes.
  */
-export function BrandingProvider({
+function AppBrandingData({
   initial,
-  children,
+  onSnapshot,
 }: {
   initial: BrandingSnapshot | null;
-  children: React.ReactNode;
+  onSnapshot: (snapshot: BrandingSnapshot | null) => void;
 }) {
   const { user, isLoading: authLoading } = useAuth();
   const { orgs, activeOrg, activeScope, hasOrgsData } = useOrgs();
@@ -84,6 +86,10 @@ export function BrandingProvider({
     if (result.ok) return result.snapshot;
     return initial?.orgId === activeOrg.id ? initial : null;
   }, [authLoading, user, initial, hasOrgsData, activeOrg, activeScope, orgs.length, entitlements]);
+
+  useLayoutEffect(() => {
+    onSnapshot(live);
+  }, [live, onSnapshot]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -124,5 +130,45 @@ export function BrandingProvider({
     return () => media.removeEventListener('change', apply);
   }, [live?.scheme]);
 
-  return <BrandingContext.Provider value={toBranding(live)}>{children}</BrandingContext.Provider>;
+  return null;
+}
+
+/**
+ * Client surface gate for org branding. Public pages get no branding context
+ * and no branding reads. The provider element stays the same across surface
+ * changes, so a client navigation never remounts the app tree.
+ */
+export function BrandingProvider({
+  initial,
+  children,
+}: {
+  initial: BrandingSnapshot | null;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const surface = resolveRequestSurface(pathname || '/');
+  const [snapshot, setSnapshot] = useState<BrandingSnapshot | null>(() =>
+    surface === 'app' ? initial : null,
+  );
+
+  useEffect(() => {
+    setSnapshot(surface === 'app' ? initial : null);
+  }, [initial, surface]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.routeSurface = surface;
+    if (surface !== 'app') {
+      delete root.dataset.brandOrg;
+      const style = document.getElementById('brand-palette-live');
+      if (style) style.textContent = '';
+    }
+  }, [surface]);
+
+  return (
+    <BrandingContext.Provider value={toBranding(surface === 'app' ? snapshot : null)}>
+      {surface === 'app' ? <AppBrandingData initial={initial} onSnapshot={setSnapshot} /> : null}
+      {children}
+    </BrandingContext.Provider>
+  );
 }

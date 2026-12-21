@@ -17,6 +17,8 @@ whole product:
   `system`. A fixed scheme is enforced for members while the organization is active.
 - The scheme, palette and logo resolve on the server before the first paint. A hard
   reload never flashes the default StudiQ colours or the wrong scheme.
+- Public-facing pages (marketing, auth and service pages) keep the fixed StudiQ
+  scheme. Org branding and enforced schemes apply only to product app routes.
 - The settings page shows a live preview of seven key screens in light and dark mode
   before the admin saves.
 
@@ -27,6 +29,27 @@ whole product:
 - Branded e-mail templates.
 - Custom fonts, radii, spacing, logos on static PWA icons, or per-user overrides.
 - Token-level editing or arbitrary CSS.
+
+## Surface split (public vs app)
+
+- **Public surface**: `/`, `/pricing`, `/features`, `/contact`, `/terms`, `/privacy`,
+  `/status`, `/login`, `/register`, `/password/*`, `/join` and any unknown path. These
+  pages always render the fixed StudiQ tokens, original `bg-paper-grain` ramp and the
+  member's own theme choice. An active org cookie never changes them.
+- **App surface**: `/app`, `/edu`, `/manage`, `/setup`, `/dashboard`, `/checkout` and
+  `/billing`. Org branding, enforced scheme and the generated app background ramp apply
+  only here.
+- `apps/web/src/lib/surface.ts` is the single classifier. The proxy stamps the request
+  with `x-studiq-surface`; the root layout and `generateViewport` use it to skip branding
+  on public routes. `BrandingProvider` re-evaluates the pathname on client navigation so
+  moving between public and app clears or applies the palette, `data-route-surface` and scheme.
+- App background tokens: `globals.css` exposes `--paper-ramp` for the fixed public paper
+  and `bg-app-surface` for product shells. The generator adds `--app-surface-light`,
+  `--app-surface-shade` and `--app-surface-ramp` per mode; unbranded app falls back to
+  `--paper-ramp`. `AppShell`/setup/dashboard use `bg-app-surface`; marketing and auth
+  shells keep `bg-paper-grain`.
+- Generated root tokens are scoped to
+  `:root[data-route-surface="app"][data-brand-org="<id>"]`, so both conditions must hold.
 
 ## Current state
 
@@ -110,6 +133,10 @@ no React, Next or Supabase imports. No second implementation of the rules is all
    - Accent: `--signal`, `--signal-foreground` (ink or paper by contrast).
    - Charts: `--chart-1` follows primary; `--chart-2..5` rotate evenly from the primary
      hue at fixed lightness/chroma, clamped for contrast on card; `--chart-6` stays red.
+   - App surface ramp: `--app-surface-light` (background +0.018 L light / +0.04 L dark)
+     and `--app-surface-shade` (background -0.058 L light / -0.04 L dark), plus the
+     generated `--app-surface-ramp` gradient declaration. Public `--paper-ramp` stays
+     untouched.
    - Semantic values stay fixed: `--destructive`, `--destructive-foreground`, `--success`,
      `--warning` (the current light and dark values). Paper grain and dither stay fixed.
 
@@ -263,6 +290,41 @@ These are pre-existing labels or uses that the generator must not hide by tuning
   components consume it as the hover of `--primary` (`Navbar`, `CtaButton`, quiz result
   preview). The generator writes it from the primary seed, which is correct behaviour
   under a stale name; renaming it is outside this rework.
+- **Destructive controls hardcode white text.** `packages/ui` `Button` and `Badge`
+  destructive variants use `text-white` instead of `--destructive-foreground`; left
+  unchanged and flagged because status tokens stay fixed in the generator.
+
+## Audit findings
+
+An independent audit of app vs public token leaks reviewed `globals.css`, route layouts,
+marketing/auth components and the branding providers. Addressed in this work:
+
+- Root layout applied palette, forced scheme and viewport colours to every route. The
+  proxy now classifies the request surface and stamps `x-studiq-surface`; the root layout
+  skips branding, forced scheme and branded viewport colours on public routes.
+- `bg-paper-grain` held hardcoded opaque light/dark ramps shared with `AppShell`, so a
+  brand background seed could not paint the app surface. Split into fixed `--paper-ramp`
+  (`bg-paper-grain`, public) and brandable `--app-surface-ramp` (`bg-app-surface`, app).
+- The public `Navbar` rendered the org logo from `useBranding`; removed so public headers
+  always show the StudiQ mark. The app sidebar still shows the org logo.
+- Public auth cards (`/join`, password reset/update, dev quick login) borrowed `--sidebar`
+  tokens; switched to the public `bg-card`/`border-border` pair.
+- `BrandingProvider` re-evaluates the pathname on client navigation. Public pages get no
+  branding context; app routes mount the data child that reads orgs/entitlements, so
+  signed-in public pages do not fetch app branding data. The provider element stays
+  constant so children never remount across surface changes.
+- Leaving the app surface could leave a forced theme class/style or stale brand tokens.
+  The provider clears `data-brand-org`, the live style and surface state; `ThemeProvider`
+  reapplies the stored theme before paint when any scheme lock (fixed light/dark or
+  system) is released.
+- The route marker uses `data-route-surface` so it cannot collide with dialog/drawer
+  `data-surface="dialog|drawer"`.
+
+Residual notes (not branding leaks, kept out of scope): `<meta name="theme-color">` is
+server-rendered per document and does not update on client-side surface transitions; the
+public signed-in header still reuses account-menu components for dashboard links; some
+marketing previews reuse app components, whose tokens remain fixed by the public scheme
+gate.
 
 ## Delivery phases
 
