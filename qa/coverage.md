@@ -243,6 +243,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | STU-55      | STU  | P2   | e2e    |                                                                      |
 | STU-56      | STU  | P2   | e2e    |                                                                      |
 | STU-57      | STU  | P2   | e2e    | ai-suite: fake inference server (approve/reject write)               |
+| STU-58      | STU  | P2   | e2e    | ai-suite: fake inference server (approve/reject bank write)          |
 
 ## Manual-owned, with the reason automation cannot cover the whole case
 

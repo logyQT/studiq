@@ -20,66 +20,73 @@ POST /api/v1/ai/chat
   → AI SDK UI message stream (reasoning is not sent)
 ```
 
-The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID. The read and write tools (§ Reading existing content, § Acting on existing flashcard content) take the caller's `requestContext` from that store and never accept identity from tool input.
+The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID. The read and write tools (§ Reading existing content, § Acting on existing flashcard content, § Acting on existing question banks and questions) take the caller's `requestContext` from that store and never accept identity from tool input.
 
 ### Key files
 
-| File                                                     | Role                                                                      |
-| -------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`          |
-| `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                     |
-| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine generation and utility tools                                     |
-| `packages/server/src/agents/tools/read/*.tool.ts`        | The eight read tools for existing flashcards and questions                |
-| `packages/server/src/agents/tools/read/shared.ts`        | Read-tool bounds, projection mapping and controller error mapping         |
-| `packages/server/src/agents/tools/write/*.tool.ts`       | The seven approved write tools for decks and cards                        |
-| `packages/server/src/agents/tools/write/shared.ts`       | Write-tool batch cap, idempotency key, error mapping and tracing          |
-| `packages/server/src/agents/tools/write/names.ts`        | Pure write-tool names shared with the client                              |
-| `packages/server/src/agents/tools/shared.ts`             | Context, error and trace helpers shared by read and write tools           |
-| `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                             |
-| `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap |
-| `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                 |
-| `packages/server/src/lib/conversation-context.ts`        | `AsyncLocalStorage` for conversation id and `RequestContext`              |
-| `packages/server/src/lib/trace-queue.ts`                 | Fire-and-forget trace write                                               |
-| `packages/server/src/services/agent-trace.service.ts`    | Trace storage in SQLite (`.dev/traces.db`)                                |
-| `packages/server/src/lib/entitlements.ts`                | `requireEntitlement()`                                                    |
-| `packages/server/src/services/limits.ts`                 | Daily token budget: `getUsage`, `trackTokenUsage`                         |
-| `apps/web/src/hooks/use-ai-chat.ts`                      | Client hook: `useChat`, transport, part-to-transcript mapping             |
-| `apps/web/src/components/ai/`                            | Chat screen, flashcard block, question block, tool-call block             |
-| `packages/server/src/lib/ai/commands.ts`                 | Slash-command registry and parser, read by the composer and the route     |
-| `apps/web/src/components/ai/ai-command-menu.tsx`         | The command menu above the composer                                       |
+| File                                                     | Role                                                                        |
+| -------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`            |
+| `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                       |
+| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine generation and utility tools                                       |
+| `packages/server/src/agents/tools/read/*.tool.ts`        | The eight read tools for existing flashcards and questions                  |
+| `packages/server/src/agents/tools/read/shared.ts`        | Read-tool bounds, projection mapping and controller error mapping           |
+| `packages/server/src/agents/tools/write/*.tool.ts`       | The fourteen approved write tools for decks, cards and question content     |
+| `packages/server/src/agents/tools/write/shared.ts`       | Write-tool batch caps, schemas, idempotency key, rejection hook and tracing |
+| `packages/server/src/agents/tools/write/names.ts`        | Pure write-tool names shared with the client                                |
+| `packages/server/src/agents/tools/shared.ts`             | Context, error and trace helpers shared by read and write tools             |
+| `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                               |
+| `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap   |
+| `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                   |
+| `packages/server/src/lib/conversation-context.ts`        | `AsyncLocalStorage` for conversation id and `RequestContext`                |
+| `packages/server/src/lib/trace-queue.ts`                 | Fire-and-forget trace write                                                 |
+| `packages/server/src/services/agent-trace.service.ts`    | Trace storage in SQLite (`.dev/traces.db`)                                  |
+| `packages/server/src/lib/entitlements.ts`                | `requireEntitlement()`                                                      |
+| `packages/server/src/services/limits.ts`                 | Daily token budget: `getUsage`, `trackTokenUsage`                           |
+| `apps/web/src/hooks/use-ai-chat.ts`                      | Client hook: `useChat`, transport, part-to-transcript mapping               |
+| `apps/web/src/components/ai/`                            | Chat screen, flashcard block, question block, tool-call block               |
+| `packages/server/src/lib/ai/commands.ts`                 | Slash-command registry and parser, read by the composer and the route       |
+| `apps/web/src/components/ai/ai-command-menu.tsx`         | The command menu above the composer                                         |
 
 ---
 
 ## Tools
 
-The chat route registers twenty-four tools:
+The chat route registers thirty-one tools:
 
-| Tool                  | Behavior                                                                                      | Side effect     |
-| --------------------- | --------------------------------------------------------------------------------------------- | --------------- |
-| `ask_user`            | Returns a question object with optional options. Stops the stream.                            | Trace row       |
-| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.                     | Nested LLM call |
-| `webfetch`            | Fetches the URL through `safeFetchText()` (guarded, bounded).                                 | Outbound HTTP   |
-| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.                          | Trace row       |
-| `evaluate_quality`    | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below).          | Nested LLM call |
-| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                                    | Trace row       |
-| `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).             | Trace row       |
-| `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.             | Trace row       |
-| `list_decks`          | Lists or searches readable decks; one bounded page with IDs, names, card counts.              | Read only       |
-| `get_deck`            | Reads one readable deck by ID.                                                                | Read only       |
-| `list_flashcards`     | Lists or searches readable cards by text, deck or topic.                                      | Read only       |
-| `get_flashcard`       | Reads one readable card by ID.                                                                | Read only       |
-| `list_question_banks` | Lists or searches readable question banks.                                                    | Read only       |
-| `list_questions`      | Lists or searches readable questions by text, bank or type.                                   | Read only       |
-| `get_question`        | Reads one readable question by ID.                                                            | Read only       |
-| `reveal_question`     | Reveals one question through the study-reveal path; records exposure.                         | Exposure row    |
-| `create_deck`         | Creates a personal deck with a name (1-128) and optional description (0-255). Needs approval. | Deck row        |
-| `update_deck`         | Updates a deck's name or description. Needs approval.                                         | Deck row        |
-| `delete_deck`         | Deletes a deck and its cards (cascade). Needs approval.                                       | Deck row        |
-| `add_flashcards`      | Adds 1-50 cards (front and back 1-5000) to a deck. Needs approval.                            | Flashcard rows  |
-| `update_flashcard`    | Updates one card's front or back. Needs approval.                                             | Flashcard row   |
-| `move_flashcards`     | Moves 1-50 cards to another deck. Needs approval.                                             | Flashcard rows  |
-| `delete_flashcards`   | Deletes 1-50 cards. Needs approval.                                                           | Flashcard rows  |
-| `finish`              | Returns chat text or the final flashcard list. Stops the stream.                              | Trace row       |
+| Tool                   | Behavior                                                                                      | Side effect       |
+| ---------------------- | --------------------------------------------------------------------------------------------- | ----------------- |
+| `ask_user`             | Returns a question object with optional options. Stops the stream.                            | Trace row         |
+| `fetch_material`       | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.                     | Nested LLM call   |
+| `webfetch`             | Fetches the URL through `safeFetchText()` (guarded, bounded).                                 | Outbound HTTP     |
+| `extract_concepts`     | Returns the `terms` array that the model supplies in the tool input.                          | Trace row         |
+| `evaluate_quality`     | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below).          | Nested LLM call   |
+| `generate_flashcards`  | Validates cards with `parseFlashcards()` and returns them.                                    | Trace row         |
+| `generate_notes`       | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).             | Trace row         |
+| `generate_questions`   | Validates each question with `TransferQuestionSchema` and returns the valid ones.             | Trace row         |
+| `list_decks`           | Lists or searches readable decks; one bounded page with IDs, names, card counts.              | Read only         |
+| `get_deck`             | Reads one readable deck by ID.                                                                | Read only         |
+| `list_flashcards`      | Lists or searches readable cards by text, deck or topic.                                      | Read only         |
+| `get_flashcard`        | Reads one readable card by ID.                                                                | Read only         |
+| `list_question_banks`  | Lists or searches readable question banks.                                                    | Read only         |
+| `list_questions`       | Lists or searches readable questions by text, bank or type.                                   | Read only         |
+| `get_question`         | Reads one readable question by ID.                                                            | Read only         |
+| `reveal_question`      | Reveals one question through the study-reveal path; records exposure.                         | Exposure row      |
+| `create_deck`          | Creates a personal deck with a name (1-128) and optional description (0-255). Needs approval. | Deck row          |
+| `update_deck`          | Updates a deck's name or description. Needs approval.                                         | Deck row          |
+| `delete_deck`          | Deletes a deck and its cards (cascade). Needs approval.                                       | Deck row          |
+| `add_flashcards`       | Adds 1-50 cards (front and back 1-5000) to a deck. Needs approval.                            | Flashcard rows    |
+| `update_flashcard`     | Updates one card's front or back. Needs approval.                                             | Flashcard row     |
+| `move_flashcards`      | Moves 1-50 cards to another deck. Needs approval.                                             | Flashcard rows    |
+| `delete_flashcards`    | Deletes 1-50 cards. Needs approval.                                                           | Flashcard rows    |
+| `create_question_bank` | Creates a personal bank with a name (1-128) and optional description (0-255). Needs approval. | Question bank row |
+| `update_question_bank` | Updates a bank's name or description. Needs approval.                                         | Question bank row |
+| `delete_question_bank` | Deletes a bank and its questions; refuses a published-assessment bank. Needs approval.        | Question bank row |
+| `add_questions`        | Adds 1-30 questions to a bank with the authoring rules. Needs approval.                       | Question rows     |
+| `update_question`      | Updates one question; type and answers travel together. Needs approval.                       | Question row      |
+| `move_question`        | Moves one question to another bank. Needs approval.                                           | Question row      |
+| `delete_questions`     | Deletes 1-50 questions and reports skipped entries. Needs approval.                           | Question rows     |
+| `finish`               | Returns chat text or the final flashcard list. Stops the stream.                              | Trace row         |
 
 `fetch_material` caps its nested call at the request's remaining hold; a hold that cannot pay returns the
 `NESTED_SKIPPED_NOTE` note and calls no model, and a generation cut by its cap ends with the budget marker.
@@ -165,8 +172,9 @@ exposure event.
 Generated flashcard and question saving stays **client-side** through authenticated routes
 (`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`, the bank import route),
 which apply the normal RBAC checks. Changes to existing decks and cards go through the approved
-write tools (§ Acting on existing flashcard content), which call the same controllers and services.
-The system prompt tells the model to resolve a name to an ID first, ask which item when a match is
+write tools (§ Acting on existing flashcard content), and changes to existing question banks and
+questions go through the approved write tools (§ Acting on existing question banks and questions).
+Both call the same controllers and services. The system prompt tells the model to resolve a name to an ID first, ask which item when a match is
 ambiguous, page with the cursor, never invent IDs or content, and use `reveal_question` only when
 the user asks to see an answer.
 
@@ -222,9 +230,71 @@ counts and field-presence flags, never card text, deck names or descriptions. Th
 
 **Cache invalidation.** `successfulWriteCallIds` in `apps/web/src/lib/ai-mutation-tools.ts` finds
 write-tool parts with `output-available` and a non-error output. On a new ID, `useAiChat`
-invalidates `flashcardKeys.all` (`['flashcards']`) and `usageKeys.all` (`['me', 'usage']`). Denied,
-failed and error-coded calls invalidate nothing. The existing `aiKeys.usage` invalidation on finish
-stays unchanged.
+invalidates `flashcardKeys.all` (`['flashcards']`), `questionKeys.all` (`['questions']`) and
+`usageKeys.all` (`['me', 'usage']`). Denied, failed and error-coded calls invalidate nothing. The
+existing `aiKeys.usage` invalidation on finish stays unchanged.
+
+### Acting on existing question banks and questions (#2000)
+
+Seven more write tools in `packages/server/src/agents/tools/write/` let Agent Q change the caller's
+existing question banks and questions. Every tool declares `needsApproval: true`, calls an existing
+controller with the caller's `RequestContext` from `conversationStorage`, and answers one
+discriminated output or `{ type: 'error', error: <AppErrorCode> }`:
+
+| Tool                   | Input                                                                                                                                                  | Output                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `create_question_bank` | `name` (trimmed, 1-128), optional `description` (0-255)                                                                                                | `question_bank_created`: `bank{id, name, description, questionCount, visibility}` |
+| `update_question_bank` | `bankId`, optional `name`/`description`; at least one                                                                                                  | `question_bank_updated`: `bank`                                                   |
+| `delete_question_bank` | `bankId`                                                                                                                                               | `question_bank_deleted`: `bankId`                                                 |
+| `add_questions`        | `bankId`, `questions[1..30]` with the import shape without topics                                                                                      | `questions_added`: `bankId`, `added`                                              |
+| `update_question`      | `questionId`, optional `type`, `content` (1-255), `answers` (max 10), `explanation`, `modelAnswer` (max 2040); at least one; type and answers together | `question_updated`: `questionId`, `questionType`, `content`, `bankId`             |
+| `move_question`        | `questionId`, `targetBankId`                                                                                                                           | `question_moved`: `questionId`, `targetBankId`                                    |
+| `delete_questions`     | `questionIds[1..50]`                                                                                                                                   | `questions_deleted`: `deleted`, `skipped[{id, reason}]`                           |
+
+`create_question_bank` never sends visibility, group links or question IDs, so the bank is personal.
+`update_question_bank` and `delete_question_bank` use the existing bank controller paths: a missing
+or foreign bank is `NOT_FOUND` or `FORBIDDEN`, a bank bound to a non-draft assessment answers
+`CONFLICT` and stays, and deleting a bank deletes its questions. `add_questions` delegates to
+`questionTransferController.importQuestions`: the whole batch is validated before the single atomic
+`import_bank_questions` RPC, and the bank's own organisation drives the `max_questions` plan check.
+`move_question` calls `questionController.update(questionId, { bankId }, ctx)`; the question service
+skips an empty scalar PATCH so a bank-only (or topic-only) update reaches the bank link.
+
+**Question authoring rules and caps.** `add_questions` uses `TransferQuestionWriteSchema`, the import
+question shape without topics with the same answer and authoring checks from the shared type
+contract (`packages/server/src/lib/question-types.ts`): `mcq` (two or more options, at least one
+correct), `true_false` (exactly two options, exactly one correct), `open` (no options, with a model
+answer) and `spelling` (one or more accepted spellings, every one marked `isCorrect: true`). A
+choice item needs an explanation of at least 80 characters that never names or quotes an option; a
+`spelling` item has an optional explanation as feedback; an `open` item needs a model answer. A
+validation failure writes no row. The tool schema and the `execute` guard cap an add at
+`QUESTION_ADD_MAX` (30) and a delete at `WRITE_BATCH_MAX` (50); a larger batch answers
+`UNPROCESSABLE_ENTITY` before any controller call. `update_question` requires `type` and `answers`
+together and applies the same shared contract answer rules, a stricter tool contract than the HTTP
+`UpdateQuestionSchema` (left unchanged for legacy edits); the question service still checks the
+authoring rules on the merged item. `delete_questions` uses the existing batch-delete path: a
+partial batch returns `deleted` and `skipped`, and a batch with no deletable question answers
+`FORBIDDEN` through `runWrite`'s `reject` hook. An unknown skipped reason is never invented
+(`INTERNAL_SERVER`).
+
+**Answer-key boundary.** No write tool returns `explanation`, `modelAnswer` or `isCorrect`.
+`update_question` maps the controller payload to the four non-key fields even when the controller
+included the key for the author. Answer keys stay readable only through `get_question` and
+`reveal_question`, with the existing key rules.
+
+**Approval, data access and traces.** The approval flow is the one from #1999: the first stream emits
+`tool-approval-request` and never calls `execute`; an approved continuation runs once; a rejected one
+emits `tool-output-denied` and gives the model an execution-denied tool result. The question tool
+modules import no Supabase client and call no table or RPC; caller identity, organisation and plan
+come only from `conversationStorage`. The route's `traceToolInput` keeps `bankId`, `questionId` and
+`targetBankId`, the add/delete counts, `update_question`'s `answerCount`, and the field-presence flags
+`hasName`, `hasDescription`, `hasType`, `hasContent`, `hasAnswers`, `hasExplanation` and
+`hasModelAnswer`; it never carries question text, answer text, explanation, model answer, name or
+description. Tool-level traces hold only IDs, counts and presence flags as well.
+
+**Cache invalidation.** `invalidateAiMutationQueries` now invalidates `questionKeys.all` beside
+`flashcardKeys.all` and `usageKeys.all`, so bank lists, question lists and details refresh after a
+question write. `successfulWriteCallIds` recognises the new tools through `isWriteToolName`.
 
 ---
 
@@ -441,9 +511,9 @@ Every inference call carries `x-opencode-session`: the chat conversation id when
 | Type        | Location                                                                                                                                                                     | Contents                                                                                                |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Unit        | `__tests__/unit/agents/tools/`, `__tests__/unit/api/ai-chat-route.test.ts`, `__tests__/unit/lib/ai-mutation-tools.test.ts`, `__tests__/unit/app/chat-message-layout.test.ts` | Tool behavior, approval flow, URL guard, route budget, wire options, invalidation and approval controls |
-| Integration | `__tests__/integration/ai-flashcard-actions.test.ts`                                                                                                                         | Approved, rejected and refused write tools through the route and DB                                     |
+| Integration | `__tests__/integration/ai-flashcard-actions.test.ts`, `__tests__/integration/ai-question-actions.test.ts`                                                                    | Approved, rejected and refused flashcard and question writes through the route and DB                   |
 | E2E         | `__tests__/e2e/ai-assistant.spec.ts`                                                                                                                                         | Routes, reset, plan gate, deck context                                                                  |
-| QA          | `__tests__/qa/AI/`                                                                                                                                                           | `STU-47`, `STU-48`, `STU-49`, `STU-57` against the fake inference server                                |
+| QA          | `__tests__/qa/AI/`                                                                                                                                                           | `STU-47`, `STU-48`, `STU-49`, `STU-57`, `STU-58` against the fake inference server                      |
 
 ```bash
 bunx vitest run __tests__/unit/agents/

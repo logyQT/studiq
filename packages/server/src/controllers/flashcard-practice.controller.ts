@@ -9,6 +9,7 @@ import {
   BatchPracticeSchema,
   CompleteSessionSchema,
   LogPracticeSchema,
+  PracticePrepareQuerySchema,
   ResetProgressSchema,
 } from '@studiq/server/models/flashcard-practice.model';
 import { UpdateStudySettingsSchema } from '@studiq/server/models/study-settings.model';
@@ -196,9 +197,19 @@ export class FlashcardPracticeController {
 
   async prepare(
     ctx: RequestContext,
-    filters: { deckIds?: string[]; topicIds?: string[] },
+    filters: { deckIds?: string[]; topicIds?: string[]; cursor?: string; limit?: number },
   ): Promise<ControllerResponse> {
-    const result = await this.service.getCardsForPractice(ctx, filters);
+    const parsed = PracticePrepareQuerySchema.safeParse(filters);
+
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.getCardsForPractice(
+      ctx,
+      { deckIds: parsed.data.deckIds, topicIds: parsed.data.topicIds },
+      { cursor: parsed.data.cursor, limit: parsed.data.limit },
+    );
 
     if (isFailure(result)) {
       return controllerResponse.error(result.error);

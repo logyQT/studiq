@@ -114,13 +114,6 @@ export const DueBreakdownSchema = z.object({
 
 export type DueBreakdownResponse = z.infer<typeof DueBreakdownSchema>;
 
-export interface PracticeSummary {
-  total: number;
-  correct: number;
-  wrong: number;
-  lastPracticedAt: string | null;
-}
-
 export interface CardStatsItem {
   id: string;
   front: string;
@@ -219,3 +212,96 @@ export interface CardStatsResponse {
   nextCursor: string | null;
   hasMore: boolean;
 }
+
+/** One card row of `get_card_stats_page` (a `json` column). */
+export const CardStatsItemSchema = z.object({
+  id: z.string(),
+  front: z.string(),
+  back: z.string(),
+  createdAt: z.string().nullish().default(null),
+  state: z.string(),
+  totalAttempts: z.number(),
+  correctRate: z.number(),
+  lastPracticedAt: z.string().nullish().default(null),
+  easinessFactor: z.number().nullish().default(null),
+  intervalValue: z.number().nullish().default(null),
+  intervalUnit: z.enum(['minutes', 'days']).nullish().default(null),
+  nextReviewAt: z.string().nullish().default(null),
+  repetitions: z.number().nullish().default(null),
+  isLeech: z.boolean(),
+  suspended: z.boolean(),
+  leechStage: z.number(),
+  leechRestUntil: z.string().nullish().default(null),
+  learningStep: z.number().nullish().default(null),
+  mistakeCount: z.number(),
+});
+
+/** One keyset page of `get_card_stats_page`. */
+export const CardStatsPageSchema = z.object({
+  items: z.array(CardStatsItemSchema).default([]),
+  hasMore: z.boolean().default(false),
+});
+
+export type CardStatsPage = z.infer<typeof CardStatsPageSchema>;
+
+/** Payload of `get_practice_stats_summary`. */
+export const PracticeStatsSummarySchema = z.object({
+  totalPracticed: z.number(),
+  totalDue: z.number(),
+  totalCardsReviewed: z.number(),
+  averageEasinessFactor: z.number(),
+});
+
+export type PracticeStatsSummary = z.infer<typeof PracticeStatsSummarySchema>;
+
+/** Payload of `get_flashcard_practice_aggregate`. */
+export const FlashcardPracticeAggregateSchema = z.object({
+  totalAttempts: z.number(),
+  correctAttempts: z.number(),
+  responseTimeMsSum: z.number(),
+});
+
+export type FlashcardPracticeAggregate = z.infer<typeof FlashcardPracticeAggregateSchema>;
+
+/** One card of `get_practice_cards_page` (also a `json` column). */
+export const PracticeCardSchema = registry.register(
+  'PracticeCard',
+  z.object({
+    id: z.string(),
+    front: z.string(),
+    back: z.string(),
+    createdAt: z.string().nullish().default(null),
+    deckName: z.string().nullish().default(null),
+    topicNames: z.array(z.string()).default([]),
+    reviewState: z.record(z.string(), z.unknown()).nullish().default(null),
+  }),
+);
+
+export type PracticeCard = z.infer<typeof PracticeCardSchema>;
+
+/** One keyset page of `get_practice_cards_page`. */
+export const PracticeCardsPageSchema = z.object({
+  items: z.array(PracticeCardSchema).default([]),
+  nextCursor: z.string().nullish().default(null),
+  hasMore: z.boolean().default(false),
+});
+
+export type PracticeCardsPage = z.infer<typeof PracticeCardsPageSchema>;
+
+export const PracticePrepareQuerySchema = registry.register(
+  'PracticePrepareQuery',
+  z.object({
+    deckIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
+    topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
+    cursor: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+    limit: z.coerce
+      .number({ error: ValidationErrorCode.NUMBER })
+      .int({ error: ValidationErrorCode.INTEGER })
+      .min(1, { error: ValidationErrorCode.TOO_SMALL })
+      .max(200, { error: ValidationErrorCode.TOO_BIG })
+      .optional()
+      .default(100),
+  }),
+);
+
+export type PracticePrepareQuery = z.infer<typeof PracticePrepareQuerySchema>;

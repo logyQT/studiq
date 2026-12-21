@@ -14,6 +14,7 @@ function createMockService() {
     getDueCount: vi.fn(),
     getStatsForFlashcard: vi.fn(),
     getStatsAll: vi.fn(),
+    getCardsForPractice: vi.fn(),
   };
 }
 
@@ -251,6 +252,44 @@ describe('FlashcardPracticeController', () => {
       expect(response.success).toBe(false);
       expect(response.statusCode).toBe(500);
       expect(failureOf(response)?.error).toBe('INTERNAL_SERVER');
+    });
+  });
+
+  describe('prepare (#1865)', () => {
+    const cursor = '550e8400-e29b-41d4-a716-446655440000';
+
+    it('validates and forwards cursor, limit and filters to the paged service', async () => {
+      const page = { items: [], nextCursor: null, hasMore: false };
+      mockService.getCardsForPractice.mockResolvedValueOnce(success(page));
+
+      const response = await controller.prepare(mockCtx, {
+        deckIds: ['550e8400-e29b-41d4-a716-446655440001'],
+        topicIds: ['550e8400-e29b-41d4-a716-446655440002'],
+        cursor,
+        limit: 50,
+      });
+
+      expect(response.success).toBe(true);
+      expect(dataOf(response)).toEqual(page);
+      expect(mockService.getCardsForPractice).toHaveBeenCalledWith(
+        mockCtx,
+        {
+          deckIds: ['550e8400-e29b-41d4-a716-446655440001'],
+          topicIds: ['550e8400-e29b-41d4-a716-446655440002'],
+        },
+        { cursor, limit: 50 },
+      );
+    });
+
+    it('returns 422 for a limit over 200 or a non-uuid cursor and calls no service', async () => {
+      const tooBig = await controller.prepare(mockCtx, { limit: 201 });
+      const badCursor = await controller.prepare(mockCtx, { cursor: 'not-a-uuid' });
+
+      expect(tooBig.success).toBe(false);
+      expect(tooBig.success ? undefined : tooBig.statusCode).toBe(422);
+      expect(badCursor.success).toBe(false);
+      expect(badCursor.success ? undefined : badCursor.statusCode).toBe(422);
+      expect(mockService.getCardsForPractice).not.toHaveBeenCalled();
     });
   });
 });
