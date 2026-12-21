@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { type BeforeResult, before } from '#test/helpers/test-user';
-import { mockUser, useRealSupabase } from '#test/integration/helpers';
+import { mockSignedInUser, mockUser, useRealSupabase } from '#test/integration/helpers';
 import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
 import { POST as batchPractice } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { POST as importPost } from '@/app/(backend)/api/v1/flashcards/import/csv/route';
@@ -266,6 +266,7 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
 
     // The user journey that failed: the practice session sends back the ids the
     // import returned, and the batch schema validates them with `z.uuid()`.
+    await mockSignedInUser(student.user);
     const { request, params } = createNextRequestWithParams(
       'http://localhost/api/v1/flashcards/batch/practice',
       { action: 'practice' },

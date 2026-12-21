@@ -1,5 +1,5 @@
 import { expect, test } from '#test/e2e/fixtures/tenant';
-import { t } from '#test/e2e/utils';
+import { t, tWithName } from '#test/e2e/utils';
 import { createTypedServiceClient } from '#test/integration/test-utils';
 
 /** A saved quiz with no questions is a quiz, not a missing page (#1948). */
@@ -31,8 +31,15 @@ test('an empty quiz opens, and only an unknown id says not found', async ({
   await expect(
     page.getByRole('link', { name: t('EduQuizDetailPage.back_to_quizzes') }),
   ).toHaveAttribute('href', '/edu/quizzes');
-  // This plan locks the editor, so nothing on the page may call itself "edit".
-  await expect(page.getByRole('link', { name: t('EduQuizDetailPage.edit') })).toHaveCount(0);
+  // This plan locks the editor: the menu still offers Print, but not Edit or Delete.
+  await page
+    .getByRole('button', { name: tWithName('A11y.more_actions_for', 'Empty quiz') })
+    .click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: t('EduQuizDetailPage.print') })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: t('EduQuizDetailPage.edit') })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: t('EduQuizDetailPage.delete') })).toHaveCount(0);
 
   await page.goto(`/edu/quizzes/${crypto.randomUUID()}`);
   await expect(
