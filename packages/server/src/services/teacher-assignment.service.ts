@@ -1429,7 +1429,7 @@ export class TeacherAssignmentService {
             const accepted = acceptedAnswersOf(questionId ? keys.get(questionId) : undefined);
             const spellingHint =
               snapshot?.type === 'spelling'
-                ? closestSpelling(answer.text_answer ?? '', accepted)
+                ? closestSpelling(answer.text_answer || '', accepted)
                 : null;
             return {
               ...answer,

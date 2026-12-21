@@ -22,7 +22,7 @@ describe('SpellingFeedback', () => {
     expect(html).toContain(copy('yours'));
     expect(html).toContain(copy('correct'));
     expect(html).toContain(
-      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-success bg-success/15 px-0.5 text-success">e</span>',
+      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-green-800 bg-green-500/10 px-0.5 text-green-800 dark:border-green-400 dark:bg-green-500/15 dark:text-green-300">e</span>',
     );
     expect(html).not.toContain('Levenshtein');
     expect(html).not.toContain('#');
@@ -51,7 +51,7 @@ describe('SpellingFeedback', () => {
 
     expect(html).toContain(copy('verdict_spacing'));
     expect(html).not.toContain('<span>Correct</span>');
-    expect(html).toContain('text-warning');
+    expect(html).toContain('text-amber-800');
     expect(html).toContain('whitespace-pre-wrap');
   });
 

@@ -37,10 +37,10 @@ const TONE = {
 
 const HIGHLIGHT = {
   wrong:
-    'rounded-[3px] border-b-[1.5px] border-dotted border-destructive bg-destructive/15 px-0.5 text-destructive',
+    'rounded-[3px] border-b-[1.5px] border-dotted border-red-700 bg-red-500/10 px-0.5 text-red-700 dark:border-red-400 dark:bg-red-500/15 dark:text-red-300',
   right:
-    'rounded-[3px] border-b-[1.5px] border-solid border-success bg-success/15 px-0.5 text-success',
-  soft: 'rounded-[3px] border-b-[1.5px] border-dashed border-warning bg-warning/15 px-0.5 text-warning',
+    'rounded-[3px] border-b-[1.5px] border-solid border-green-800 bg-green-500/10 px-0.5 text-green-800 dark:border-green-400 dark:bg-green-500/15 dark:text-green-300',
+  soft: 'rounded-[3px] border-b-[1.5px] border-dashed border-amber-700 bg-amber-500/10 px-0.5 text-amber-800 dark:border-amber-400 dark:bg-amber-500/15 dark:text-amber-300',
 } as const;
 
 function highlighted(value: string, kind: keyof typeof HIGHLIGHT, key: number): ReactNode {
@@ -151,7 +151,7 @@ export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedb
         >
           <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden="true" />
           <span>{t(VERDICT_KEYS.correct)}</span>
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success/15 text-[13px] font-bold text-success">
+          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-success/40 bg-background text-[13px] font-bold text-success">
             ✓
           </span>
           <span className="text-lg font-medium tracking-[0.015em] text-foreground">

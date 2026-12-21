@@ -270,8 +270,8 @@ function isSplitOrMergeMatch(singleWord: string, part1: string, part2: string): 
 function wordCostOf(pair: WordOp): number {
   if (pair.type === 'word-equal') return 0;
   if (pair.type === 'word-diacritic') return 0.25;
-  if (pair.type === 'word-similar' && pair.charDiff) {
-    return Number(((1 - pair.charDiff.similarity) * 0.85).toFixed(4));
+  if (pair.type === 'word-similar') {
+    return Number(((1 - pair.charDiff!.similarity) * 0.85).toFixed(4));
   }
   return 1;
 }
@@ -444,11 +444,13 @@ function analyzeHierarchical(attempt: string, target: string): SpellingAnalysis 
       continue;
     }
 
-    if (i > 0 && j > 0) {
-      const pair = getPair(i - 1, j - 1);
-      if (Math.abs(dp[i]![j]! - (dp[i - 1]![j - 1]! + wordCostOf(pair))) < EPS) {
-        [i, j] = retreatDiagonal(wordOps, { ...pair }, i, j);
-        continue;
+    if (i > 0) {
+      if (j > 0) {
+        const pair = getPair(i - 1, j - 1);
+        if (Math.abs(dp[i]![j]! - (dp[i - 1]![j - 1]! + wordCostOf(pair))) < EPS) {
+          [i, j] = retreatDiagonal(wordOps, { ...pair }, i, j);
+          continue;
+        }
       }
     }
 

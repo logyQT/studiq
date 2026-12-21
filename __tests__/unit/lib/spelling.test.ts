@@ -105,6 +105,31 @@ describe('spelling feedback analysis', () => {
     expect(analysis.similarity).toBeCloseTo(0.85, 2);
   });
 
+  it('uses the word-similar boundary at 0.55 and Close match beyond one phrase edit', () => {
+    const similarBoundary = analyzeSpelling('z abcdefghijk', 'z abcdefghijklmnopqrst');
+    expect(similarBoundary.ops[1]).toMatchObject({ type: 'word-similar' });
+
+    const closeBoundary = analyzeSpelling(
+      'alpha bravo charlie delta echo foxtrot',
+      'alpha bravo charlie delta golf hotel',
+    );
+    expect(closeBoundary.verdictKey).toBe('close');
+    expect(closeBoundary.showDiff).toBe(true);
+
+    const leadingMissing = analyzeSpelling('quick fox', 'the quick fox');
+    expect(leadingMissing.verdictKey).toBe('almost');
+  });
+
+  it('keeps hierarchical spacing on one-word split/merge and leading character edits', () => {
+    expect(analyzeSpelling('alot', 'a lot').verdictKey).toBe('spacing');
+    expect(analyzeSpelling('anything', 'any thing').verdictKey).toBe('spacing');
+    expect(analyzeSpelling('ouse', 'house').ops[0]).toEqual({
+      type: 'insert',
+      from: '',
+      to: 'h',
+    });
+  });
+
   it('uses amber for near misses and muted tone for far misses', () => {
     expect(analyzeSpelling('hous', 'house').verdictTone).toBe('amber');
     expect(analyzeSpelling('elephant', 'cat').verdictTone).toBe('not_close');
