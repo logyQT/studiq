@@ -42,7 +42,6 @@ import {
   Edit,
   GripVertical,
   Plus,
-  Printer,
   Trash2,
   Users,
   X,
@@ -800,11 +799,6 @@ export default function AssignmentDetailClient() {
               </Link>
             </Button>
           )}
-          <Button variant="outline" size="sm" asChild>
-            <Link href={`/edu/assignments/${id}/print`}>
-              <Printer className="w-4 h-4 mr-1" /> {t('print')}
-            </Link>
-          </Button>
           {isPublished && (
             <Button
               variant="outline"
@@ -1364,11 +1358,6 @@ export default function AssignmentDetailClient() {
             <CardTitle className="text-base">{t('actions')}</CardTitle>
           </CardHeader>
           <CardContent className="flex gap-3">
-            <Button variant="outline" asChild>
-              <Link href={`/edu/assignments/${id}/print`}>
-                <Printer className="w-4 h-4 mr-1.5" /> {t('print_blank')}
-              </Link>
-            </Button>
             {isPublished && (
               <Button variant="outline" asChild>
                 <Link href={`/edu/assignments/${id}/results`}>

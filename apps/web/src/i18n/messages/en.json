@@ -468,7 +468,7 @@
   },
   "Breadcrumbs": {
     "difficulty": "Difficulty",
-    "print_assignment": "Print assignment",
+    "print_quiz": "Print quiz",
     "take_assignment": "Taking the assignment",
     "assignment_review": "Assignment summary",
     "live_faq": "FAQ",
@@ -3397,7 +3397,6 @@
     "delete_confirm_desc": "This action cannot be undone.",
     "delete_failed": "Delete failed",
     "results": "Results",
-    "print": "Print",
     "questions": "Questions",
     "total_points": "Total Points",
     "deadline": "Deadline",
@@ -3410,7 +3409,6 @@
     "target_students_placeholder": "Search students...",
     "no_targets": "Select at least one group or student to publish",
     "actions": "Actions",
-    "print_blank": "Print Blank Test",
     "view_results": "View Results",
     "browse_questions": "Browse Questions",
     "randomize": "Randomise",
@@ -3638,8 +3636,11 @@
     "title": "New Assignment",
     "subtitle": "Create a new assignment for your students"
   },
-  "EduAssignmentPrintPage": {
-    "print_hint": "This page is optimised for printing. Use Ctrl+P (Cmd+P) to save as PDF.",
+  "EduQuizPrintPage": {
+    "back_to_quiz": "Back to quiz",
+    "print_button": "Print",
+    "settings_title": "Print Settings",
+    "print_hint": "Use Print, Ctrl+P or Cmd+P to save the preview as a PDF.",
     "total": "Total: {points} points",
     "name": "Name:",
     "class": "Class:",
@@ -3647,7 +3648,17 @@
     "pts_single": "{count} pt",
     "pts_plural": "{count} pts",
     "answer_key": "Answer Key",
-    "open_question": "(open question)"
+    "open_question": "(open question)",
+    "student_name": "Student Name Field",
+    "student_name_desc": "Show name line on printed tests",
+    "class_field": "Class Field",
+    "class_field_desc": "Show class line on printed tests",
+    "date_field": "Date Field",
+    "date_field_desc": "Show date line on printed tests",
+    "points_per_question": "Points Per Question",
+    "points_per_question_desc": "Show point values next to each question",
+    "answer_key_desc": "Include a separate answer key page",
+    "save_failed": "The app cannot save the settings on this device."
   },
   "EduAssignmentResultsPage": {
     "not_started": "Not started ({count})",
@@ -3728,24 +3739,6 @@
     "feedback_placeholder": "Optional",
     "saving": "Saving...",
     "save": "Save Grade"
-  },
-  "EduAssignmentSettingsPage": {
-    "title": "Print Settings",
-    "subtitle": "Configure default options for printed assignments",
-    "pdf_defaults": "PDF Defaults",
-    "student_name": "Student Name Field",
-    "student_name_desc": "Show name line on printed tests",
-    "class_field": "Class Field",
-    "class_field_desc": "Show class line on printed tests",
-    "date_field": "Date Field",
-    "date_field_desc": "Show date line on printed tests",
-    "points_per_question": "Points Per Question",
-    "points_per_question_desc": "Show point values next to each question",
-    "answer_key": "Answer Key",
-    "answer_key_desc": "Include a separate answer key page",
-    "save": "Save Settings",
-    "saved": "Settings saved",
-    "save_failed": "The app cannot save the settings on this device."
   },
   "AppAssignmentsPage": {
     "title": "My Assignments",
