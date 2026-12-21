@@ -43,5 +43,5 @@ the legacy account.
 
 ## Expected result
 
-- Toast „Talia utworzona”; talia widoczna na liście z 0 fiszek.
+- Toast „Talia utworzona”; talia widoczna na liście (karta bez licznika; API zwraca `flashcard_count: 0`).
 - Talia ma etykietę „Zarządzaj” (właściciel).

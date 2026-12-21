@@ -31,13 +31,13 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  * the same empty list instead of depending on an earlier run.
  *
  * Acceptance points walked on the shared app (:3010, QA worker qa-env-5, 2026-10-29):
- * - `/app/topics` shows the „Moja Nauka › Menedżer Tematów” breadcrumb, the „Nowy Temat”
+ * - `/app/topics` shows the „Moja Nauka › Tematy” breadcrumb, the „Nowy Temat”
  *   toolbar button and, while empty, „Nic tutaj jeszcze nie ma, stwórz swój pierwszy
  *   temat!” plus a second „Nowy Temat” action.
  * - „Nowy Temat” opens „Utwórz Temat” / „Dodaj nowy temat fiszek” with an empty name
  *   field and the „Anuluj” / „Utwórz” buttons.
  * - Saving „Matematyka” shows the „Temat utworzony” toast, closes the dialog and adds a
- *   card with the „0 fiszek” badge, owned by the signed-in student.
+ *   card owned by the signed-in student.
  * - The card menu is „Więcej akcji: <nazwa>” with „Wybierz” / „Edytuj” / „Usuń”.
  *   „Edytuj” opens „Edytuj Temat” / „Zaktualizuj nazwę tematu” prefilled with the current
  *   name; saving „Matematyka 2” shows „Temat zaktualizowany”, closes the dialog and the
@@ -53,7 +53,7 @@ const CASE = 'STU-30';
 
 /** Polish copy from `AppFlashcardTopicsPage` / `Common` / `A11y` (pl.json). */
 const COPY = {
-  title: 'Menedżer Tematów',
+  title: 'Tematy',
   newTopic: 'Nowy Temat',
   createTitle: 'Utwórz Temat',
   createDesc: 'Dodaj nowy temat fiszek',
@@ -199,10 +199,6 @@ test.describe('@case:STU-30 @area:STU @prio:P2 student topics CRUD', () => {
 
     const createdCard = topicCard(page, TOPIC);
     await expect(createdCard, 'the new topic is listed').toBeVisible();
-    await expect(
-      createdCard.locator('[data-slot="badge"]').first(),
-      'a new topic has no flashcards',
-    ).toHaveText(/^0\s+fisz/);
 
     const created = (await listTopics(page)).filter((topic) => topic.name === TOPIC);
     expect(created, 'exactly one „Matematyka” in the API').toHaveLength(1);

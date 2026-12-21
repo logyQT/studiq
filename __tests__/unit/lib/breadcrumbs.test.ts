@@ -45,7 +45,7 @@ describe('buildBreadcrumbs', () => {
 
   it('never renders the raw static URL segment', () => {
     expect(labels('/edu/questions')).toEqual(['Panel Nauczyciela', 'Pytania']);
-    expect(labels('/edu/topics')).toEqual(['Panel Nauczyciela', 'Tematy fiszek']);
+    expect(labels('/edu/topics')).toEqual(['Panel Nauczyciela', 'Tematy']);
     expect(labels('/edu/assignments')).toEqual(['Panel Nauczyciela', 'Kartkówki']);
     expect(labels('/edu/stats/data')).toEqual(['Panel Nauczyciela', 'Statystyki', 'Treści']);
   });

@@ -11,10 +11,10 @@ interface CardRowProps {
   /** What seeds the icon's gradient; defaults to `id`. */
   seed?: string;
   title: string;
-  /** The row's count, already translated by the card. */
-  count: ReactNode;
+  /** The row's count, already translated by the card; omitted when stats holds it. */
+  count?: ReactNode;
   glyph: CardGlyph;
-  /** Extra badges beside the count: state, groups, a read-only hint. */
+  /** Extra state badges: suspension, a read-only hint. */
   extras?: ReactNode;
   isSelecting: boolean;
   isSelected: boolean;
@@ -55,15 +55,19 @@ export function CardRow({
       </div>
       <div className="min-w-0 flex-1 space-y-0.5">
         <h3 className="text-[15px] font-bold tracking-tight text-foreground truncate">{title}</h3>
-        <div className="flex items-center gap-1.5 text-muted-foreground/80">
-          <Badge
-            variant="secondary"
-            className="bg-secondary/40 text-secondary-foreground hover:bg-secondary/40 border-transparent text-[11px] font-medium leading-none px-1.5 py-0.5 shadow-none"
-          >
-            {count}
-          </Badge>
-          {extras}
-        </div>
+        {(count || extras) && (
+          <div className="flex items-center gap-1.5 text-muted-foreground/80">
+            {count && (
+              <Badge
+                variant="secondary"
+                className="bg-secondary/40 text-secondary-foreground hover:bg-secondary/40 border-transparent text-[11px] font-medium leading-none px-1.5 py-0.5 shadow-none"
+              >
+                {count}
+              </Badge>
+            )}
+            {extras}
+          </div>
+        )}
       </div>
     </>
   );

@@ -20,9 +20,26 @@ async function createDeck(page: Page, cards = 3) {
 
 /** The cards of the deck that have a stored review. */
 async function reviewed(page: Page, deckId: string) {
-  const response = await page.request.get(`/api/v1/flashcards/practice/prepare?deckIds=${deckId}`);
-  const body = await json<{ data: Array<{ front: string; reviewState: unknown }> }>(response);
-  return body.data.filter((card) => card.reviewState).map((card) => card.front);
+  const cards: Array<{ front: string; reviewState: unknown }> = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const query = new URLSearchParams({ deckIds: deckId, limit: '100' });
+    if (cursor) query.set('cursor', cursor);
+    const response = await page.request.get(
+      `/api/v1/flashcards/practice/prepare?${query.toString()}`,
+    );
+    const body = await json<{
+      data: {
+        items: Array<{ front: string; reviewState: unknown }>;
+        nextCursor: string | null;
+        hasMore: boolean;
+      };
+    }>(response);
+    cards.push(...body.data.items);
+    if (!body.data.hasMore || body.data.nextCursor === null) break;
+    cursor = body.data.nextCursor;
+  }
+  return cards.filter((card) => card.reviewState).map((card) => card.front);
 }
 
 async function rate(page: Page, key: string) {

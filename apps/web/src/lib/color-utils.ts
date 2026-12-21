@@ -150,3 +150,81 @@ export function getGradientHex(id: string): { from: string; to: string } {
 export function getTopicColorHex(name: string): string {
   return getGradientHex(name).from;
 }
+
+const INK_HEX = '#0C101A';
+const PAPER_HEX = '#FAF5EB';
+const MIN_CONTRAST = 4.5;
+const DARKEN_FACTOR = 90 / 100;
+const MAX_DARKEN_STEPS = 0x8;
+
+function relativeLuminance(hex: string): number {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+  const linear = channels.map((channel) => {
+    const scaled = channel / 255;
+    return scaled < 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+}
+
+function contrastRatio(first: number, second: number): number {
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function scaleHex(hex: string, factor: number): string {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) =>
+    Math.round(channel * factor),
+  );
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * A stable, opaque avatar fill for a group or other hashed entity, with the
+ * higher-contrast text colour of ink or paper. Reuses the gradient hash palette
+ * so a group keeps the same colour on every surface.
+ */
+export function getAvatarColors(seed: string): { backgroundColor: string; color: string } {
+  const { from, to } = getGradientHex(seed);
+  const inkLuminance = relativeLuminance(INK_HEX);
+  const paperLuminance = relativeLuminance(PAPER_HEX);
+  const candidates = [
+    {
+      backgroundColor: to,
+      color: INK_HEX,
+      contrast: contrastRatio(relativeLuminance(to), inkLuminance),
+    },
+    {
+      backgroundColor: to,
+      color: PAPER_HEX,
+      contrast: contrastRatio(relativeLuminance(to), paperLuminance),
+    },
+    {
+      backgroundColor: from,
+      color: INK_HEX,
+      contrast: contrastRatio(relativeLuminance(from), inkLuminance),
+    },
+    {
+      backgroundColor: from,
+      color: PAPER_HEX,
+      contrast: contrastRatio(relativeLuminance(from), paperLuminance),
+    },
+  ];
+  const [best] = candidates.toSorted((a, b) => b.contrast - a.contrast);
+  if (best!.contrast < MIN_CONTRAST) {
+    // Mid-tone palette entries can sit just below 4.5:1 with both ink and paper;
+    // darken the opaque fill until paper text clears the threshold, bounded so a
+    // bad colour cannot loop forever.
+    let backgroundColor = best!.backgroundColor;
+    let attemptsLeft = MAX_DARKEN_STEPS;
+    while (contrastRatio(relativeLuminance(backgroundColor), paperLuminance) < MIN_CONTRAST) {
+      if (attemptsLeft === 0) break;
+      backgroundColor = scaleHex(backgroundColor, DARKEN_FACTOR);
+      attemptsLeft--;
+    }
+    return { backgroundColor, color: PAPER_HEX };
+  }
+  return { backgroundColor: best!.backgroundColor, color: best!.color };
+}

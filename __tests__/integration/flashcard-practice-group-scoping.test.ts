@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
@@ -12,6 +14,7 @@ import {
   cleanupFlashcardReviewState,
   cleanupFlashcards,
   cleanupOrganizationDeep,
+  mockSignedInUser,
   mockUser,
 } from '#test/integration/helpers';
 import { createNextRequest, requiredAt } from '#test/integration/test-utils';
@@ -26,6 +29,23 @@ import { GET as getStateBreakdown } from '@/app/(backend)/api/v1/flashcards/prac
 import { POST as createFlashcardPost } from '@/app/(backend)/api/v1/flashcards/route';
 
 const suiteId = crypto.randomUUID().slice(0, 8);
+const PREPARE_MIGRATION =
+  'supabase/migrations/20261219220000_practice_read_scope_and_cards_page.sql';
+
+function requireLocalDatabaseUrl(): string {
+  const raw = process.env.SUPABASE_DB_URL;
+  if (!raw) {
+    throw new Error(
+      'flashcard-practice-group-scoping needs SUPABASE_DB_URL pointing at this checkout’s local ' +
+        'Supabase. Run the suite through `bun run env:run -- bun run test:integration`.',
+    );
+  }
+  const { hostname } = new URL(raw);
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
+    throw new Error('flashcard-practice-group-scoping must run against the local stack');
+  }
+  return raw;
+}
 
 /** Payload of a created deck/card (`{ success, data }`) — only `data.id` is read. */
 interface CreatedBody {
@@ -33,9 +53,14 @@ interface CreatedBody {
   data: { id: string };
 }
 
-/** `/practice/new` and `/practice/prepare` payloads: the card list itself. */
+/** `/practice/new` payload: the card list itself. */
 interface CardListBody {
   data: Array<{ id: string }>;
+}
+
+/** `/practice/prepare` payload: one paged card envelope (#1865). */
+interface PracticePageBody {
+  data: { items: Array<{ id: string }>; nextCursor: string | null; hasMore: boolean };
 }
 
 /** `/practice/settings` payload — the field read below. */
@@ -84,6 +109,15 @@ describe(`Flashcard Practice Group Scoping`, () => {
   let outsiderFlashcardId!: string;
 
   beforeAll(async () => {
+    const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      // Install the shipped helper and RPC bodies from the migration file so a
+      // mutation to the migration reaches the database this suite reads.
+      await sql.unsafe(readFileSync(PREPARE_MIGRATION, 'utf8'));
+    } finally {
+      await sql.end();
+    }
+
     // A distinct org name (not the "seed-org-" prefix `before()` uses by
     // default) so questions.test.ts's cleanupOrganizationByName('seed-org-')
     // can't race-delete this org out from under another concurrently running suite.
@@ -607,7 +641,7 @@ describe(`Flashcard Practice Group Scoping`, () => {
   });
 
   it('prepare: the group deck is only served to its group member', async () => {
-    mockUser(studentInGroupA);
+    await mockSignedInUser(studentInGroupA);
     const resA = await getPrepare(
       createNextRequest(
         `http://localhost/api/v1/flashcards/practice/prepare?deckIds=${deckId}`,
@@ -615,11 +649,13 @@ describe(`Flashcard Practice Group Scoping`, () => {
         { active_org_id: teacher.orgId! },
       ),
     );
-    const bodyA = await json<CardListBody>(resA);
+    const bodyA = await json<PracticePageBody>(resA);
     expect(resA.status).toBe(200);
-    expect(bodyA.data.map((c) => c.id)).toEqual([flashcardId]);
+    expect(bodyA.data.items.map((c) => c.id)).toEqual([flashcardId]);
+    expect(bodyA.data.hasMore).toBe(false);
+    expect(bodyA.data.nextCursor).toBeNull();
 
-    mockUser(studentInGroupB);
+    await mockSignedInUser(studentInGroupB);
     const resB = await getPrepare(
       createNextRequest(
         `http://localhost/api/v1/flashcards/practice/prepare?deckIds=${deckId}`,
@@ -627,8 +663,8 @@ describe(`Flashcard Practice Group Scoping`, () => {
         { active_org_id: teacher.orgId! },
       ),
     );
-    const bodyB = await json<CardListBody>(resB);
+    const bodyB = await json<PracticePageBody>(resB);
     expect(resB.status).toBe(200);
-    expect(bodyB.data).toEqual([]);
+    expect(bodyB.data.items).toEqual([]);
   });
 });

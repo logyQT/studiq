@@ -26,15 +26,14 @@ bun scripts/qa-tenant.ts STU-19 --fresh
   `tenantKey('qa/cases/STU-19.md', 'STU-19#<run>', 'qa-shared')` + `tenantId`,
   ten sam schemat co fixture'y e2e. Hasło startowe `Seed4Test!`.
 - Konto testowe to świeżo zaseedowany student tenanta; przed importem nie ma
-  żadnej talii, więc lista talii jest deterministyczna („0 talii”).
+  żadnej talii, więc lista talii jest deterministyczna (empty state, bez licznika).
 - Plik `fiszki_poprawne.csv` nie jest częścią repozytorium, więc spec buduje
   równoważny plik w pamięci (12 poprawnych wierszy: `front`, `back`, `topic`)
   i wgrywa go przez pole pliku samego dialogu.
 - Spec: `__tests__/qa/STU/STU-19.spec.ts`, `NEXT_LOCALE=pl` (dokument cytuje polskie
   napisy).
 - Uwagi o dryfie UI (spacer po współdzielonej aplikacji, 2026-10-29):
-  1. Przycisk na liście talii to „Importuj” (nie „Importuj CSV”); sam dialog ma
-     tytuł „Importuj CSV”. Spec klika etykietę, która jest w produkcie.
+  1. Import jest pozycją „Importuj” w menu akcji strony („Akcje kolekcji: Fiszki”), a nie przyciskiem na pasku; sam dialog ma tytuł „Importuj CSV”. Spec otwiera menu strony i pozycję „Importuj”.
   2. Krok 4 mówi „Wpisz nazwę talii (domyślnie «Zaimportowane Fiszki»)”, ale
      dialog nie ma pola nazwy — talia zawsze powstaje z domyślną nazwą
      „Zaimportowane Fiszki” (`imported_deck_default_name`). Oczekiwany rezultat
@@ -45,7 +44,7 @@ bun scripts/qa-tenant.ts STU-19 --fresh
 
 ## Steps
 
-1. Na liście talii wybierz „Importuj CSV”.
+1. Na liście talii otwórz menu strony „Akcje kolekcji: Fiszki” i wybierz „Importuj”.
 2. Przeciągnij plik lub kliknij „Upuść plik CSV tutaj…”.
 3. Zmapuj kolumny „Przód” (front), „Tył” (back), opcjonalnie „Temat” i „Talia”.
 4. Wpisz nazwę talii (domyślnie „Zaimportowane Fiszki”) i kliknij „Importuj N fiszek”.
@@ -54,4 +53,4 @@ bun scripts/qa-tenant.ts STU-19 --fresh
 
 - Podgląd: „Znaleziono N wierszy” i „Wyświetlanie X z N wierszy”.
 - Po imporcie „Import zakończony – Zaimportowano N z N fiszek”.
-- Utworzona talia zawiera wszystkie fiszki z poprawnym przodem/tyłem i tematami.
+- Utworzona talia zawiera wszystkie fiszki z poprawnym przodem/tyłem i tematami; liczba fiszek jest widoczna w widoku talii (karta listy nie ma licznika).
