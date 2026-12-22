@@ -27,9 +27,10 @@ import { t } from '#test/e2e/utils';
  *   never);
  * - a cached revisit paints no frame at all.
  *
- * The route is prefetched through `router.prefetch` before the press. Sidebar
- * links set `prefetch={false}` (#2048), so the test warms the destination
- * explicitly and keeps measuring the boundary frame instead of the network.
+ * The click waits for `networkidle` first: the instant frame comes from the RSC
+ * prefetch of the link, which Next issues only because the route now has a
+ * boundary. A click before that prefetch lands measures the server, not the
+ * frame.
  */
 
 /**
@@ -94,16 +95,13 @@ async function readProbe(page: Page): Promise<FrameProbe> {
 }
 
 /**
- * Warms one destination through the App Router, then waits for its RSC payload.
- * The sidebar links set `prefetch={false}` (#2048), so the test warms the route
- * explicitly; the frame assertion below still guards the route boundary.
+ * Waits for the RSC prefetch of the destination. Next issues it only because the
+ * route now has a `loading.tsx` boundary (`scheduler.js` bails on a dynamic
+ * route with no boundary in the tree), and the instant frame is the boundary it
+ * already delivered. The stamps are epoch-based (`timeOrigin + now`), so a
+ * driver that falls back to a document load still compares on one clock.
  */
-async function prefetchRoute(page: Page, pathname: string): Promise<void> {
-  await page.evaluate((path) => {
-    const next = (window as Window & { next?: { router?: { prefetch?: (href: string) => void } } })
-      .next;
-    next?.router?.prefetch?.(path);
-  }, pathname);
+async function waitForPrefetch(page: Page, pathname: string): Promise<void> {
   await expect
     .poll(
       () =>
@@ -116,7 +114,7 @@ async function prefetchRoute(page: Page, pathname: string): Promise<void> {
                 new URL(entry.name).searchParams.has('_rsc'),
             );
         }, pathname),
-      { message: `No RSC prefetch for ${pathname}`, timeout: 10_000 },
+      { message: `Next issued no RSC prefetch for ${pathname}`, timeout: 10_000 },
     )
     .toBe(true);
 }
@@ -201,7 +199,11 @@ async function openNavigation(
     await page.locator('[data-slot="sidebar-trigger"]').tap();
     await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeVisible();
   }
-  await prefetchRoute(page, path);
+  // The sheet's links mount with the sheet, so their prefetch starts now, and on
+  // the desktop sidebar it starts when the page settles: tapping before it lands
+  // measures the server response instead of the frame (215 ms on a cold sheet,
+  // 40 ms once the prefetch is in the router cache).
+  await waitForPrefetch(page, path);
   await page.waitForLoadState('networkidle');
 }
 
@@ -274,7 +276,7 @@ test.describe('content gate deadline at 1280px', () => {
     await loginAs('student');
     await page.goto('/app/topics');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
-    await prefetchRoute(page, '/app');
+    await waitForPrefetch(page, '/app');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="app-overview"]');
@@ -325,7 +327,7 @@ test.describe('content gate deadline at 1280px', () => {
     await loginDemoManager(page);
     await page.goto('/manage/groups');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
-    await prefetchRoute(page, '/manage/members');
+    await waitForPrefetch(page, '/manage/members');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="members-page"]');
