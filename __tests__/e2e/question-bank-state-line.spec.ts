@@ -39,6 +39,23 @@ for (const [device, width] of [
     await expect(page.getByText(whoEdits)).toBeHidden();
 
     const trigger = page.getByRole('button', { name: viewOnly });
+    const box = await trigger.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+
+    await trigger.hover();
+    await expect(page.getByRole('dialog', { name: viewOnly })).toContainText(whoEdits);
+    await page.mouse.move(0, 0);
+    await expect(page.getByText(whoEdits)).toBeHidden();
+
+    await trigger.focus();
+    await expect(page.getByText(whoEdits)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByText(whoEdits)).toBeHidden();
+
+    // The card is open from the hover before the click, so no open timer is left to fire after Escape.
+    await trigger.hover();
+    await expect(page.getByRole('dialog', { name: viewOnly })).toContainText(whoEdits);
     await trigger.click();
     await expect(page.getByRole('dialog', { name: viewOnly })).toContainText(whoEdits);
     await page.keyboard.press('Escape');
@@ -49,6 +66,19 @@ for (const [device, width] of [
     await expect(page.getByText(whoEdits)).toBeVisible();
   });
 }
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 800 } });
+
+  test('opens who can edit with a tap and closes it with a tap outside', async ({ page }) => {
+    await openBank(page, null);
+
+    await page.getByRole('button', { name: viewOnly }).tap();
+    await expect(page.getByRole('dialog', { name: viewOnly })).toContainText(whoEdits);
+    await page.getByRole('heading', { name: 'Bank A' }).tap();
+    await expect(page.getByText(whoEdits)).toBeHidden();
+  });
+});
 
 test('gives no date for a question held until it is released', async ({ page }) => {
   await openBank(page, null);
