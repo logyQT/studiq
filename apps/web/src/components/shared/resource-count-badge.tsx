@@ -4,19 +4,14 @@ import { Badge } from '@studiq/ui';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export type ResourceCountBadgeSize = 'row' | 'card';
-
 interface ResourceCountBadgeProps {
   /** The translated count line, for example “3 flashcards”. */
   children: ReactNode;
   /** `row` is the compact mobile row; `card` is the desktop card footer. */
-  size?: ResourceCountBadgeSize;
+  size?: 'row' | 'card';
 }
 
-/**
- * The resource count on a collection card. Decks, topics, question banks and
- * quizzes show the same badge in the mobile row and the desktop footer.
- */
+/** The resource count badge shared by the mobile card row and the desktop footer. */
 export function ResourceCountBadge({ children, size = 'card' }: ResourceCountBadgeProps) {
   return (
     <Badge

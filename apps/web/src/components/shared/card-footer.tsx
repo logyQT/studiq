@@ -20,12 +20,7 @@ interface CardFooterProps {
   };
 }
 
-/**
- * The desktop card footer: optional metadata (shared-group avatars or the quiz
- * update date) above the count and open control. Decks, topics, banks and
- * quizzes share it so the count stays on the action row of every collection
- * card.
- */
+/** The shared desktop card footer: optional meta above the count and open control. */
 export function CardFooter({ count, meta, action, open }: CardFooterProps) {
   return (
     <div className="mt-auto space-y-2 pt-1">
