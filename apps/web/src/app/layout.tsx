@@ -1,20 +1,22 @@
 import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { cookies } from 'next/headers';
-import { NextIntlClientProvider } from 'next-intl';
-import { getLocale, getMessages, getTranslations } from 'next-intl/server';
+import { getLocale, getTranslations } from 'next-intl/server';
 import { StagingBanner } from '@/components/layout/StagingBanner';
 import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
 import { AppToaster } from '@/components/providers/AppToaster';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandingProvider } from '@/components/providers/BrandingProvider';
+import { IntlMessagesProvider } from '@/components/providers/IntlMessagesProvider';
 import { PagePerformance } from '@/components/providers/PagePerformance';
 import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
 import { readActiveBranding, readRequestSurface } from '@/lib/branding-server';
+import { loadMessages } from '@/i18n/load-messages';
 import { INSTALLED_LAUNCH_REDIRECT } from '@/lib/installed-app';
+import { resolveLocale } from '@/lib/locale';
 import { buildThemeInitScript } from '@/lib/theme';
 
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
@@ -134,8 +136,8 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const locale = await getLocale();
-  const messages = await getMessages();
+  const locale = resolveLocale(await getLocale());
+  const messages = await loadMessages(locale);
   const staging = isStagingEnv();
   const stagingBannerDismissed = staging && (await cookies()).has(STAGING_BANNER_COOKIE);
   const surface = await readRequestSurface();
@@ -185,7 +187,7 @@ export default async function RootLayout({
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
         {staging && <StagingBanner initiallyDismissed={stagingBannerDismissed} />}
-        <NextIntlClientProvider messages={messages}>
+        <IntlMessagesProvider locale={locale} messages={messages}>
           <QueryProvider>
             <AuthProvider>
               <BrandingProvider initial={surface === 'app' ? branding : null}>
@@ -199,7 +201,7 @@ export default async function RootLayout({
               </BrandingProvider>
             </AuthProvider>
           </QueryProvider>
-        </NextIntlClientProvider>
+        </IntlMessagesProvider>
         {/*
           Vercel serves the performance script at `/_vercel/speed-insights/*`
           and nowhere else, so a local production build would request a 404 on
