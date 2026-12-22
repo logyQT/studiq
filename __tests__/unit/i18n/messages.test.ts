@@ -331,11 +331,6 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       for (const key of [
         'search_placeholder',
         'owner_mine',
-        'sort_newest',
-        'sort_recent',
-        'sort_oldest',
-        'sort_name_asc',
-        'sort_name_desc',
         'no_results_subject',
         'delete_title',
         'delete_desc',
@@ -344,6 +339,28 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       ]) {
         expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
         expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
+      }
+    }
+  });
+
+  it('keeps the shared content sort copy in Common only', () => {
+    const keys = ['sort_newest', 'sort_recent', 'sort_oldest', 'sort_name_asc', 'sort_name_desc'];
+
+    for (const localeMessages of Object.values(locales)) {
+      const common = localeMessages.Common as Record<string, string>;
+      for (const key of keys) {
+        expect(common[key], `Common.${key}`).toBeTypeOf('string');
+        expect(common[key], `Common.${key}`).not.toHaveLength(0);
+      }
+
+      for (const [namespace, group] of Object.entries(localeMessages)) {
+        if (namespace === 'Common') continue;
+        for (const key of keys) {
+          expect(
+            Object.prototype.hasOwnProperty.call(group, key),
+            `${namespace}.${key} overrides Common.${key}`,
+          ).toBe(false);
+        }
       }
     }
   });
