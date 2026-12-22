@@ -39,14 +39,37 @@ describe('demo-scale CLI', () => {
   });
 
   it.each([
-    ['--dry-run', '--copies', '--copies needs a value'],
-    ['--dry-run', '--copies=', '--copies needs a value'],
-    ['--dry-run', '--copies', '--json', '--copies needs a value'],
-    ['--dry-run', '--locale', '--locale needs a value'],
-    ['--dry-run', '--locale=', '--locale needs a value'],
-    ['--dry-run', '--locale', '--json', '--locale needs a value'],
-  ])('rejects a missing option value: %s', (...args) => {
-    const expected = args.pop();
+    {
+      name: '--copies at the end of argv',
+      args: ['--dry-run', '--copies'],
+      expected: '--copies needs a value',
+    },
+    {
+      name: '--copies with an empty inline value',
+      args: ['--dry-run', '--copies='],
+      expected: '--copies needs a value',
+    },
+    {
+      name: '--copies before another flag',
+      args: ['--dry-run', '--copies', '--json'],
+      expected: '--copies needs a value',
+    },
+    {
+      name: '--locale at the end of argv',
+      args: ['--dry-run', '--locale'],
+      expected: '--locale needs a value',
+    },
+    {
+      name: '--locale with an empty inline value',
+      args: ['--dry-run', '--locale='],
+      expected: '--locale needs a value',
+    },
+    {
+      name: '--locale before another flag',
+      args: ['--dry-run', '--locale', '--json'],
+      expected: '--locale needs a value',
+    },
+  ])('rejects a missing option value: $name', ({ args, expected }) => {
     const result = run(...args);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('usage: bun scripts/demo-scale.ts');
