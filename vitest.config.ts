@@ -72,6 +72,14 @@ export function createVitestConfig(mode: string): UserConfig {
           replacement: path.resolve(__dirname, './packages/authz/src/index.ts'),
         },
         {
+          find: /^@studiq\/palette\/(.*)/,
+          replacement: path.resolve(__dirname, './packages/palette/src/$1'),
+        },
+        {
+          find: '@studiq/palette',
+          replacement: path.resolve(__dirname, './packages/palette/src/index.ts'),
+        },
+        {
           find: /^@studiq\/ui\/(.*)/,
           replacement: path.resolve(__dirname, './packages/ui/src/$1'),
         },

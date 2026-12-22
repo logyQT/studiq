@@ -166,8 +166,11 @@ fill on cobalt has no `paper` between them, which is the rule two paragraphs up.
 ### The paper surface
 
 The shell is paper: `--background` under one lighting ramp, the grain and a dither, painted by
-`bg-paper-grain` on `MarketingShell`, `MainLayout` and the product shell (`DashboardLayout`,
-which `/app`, `/edu` and `/manage` render inside). The ramp is one `to bottom right` linear
+`bg-paper-grain` on public `MarketingShell`, `MainLayout` and the auth shells. The product
+shell (`AppShell`, which `/app`, `/edu` and `/manage` render inside) uses `bg-app-surface`:
+the same grain/dither, with its ramp from `--app-surface-ramp` so the product background
+can follow an organization's brand without changing public pages. The public ramp is one
+`to bottom right` linear
 gradient — light at the top-left corner, the paper's own tone between 28% and 72%, warm shade at
 the bottom-right — with both ends eased over 14 and 22 stops. Two overlapping pools used to carry
 this, and each pool landed on a wall: the light died at its 68% stop with a slope of 0.10 levels
@@ -501,9 +504,11 @@ Everything lands in `apps/web/src/app/globals.css` (`:root`, `.dark`, `@theme in
 | `--signal-foreground`          | `0.175 0.022 264`           | `0.175 0.022 264`           |
 | `--cobalt-hover`               | `0.560 0.200 264`           | `0.620 0.170 264`           |
 
-`--radius` is **not** in this table on purpose (§Shape). `--brand-accent` keeps pointing at
-`--primary` and follows cobalt automatically; `--brand-accent-soft` mixes into `--accent`,
-which is now a warm neutral, so org branding stays coherent.
+`--radius` is **not** in this table on purpose (§Shape). Public pages always keep the
+values above. Org branding derives a complete light and dark palette from up to three seed
+colours and overrides these tokens only under
+`:root[data-route-surface="app"][data-brand-org]`; unbranded app surfaces also keep the
+values above. The generator lives in `packages/palette` and the rules are in `SPEC.md`.
 
 Additions to `@theme inline` (none of these exist today, so `bg-signal` silently does
 nothing until they are declared):

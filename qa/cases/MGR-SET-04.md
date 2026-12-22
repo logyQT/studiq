@@ -12,7 +12,7 @@
 `branding` is the Campus tier, so „Kolor marki” is not rendered on this Hub tenant. The case
 checks the locked state: the lock card replaces the colour field, a `PUT` with `brandColor`
 returns **403 FORBIDDEN**, and a colour seeded on the row (the state a Campus org would have
-left) is not painted into `--brand-accent`.
+left) is not painted into the org palette (`data-brand-org` / `#brand-palette`).
 
 ## Prerequisite (verbatim)
 
@@ -25,7 +25,12 @@ Plan z brandingiem.
 
 ## Expected result
 
-- Toast „Kolor zaktualizowany”; wartość hex wyświetlona obok pola; po odświeżeniu zachowana (synchronizacja stanu z danymi organizacji).
+- Stan zgodny z poprawką: na planie Hub (bez `branding`) `/manage/settings` pokazuje kartę
+  blokady „Własny branding”, bez pola „Kolor marki” i bez palety organizacji w dokumencie;
+  `PUT` z `brandColor` zwraca 403 `FORBIDDEN`, a zapisany wcześniej `brand_color` zostaje
+  bez zmian i nie jest malowany.
+- Historyczny przebieg sprzed #1493 (plan z brandingiem, obecnie Campus): toast
+  „Kolor zaktualizowany”, wartość hex obok pola i zachowanie po odświeżeniu.
 
 ## Seed (QA-suite tenant)
 

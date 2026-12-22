@@ -49,7 +49,7 @@ export function DevQuickLogin() {
   }
 
   return (
-    <Card className="w-56 shadow-lg border-sidebar-border bg-sidebar">
+    <Card className="w-56 shadow-lg border-border bg-card">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm text-muted-foreground font-normal">Dev Quick Login</CardTitle>
       </CardHeader>

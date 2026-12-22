@@ -93,8 +93,8 @@ export function OrgSwitcher() {
   } = useOrgs();
   const router = useRouter();
   const { isMobile, openMobile, setOpenMobile } = useSidebar();
-  // Feature-gated inside the hook: null unless the org's plan entitles it,
-  // so a stale logo_url never shows for a plan that lost branding (issue #108).
+  // The palette URL and accent exist in the first HTML; the active-org trigger
+  // paints the server logo while the client membership query settles.
   const { logoUrl } = useBranding();
 
   // A switch that stays in the area it was made from — a student to the personal
@@ -126,7 +126,18 @@ export function OrgSwitcher() {
       <SidebarMenu>
         <SidebarMenuItem>
           <SidebarMenuButton size="lg" disabled>
-            <Skeleton className="size-8 rounded-lg shrink-0" />
+            {logoUrl ? (
+              <Image
+                src={logoUrl}
+                alt=""
+                width={32}
+                height={32}
+                className="size-8 shrink-0 rounded-md border object-contain"
+                unoptimized
+              />
+            ) : (
+              <Skeleton className="size-8 rounded-lg shrink-0" />
+            )}
             <div className="flex flex-col gap-1.5 leading-none group-data-[collapsible=icon]:hidden flex-1">
               <Skeleton className="h-4 w-28" />
               <Skeleton className="h-3 w-20" />
