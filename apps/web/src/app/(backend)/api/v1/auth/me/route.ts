@@ -1,9 +1,10 @@
+import { type AccountType, isAccountType } from '@studiq/authz';
 import { withPublicTracing } from '@studiq/server/lib/with-public-tracing';
 import { createServerClient } from '@supabase/ssr';
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
 import { type NextRequest, NextResponse } from 'next/server';
 import { readClaimedAccountType } from '@/lib/auth-claim';
-import { isRecord } from '@/lib/unknown-value';
+import { isRecord, readStringField } from '@/lib/unknown-value';
 
 const ANONYMOUS = { user: null, session: null, claimedAccountType: null };
 
@@ -13,14 +14,43 @@ const ANONYMOUS = { user: null, session: null, claimedAccountType: null };
  *
  * `getClaims()` checks the signature locally against the cached JWKS for an
  * asymmetric key, so a valid session costs no `/auth/v1/user` round trip. A
- * failed read is no proof of the caller: the route answers the anonymous
- * envelope with `200`, never a 500, so the shell can repair by refreshing.
+ * failed read is no proof of the caller: the route answers the repair envelope
+ * with `200`, never a 500, so the shell can repair by refreshing.
  */
-async function readVerifiedClaims(supabase: SupabaseClient, accessToken: string): Promise<unknown> {
+async function readVerifiedClaims(
+  supabase: SupabaseClient,
+  accessToken: string,
+): Promise<Record<string, unknown> | null> {
   try {
     const { data, error } = await supabase.auth.getClaims(accessToken);
     if (error) return null;
-    return data?.claims ?? null;
+    const claims: unknown = data?.claims;
+    return isRecord(claims) ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fresh row persona from `profiles.account_type`.
+ *
+ * The caller-scoped client reads its own row under the "Own or same-org profile
+ * read" policy, so this costs no `/auth/v1/user` round trip. A failed or
+ * missing read leaves the verified claim persona in place.
+ */
+async function readRowAccountType(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<AccountType | null> {
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('account_type')
+      .eq('id', userId)
+      .maybeSingle();
+    if (error) return null;
+    const accountType = readStringField(data, 'account_type');
+    return isAccountType(accountType) ? accountType : null;
   } catch {
     return null;
   }
@@ -45,34 +75,36 @@ function readStoredUser(session: Session): User | null {
 /**
  * The user fields the app reads, bound to the verified token claims.
  *
- * The `id` and persona (`app_metadata.account_type`) come from the verified
- * token; the stored session user supplies the display-only extras. A stored
- * user that names a different subject is refused, so a stale or forged cookie
- * never turns into another caller's identity.
+ * Identity and persona come from the verified token and the fresh profile row;
+ * the stored session user supplies display-only extras when its subject matches
+ * the verified `sub`. A stored user that names another subject is ignored, so a
+ * stale or forged cookie never turns into another caller's identity.
  */
-function verifiedUser(claims: unknown, stored: User | null): User | null {
-  if (!isRecord(claims)) return null;
+function verifiedUser(
+  claims: Record<string, unknown>,
+  stored: User | null,
+  rowAccountType: AccountType | null,
+): User | null {
   const id = claims.sub;
   if (typeof id !== 'string' || id.length === 0) return null;
-  if (stored && stored.id !== id) return null;
 
-  const appMetadata = isRecord(claims.app_metadata)
-    ? claims.app_metadata
-    : (stored?.app_metadata ?? {});
-  const userMetadata =
-    stored?.user_metadata ?? (isRecord(claims.user_metadata) ? claims.user_metadata : {});
+  const storedMatch = stored?.id === id ? stored : null;
+  const claimAppMetadata = isRecord(claims.app_metadata) ? claims.app_metadata : {};
+  const appMetadata = rowAccountType
+    ? { ...claimAppMetadata, account_type: rowAccountType }
+    : claimAppMetadata;
+  const userMetadata = isRecord(claims.user_metadata) ? claims.user_metadata : {};
   return {
-    ...(stored ?? {}),
+    ...(storedMatch ?? {}),
     id,
-    aud: typeof claims.aud === 'string' ? claims.aud : (stored?.aud ?? ''),
-    role: typeof claims.role === 'string' ? claims.role : stored?.role,
-    email: typeof claims.email === 'string' ? claims.email : stored?.email,
-    phone: typeof claims.phone === 'string' ? claims.phone : stored?.phone,
+    aud: typeof claims.aud === 'string' ? claims.aud : '',
+    role: typeof claims.role === 'string' ? claims.role : '',
+    email: typeof claims.email === 'string' ? claims.email : undefined,
+    phone: typeof claims.phone === 'string' ? claims.phone : undefined,
     app_metadata: appMetadata,
     user_metadata: userMetadata,
-    is_anonymous:
-      typeof claims.is_anonymous === 'boolean' ? claims.is_anonymous : stored?.is_anonymous,
-    created_at: stored?.created_at ?? '',
+    is_anonymous: typeof claims.is_anonymous === 'boolean' ? claims.is_anonymous : false,
+    created_at: storedMatch?.created_at ?? '',
   };
 }
 
@@ -111,16 +143,28 @@ export async function GET(req: NextRequest) {
 
     const stored = readStoredUser(session);
     const claims = await readVerifiedClaims(supabase, session.access_token);
-    const user = verifiedUser(claims, stored);
+    const subject = claims && typeof claims.sub === 'string' ? claims.sub : null;
+    if (!claims || !subject) {
+      return NextResponse.json({
+        success: true,
+        data: { user: stored, session, claimedAccountType: null },
+      });
+    }
+
+    const rowAccountType = await readRowAccountType(supabase, subject);
+    const user = verifiedUser(claims, stored, rowAccountType);
     if (!user) {
-      return NextResponse.json({ success: true, data: ANONYMOUS });
+      return NextResponse.json({
+        success: true,
+        data: { user: stored, session, claimedAccountType: null },
+      });
     }
 
     return NextResponse.json({
       success: true,
       data: {
         user,
-        session: { ...session, user },
+        session,
         claimedAccountType: readClaimedAccountType(claims),
       },
     });

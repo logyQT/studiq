@@ -1767,6 +1767,28 @@ describe('QuizAttemptService', () => {
       expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
     });
 
+    it('returns the question-read failure before an answers read rejection', async () => {
+      const rejecting = qb(null);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a rejecting thenable answers the stored-answers query
+      rejecting.then = ((
+        onFulfilled?: (value: QueryResult) => unknown,
+        onRejected?: (reason: unknown) => unknown,
+      ) =>
+        Promise.reject(new Error('answers read failed')).then(
+          onFulfilled,
+          onRejected,
+        )) as QueryChain['then'];
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(qb(null, { code: '23505', message: 'duplicate' }));
+      mock.from.mockReturnValueOnce(rejecting);
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result).toEqual({ success: false, error: 'CONFLICT' });
+    });
+
     it('starts the practice question and stored-answer reads concurrently', async () => {
       const tracker: ConcurrencyTracker = { active: 0, max: 0 };
       mock.from.mockReturnValueOnce(

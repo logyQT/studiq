@@ -489,7 +489,8 @@ export class QuizAttemptService {
 
     // The attempt's own questions and stored answers are independent reads after the attempt
     // row: an assignment reads its frozen snapshot, a practice attempt the live item plus the
-    // served ids from the same query. Both start before either is awaited.
+    // served ids from the same query. Both start before either is awaited; settled results keep
+    // a question-read failure ahead of an answers error.
     const practiceRead = attempt.assignment_id
       ? null
       : readPracticeAttemptQuestions(supabase, attemptId);
@@ -500,7 +501,14 @@ export class QuizAttemptService {
       );
     };
     const readAnswers = () => readStudentAnswers(supabase, attemptId);
-    const [questionRead, answerRead] = await Promise.all([readQuestions(), readAnswers()]);
+    const [questionOutcome, answerOutcome] = await Promise.allSettled([
+      readQuestions(),
+      readAnswers(),
+    ]);
+    const questionRead =
+      questionOutcome.status === 'fulfilled' ? questionOutcome.value : failure('INTERNAL_SERVER');
+    const answerRead =
+      answerOutcome.status === 'fulfilled' ? answerOutcome.value : failure('INTERNAL_SERVER');
     if (isFailure(questionRead)) return questionRead;
     if (isFailure(answerRead)) return answerRead;
     const questionRows = questionRead.data;
