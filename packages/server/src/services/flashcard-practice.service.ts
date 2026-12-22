@@ -1,9 +1,14 @@
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
-import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
+import {
+  accessibleFilter,
+  buildQueryFilter,
+  Permission,
+  type QueryFilter,
+} from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
-import { pickDefined } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, pickDefined } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -12,19 +17,28 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { flashcardService } from '@studiq/server/services/flashcard.service';
 import {
   type BatchPracticeInput,
-  type BatchPracticeResultItem,
+  type CardStatsPage,
+  CardStatsPageSchema,
   type CardStatsItem,
   type CompleteSessionInput,
   DueBreakdownSchema,
   type DueBreakdownResponse,
   DueFlashcardItemsSchema,
   type DueFlashcardItem,
+  FlashcardPracticeAggregateSchema,
+  type FlashcardPracticeAggregate,
   type PracticeMode,
-  type PracticeSummary,
+  PracticeCardsPageSchema,
+  type PracticeCardsPage,
+  PracticeStatsSummarySchema,
+  type PracticeStatsSummary,
+  ReviewLoadCountsSchema,
+  type ReviewLoadCount,
+  SavePracticeBatchSchema,
   type StateBreakdown,
   StateBreakdownSchema,
 } from '@studiq/server/models/flashcard-practice.model';
-import type { IntervalUnit, Rating } from '@studiq/server/models/flashcard-spaced-repetition.model';
+import type { Rating } from '@studiq/server/models/flashcard-spaced-repetition.model';
 import {
   flashcardSpacedRepetitionService,
   LEECH_REST_DAYS,
@@ -32,7 +46,7 @@ import {
 } from '@studiq/server/services/flashcard-spaced-repetition.service';
 import type { UpdateStudySettingsInput } from '@studiq/server/models/study-settings.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isRecord, readColumn } from '@studiq/server/lib/record';
+import { readColumn } from '@studiq/server/lib/record';
 import { z } from '@studiq/server/lib/zod';
 import type { Database, Json } from '../types/database';
 
@@ -42,17 +56,6 @@ function toRating(value: number): Rating {
   if (value < 3) return 2;
   if (value < 4) return 3;
   return 4;
-}
-
-/** Narrow the free-form `interval_unit` `text` column to the SRS unit union. */
-function isIntervalUnit(value: unknown): value is IntervalUnit {
-  return value === 'minutes' || value === 'days';
-}
-
-/** The name of a to-one (or, defensively, to-many) `topics` embed. */
-function topicName(topic: unknown): string | undefined {
-  const first: unknown = Array.isArray(topic) ? topic[0] : topic;
-  return isRecord(first) && typeof first.name === 'string' ? first.name : undefined;
 }
 
 /** Sort text of a column value: scalars stringify, anything else sorts as empty. */
@@ -110,6 +113,7 @@ type StudySettingsRow = {
 
 /** The columns of `flashcard_review_state` this service reads. */
 type ReviewStateRow = {
+  flashcard_id?: string;
   /** Free-form `text` column; narrowed to `LearningState` at the SRS boundary. */
   learning_state: string;
   learning_step: number;
@@ -120,19 +124,271 @@ type ReviewStateRow = {
   is_leech: boolean;
   leech_stage: number;
   leech_rest_until: string | null;
+  next_review_at: string;
+};
+
+/** Defaults for a card with no review state yet; the planner reads them as a virtual row. */
+const EMPTY_REVIEW_STATE: ReviewStateRow = {
+  learning_state: 'new',
+  learning_step: 0,
+  easiness_factor: 2.5,
+  interval_days: 0,
+  repetitions: 0,
+  sm2_lapse_count: 0,
+  is_leech: false,
+  leech_stage: 0,
+  leech_rest_until: null,
+  next_review_at: '',
+};
+
+/** The pure SM-2/leech plan one rating produces from the current state. */
+export interface ReviewStatePlan {
+  easinessFactor: number;
+  intervalDays: number;
+  intervalUnit: string;
+  repetitions: number;
+  nextReviewAt: Date;
+  lastReviewedAt: string;
+  lastQuality: number;
+  learningState: string;
+  learningStep: number;
+  lapseCount: number;
+  isLeech: boolean;
+  leechStage: number;
+  leechRestUntil: string | null;
+  suspend: boolean;
+  isNew: boolean;
+  fuzzRangeDays: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Offset rounding shared by the SQL RPC and the in-memory batch count map. */
+function roundedDayOffset(target: Date, base: Date): number {
+  return Math.floor((target.getTime() - base.getTime()) / DAY_MS + 0.5);
+}
+
+/**
+ * Pure SM-2/leech planner (`log` and `batch` both use it): computes the exact
+ * schedule write from the existing row, settings, rating and current time.
+ * Load balancing chooses the final `nextReviewAt` afterwards.
+ */
+export function planReviewState(input: {
+  existing: ReviewStateRow | null;
+  settings: Pick<StudySettingsRow, 'learning_steps' | 'leech_threshold'>;
+  rating: Rating;
+  now: Date;
+}): ReviewStatePlan {
+  const { existing, settings, rating, now } = input;
+  const state = existing ? existing : EMPTY_REVIEW_STATE;
+
+  const result = flashcardSpacedRepetitionService.calculateNextReview({
+    learningState: toLearningState(state.learning_state),
+    currentStep: state.learning_step,
+    learningSteps: settings.learning_steps,
+    rating,
+    easinessFactor: state.easiness_factor,
+    interval: state.interval_days,
+    repetitions: state.repetitions,
+    lapseCount: state.sm2_lapse_count,
+    leechThreshold: settings.leech_threshold,
+  });
+
+  const quality = flashcardSpacedRepetitionService.mapToQuality(rating);
+
+  // Only a *new* lapse at or past the threshold advances the ladder. A correct
+  // review must leave both the stage and the rest untouched, and a rescheduled
+  // review of an already-leeched card must not advance it again (#1063).
+  const existingStage = state.leech_stage;
+  const lapseIncreased = result.lapseCount > state.sm2_lapse_count;
+  const advanced = lapseIncreased && result.lapseCount >= settings.leech_threshold;
+  const leechStage = advanced ? Math.min(existingStage + 1, 3) : existingStage;
+
+  let leechRestUntil: string | null = state.leech_rest_until;
+  if (advanced) {
+    if (leechStage === 1) leechRestUntil = addDays(now, LEECH_REST_DAYS[0]).toISOString();
+    else if (leechStage === 2) leechRestUntil = addDays(now, LEECH_REST_DAYS[1]).toISOString();
+    // Stage 3 is an indefinite suspension: no rest date, the exclusion row does the work.
+    else leechRestUntil = null;
+  }
+
+  const fuzzRangeDays =
+    result.learningState === 'review'
+      ? flashcardSpacedRepetitionService.getFuzzRangeDays(result.newInterval)
+      : 0;
+
+  return {
+    easinessFactor: result.newEasinessFactor,
+    intervalDays: result.newInterval,
+    intervalUnit: result.intervalUnit,
+    repetitions: result.newRepetitions,
+    nextReviewAt: result.nextReviewAt,
+    lastReviewedAt: now.toISOString(),
+    lastQuality: quality,
+    learningState: result.learningState,
+    learningStep: result.learningStep,
+    lapseCount: result.lapseCount,
+    isLeech: result.isLeech,
+    leechStage,
+    leechRestUntil,
+    suspend: advanced && leechStage === 3,
+    isNew: existing === null,
+    fuzzRangeDays,
+  };
+}
+
+/** Picks the least-loaded offset in `-fuzz..fuzz`, ties broken toward the base date. */
+export function chooseLoadBalancedOffset(
+  countsByOffset: ReadonlyMap<number, number>,
+  fuzzRangeDays: number,
+): number {
+  let bestOffset = 0;
+  const initialCount = countsByOffset.get(0);
+  let bestCount = initialCount === undefined ? 0 : initialCount;
+  let bestAbs = 0;
+  for (let offset = -fuzzRangeDays; offset <= fuzzRangeDays; offset++) {
+    const rawCount = countsByOffset.get(offset);
+    const count = rawCount === undefined ? 0 : rawCount;
+    const abs = Math.abs(offset);
+    if (count < bestCount || (count === bestCount && abs < bestAbs)) {
+      bestCount = count;
+      bestOffset = offset;
+      bestAbs = abs;
+    }
+  }
+  return bestOffset;
+}
+
+/** Offset counts for one base date, keyed by the base instant (ms). */
+type LoadCountMap = Map<number, Map<number, number>>;
+
+function toLoadCountMap(rows: readonly ReviewLoadCount[]): LoadCountMap {
+  const map: LoadCountMap = new Map();
+  for (const row of rows) {
+    const baseMs = new Date(row.base).getTime();
+    if (!Number.isFinite(baseMs)) continue;
+    let offsets = map.get(baseMs);
+    if (!offsets) {
+      offsets = new Map();
+      map.set(baseMs, offsets);
+    }
+    offsets.set(row.offset, row.count);
+  }
+  return map;
+}
+
+function planToReviewStateRow(plan: ReviewStatePlan): ReviewStateRow {
+  return {
+    learning_state: plan.learningState,
+    learning_step: plan.learningStep,
+    easiness_factor: plan.easinessFactor,
+    interval_days: plan.intervalDays,
+    repetitions: plan.repetitions,
+    sm2_lapse_count: plan.lapseCount,
+    is_leech: plan.isLeech,
+    leech_stage: plan.leechStage,
+    leech_rest_until: plan.leechRestUntil,
+    next_review_at: plan.nextReviewAt.toISOString(),
+  };
+}
+
+/** The schedule column values a planned rating writes; `log` and `batch` share them. */
+function reviewStateFields(plan: ReviewStatePlan, nextReviewAt: string) {
+  return {
+    easiness_factor: plan.easinessFactor,
+    interval_days: plan.intervalDays,
+    interval_unit: plan.intervalUnit,
+    repetitions: plan.repetitions,
+    next_review_at: nextReviewAt,
+    last_reviewed_at: plan.lastReviewedAt,
+    last_quality: plan.lastQuality,
+    learning_state: plan.learningState,
+    learning_step: plan.learningStep,
+    sm2_lapse_count: plan.lapseCount,
+    is_leech: plan.isLeech,
+    leech_stage: plan.leechStage,
+    leech_rest_until: plan.leechRestUntil,
+  };
+}
+
+type BatchReviewStateRow = {
+  flashcard_id: string;
+  easiness_factor: number;
+  interval_days: number;
+  interval_unit: string;
+  repetitions: number;
+  next_review_at: string;
+  last_reviewed_at: string;
+  last_quality: number;
+  learning_state: string;
+  learning_step: number;
+  sm2_lapse_count: number;
+  is_leech: boolean;
+  leech_stage: number;
+  leech_rest_until: string | null;
+  is_new: boolean;
+  suspend: boolean;
 };
 
 /**
- * One `flashcard_review_state` row as the table returns it; `getStatsAll` reads
- * every scoped row, not the narrowed columns the SRS boundary needs.
+ * Adjusts the in-memory load-balance counts for one review-state write, so a
+ * later item in the same batch sees the earlier item's scheduled date exactly
+ * as a sequential write would have left it.
  */
-type ReviewStateListRow = Database['public']['Tables']['flashcard_review_state']['Row'];
+export function adjustLoadCount(
+  offsets: Map<number, number>,
+  base: Date,
+  scheduledAt: string | null | undefined,
+  maxFuzz: number,
+  delta: number,
+): void {
+  if (!scheduledAt) return;
+  const at = new Date(scheduledAt);
+  const diffMs = at.getTime() - base.getTime();
+  if (!Number.isFinite(diffMs)) return;
+  if (diffMs < -maxFuzz * DAY_MS || diffMs >= (maxFuzz + 1) * DAY_MS) return;
+  const offset = roundedDayOffset(at, base);
+  if (offset < -maxFuzz || offset > maxFuzz) return;
+  const current = offsets.get(offset);
+  offsets.set(offset, (current === undefined ? 0 : current) + delta);
+}
 
 /**
  * PostgREST returns at most `max_rows` rows in one response (`supabase/config.toml`),
  * so the scoped card set is read page by page; one read silently truncates at 1,000.
  */
 const CARD_ID_PAGE = 1000;
+
+/** Zero page for `getCardsForPractice` when the RPC returns nothing usable. */
+const EMPTY_PRACTICE_CARDS_PAGE: PracticeCardsPage = {
+  items: [],
+  nextCursor: null,
+  hasMore: false,
+};
+
+/** Zero envelope for `getStatsAll` when the filter is impossible or the RPC fails. */
+const EMPTY_STATS_SUMMARY: PracticeStatsSummary = {
+  totalPracticed: 0,
+  totalDue: 0,
+  totalCardsReviewed: 0,
+  averageEasinessFactor: 0,
+};
+
+/** Zero payload for `get_card_stats_page` when the RPC returns nothing usable. */
+const EMPTY_CARD_STATS_PAYLOAD: CardStatsPage = {
+  items: [],
+  hasMore: false,
+};
+
+/** Zero page for `getAllCardStats` when the filter is impossible or the RPC fails. */
+const EMPTY_CARD_STATS_PAGE = { items: [], nextCursor: null, hasMore: false };
+
+/** Zero aggregate for `getStatsForFlashcard` when the RPC returns nothing usable. */
+const EMPTY_PRACTICE_AGGREGATE: FlashcardPracticeAggregate = {
+  totalAttempts: 0,
+  correctAttempts: 0,
+  responseTimeMsSum: 0,
+};
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date);
@@ -237,48 +493,139 @@ export class FlashcardPracticeService {
     // no daily-budget burn" acceptance true by construction, not by filtering.
     if (data.mode === 'cram') return success({ success: true, results: [] });
 
+    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    if (isImpossibleFilter(filter)) return success({ success: true, results: [] });
+    const scope = resolveScopeFilter(filter, ctx);
+
     const supabase = await this.clientFactory();
-    const results: BatchPracticeResultItem[] = [];
 
+    const settingsResult = await this.resetDailyIfNeeded(ctx);
+    if (!settingsResult.success) return settingsResult;
+    const settings = settingsResult.data;
+
+    // One bounded read for the readable item ids, so a dropped card's plan does
+    // not move a later item's load-balanced date (the save RPC drops the same set).
+    const uniqueIds = [...new Set(data.items.map((item) => item.flashcardId))];
+    const { data: cardRows, error: cardError } = await applyAccessFilter(
+      supabase.from('flashcards').select('id').in('id', uniqueIds),
+      filter,
+    );
+    if (cardError) return toDbFailure(cardError);
+    const eligibleIds = new Set(dbRows(cardRows).map((row) => row.id));
+
+    // One read for the existing review states of every unique item id (≤100 ids).
+    const { data: stateRows, error: stateError } = await supabase
+      .from('flashcard_review_state')
+      .select('*')
+      .eq('user_id', ctx.userId)
+      .in('flashcard_id', uniqueIds);
+    if (stateError) return toDbFailure(stateError);
+
+    const existingById = new Map<string, ReviewStateRow>();
+    for (const row of dbRows(stateRows as Array<ReviewStateRow & { flashcard_id: string }>)) {
+      existingById.set(row.flashcard_id, row);
+    }
+
+    // Plan every item in order, replacing the in-memory state per duplicate id so
+    // the second rating sees the first one's plan exactly like a sequential log.
+    const now = new Date();
+    const plans: Array<{ item: BatchPracticeInput['items'][number]; plan: ReviewStatePlan }> = [];
+    const workingStates = new Map(existingById);
     for (const item of data.items) {
-      // The session client re-queues the whole batch on a non-2xx, so an
-      // unreadable id must not fail it. The item is dropped instead: no row is
-      // written, and the answer names no card outside the active scope — a card
-      // from another scope answers exactly like a missing one (#1785). A read
-      // fault is different: it fails the batch, so the client retries instead of
-      // losing the rating (#1805).
-      const card = await flashcardService.loadVisible(item.flashcardId, ctx);
-      if (isFailure(card)) return card;
-      if (!card.data) continue;
-
-      const { error: practiceError } = await supabase.from('flashcard_practice').insert({
-        user_id: ctx.userId,
-        flashcard_id: item.flashcardId,
-        was_correct: item.wasCorrect,
-        confidence_level: item.confidenceLevel ?? null,
-        session_id: item.sessionId ?? null,
+      if (!eligibleIds.has(item.flashcardId)) continue;
+      const found = workingStates.get(item.flashcardId);
+      const existing = found ? found : null;
+      const confidenceLevel = item.confidenceLevel;
+      const plan = planReviewState({
+        existing,
+        settings,
+        rating: toRating(confidenceLevel === undefined ? 3 : confidenceLevel),
+        now,
       });
+      plans.push({ item, plan });
+      workingStates.set(item.flashcardId, planToReviewStateRow(plan));
+    }
 
-      if (practiceError) return toDbFailure(practiceError);
+    // Collect every load-balanced base once and fetch the window counts in one RPC.
+    const baseKeys = new Set<number>();
+    let maxFuzz = 0;
+    for (const { plan } of plans) {
+      if (plan.fuzzRangeDays > 0) {
+        baseKeys.add(plan.nextReviewAt.getTime());
+        maxFuzz = Math.max(maxFuzz, plan.fuzzRangeDays);
+      }
+    }
+    const loadCounts =
+      maxFuzz > 0
+        ? await this.getReviewLoadCounts(
+            [...baseKeys].toSorted((a, b) => a - b).map((ms) => new Date(ms).toISOString()),
+            maxFuzz,
+          )
+        : new Map<number, Map<number, number>>();
 
-      const reviewStateResult = await this.upsertReviewState(
-        item.flashcardId,
-        item.wasCorrect,
-        item.confidenceLevel,
-        ctx,
-      );
-      if (!reviewStateResult.success) return reviewStateResult;
-      const state = reviewStateResult.data;
-      results.push({
-        flashcardId: item.flashcardId,
-        isLeech: state.is_leech,
-        leechStage: state.leech_stage,
-        leechRestUntil: state.leech_rest_until,
-        suspended: state.leech_stage === 3,
+    const currentScheduled = new Map<string, string>();
+    for (const [cardId, row] of existingById) {
+      currentScheduled.set(cardId, row.next_review_at);
+    }
+
+    for (const { item, plan } of plans) {
+      if (plan.fuzzRangeDays > 0) {
+        let baseCounts = loadCounts.get(plan.nextReviewAt.getTime());
+        if (baseCounts === undefined) baseCounts = new Map<number, number>();
+        const offset = chooseLoadBalancedOffset(baseCounts, plan.fuzzRangeDays);
+        plan.nextReviewAt = addDays(plan.nextReviewAt, offset);
+      }
+
+      // Later items see this write's date change the same way a sequential log would.
+      if (loadCounts.size > 0) {
+        const oldScheduled = currentScheduled.get(item.flashcardId);
+        const newScheduled = plan.nextReviewAt.toISOString();
+        for (const [baseMs, offsets] of loadCounts) {
+          const base = new Date(baseMs);
+          adjustLoadCount(offsets, base, oldScheduled, maxFuzz, -1);
+          adjustLoadCount(offsets, base, newScheduled, maxFuzz, 1);
+        }
+      }
+      currentScheduled.set(item.flashcardId, plan.nextReviewAt.toISOString());
+    }
+
+    // Deduplicate the final state per card; accumulate the flags one card can
+    // receive across duplicate items in input order.
+    const finalStates = new Map<string, BatchReviewStateRow>();
+    for (const { item, plan } of plans) {
+      const prior = finalStates.get(item.flashcardId);
+      const priorIsNew = prior ? prior.is_new : false;
+      const priorSuspend = prior ? prior.suspend : false;
+      finalStates.set(item.flashcardId, {
+        ...reviewStateFields(plan, plan.nextReviewAt.toISOString()),
+        flashcard_id: item.flashcardId,
+        is_new: priorIsNew || plan.isNew,
+        suspend: priorSuspend || plan.suspend,
       });
     }
 
-    return success({ success: true, results });
+    const practiceItems = data.items.map((item) => {
+      const confidenceLevel = item.confidenceLevel;
+      const sessionId = item.sessionId;
+      return {
+        flashcard_id: item.flashcardId,
+        was_correct: item.wasCorrect,
+        confidence_level: confidenceLevel === undefined ? null : confidenceLevel,
+        session_id: sessionId === undefined ? null : sessionId,
+      };
+    });
+
+    const { data: saved, error: saveError } = await supabase.rpc('save_practice_batch', {
+      p_practice: practiceItems,
+      p_states: [...finalStates.values()],
+      p_filter_type: scope.filterType,
+      p_organization_id: scope.organizationId === null ? undefined : scope.organizationId,
+      p_personal_only: scope.personalOnly,
+    });
+    if (saveError) return toDbFailure(saveError);
+
+    const savedPayload = parseRpcJson(SavePracticeBatchSchema, saved, { results: [] });
+    return success({ success: true, results: savedPayload.results });
   }
 
   /**
@@ -448,45 +795,12 @@ export class FlashcardPracticeService {
     if (!settingsResult.success) return settingsResult;
     const settings = settingsResult.data;
 
-    const rating = toRating(confidenceLevel ?? 3);
+    const rating = confidenceLevel === undefined ? toRating(3) : toRating(confidenceLevel);
+    const plan = planReviewState({ existing, settings, rating, now: new Date() });
 
-    const result = flashcardSpacedRepetitionService.calculateNextReview({
-      learningState: toLearningState(existing?.learning_state),
-      currentStep: existing?.learning_step ?? 0,
-      learningSteps: settings.learning_steps,
-      rating,
-      easinessFactor: existing?.easiness_factor ?? 2.5,
-      interval: existing?.interval_days ?? 0,
-      repetitions: existing?.repetitions ?? 0,
-      lapseCount: existing?.sm2_lapse_count ?? 0,
-      leechThreshold: settings.leech_threshold,
-    });
-
-    const quality = flashcardSpacedRepetitionService.mapToQuality(rating);
-
-    // Only a *new* lapse at or past the threshold advances the ladder. A correct
-    // review must leave both the stage and the rest untouched, and a rescheduled
-    // review of an already-leeched card must not advance it again (#1063).
-    const existingStage = existing?.leech_stage ?? 0;
-    const lapseIncreased = result.lapseCount > (existing?.sm2_lapse_count ?? 0);
-    const advanced = lapseIncreased && result.lapseCount >= settings.leech_threshold;
-    const leechStage = advanced ? Math.min(existingStage + 1, 3) : existingStage;
-
-    let leechRestUntil: string | null = existing?.leech_rest_until ?? null;
-    if (advanced) {
-      if (leechStage === 1) leechRestUntil = addDays(new Date(), LEECH_REST_DAYS[0]).toISOString();
-      else if (leechStage === 2)
-        leechRestUntil = addDays(new Date(), LEECH_REST_DAYS[1]).toISOString();
-      // Stage 3 is an indefinite suspension: no rest date, the exclusion row does the work.
-      else leechRestUntil = null;
-    }
-
-    let nextReviewAt = result.nextReviewAt;
-    if (result.learningState === 'review') {
-      const fuzzRangeDays = flashcardSpacedRepetitionService.getFuzzRangeDays(result.newInterval);
-      if (fuzzRangeDays > 0) {
-        nextReviewAt = await this.pickLoadBalancedDate(ctx, result.nextReviewAt, fuzzRangeDays);
-      }
+    let nextReviewAt = plan.nextReviewAt;
+    if (plan.fuzzRangeDays > 0) {
+      nextReviewAt = await this.pickLoadBalancedDate(ctx, plan.nextReviewAt, plan.fuzzRangeDays);
     }
 
     const { data: reviewState, error } = await supabase
@@ -495,19 +809,7 @@ export class FlashcardPracticeService {
         {
           user_id: ctx.userId,
           flashcard_id: flashcardId,
-          easiness_factor: result.newEasinessFactor,
-          interval_days: result.newInterval,
-          interval_unit: result.intervalUnit,
-          repetitions: result.newRepetitions,
-          next_review_at: nextReviewAt.toISOString(),
-          last_reviewed_at: new Date().toISOString(),
-          last_quality: quality,
-          learning_state: result.learningState,
-          learning_step: result.learningStep,
-          sm2_lapse_count: result.lapseCount,
-          is_leech: result.isLeech,
-          leech_stage: leechStage,
-          leech_rest_until: leechRestUntil,
+          ...reviewStateFields(plan, nextReviewAt.toISOString()),
         },
         {
           onConflict: 'user_id, flashcard_id',
@@ -518,7 +820,7 @@ export class FlashcardPracticeService {
 
     if (error) return toDbFailure(error);
 
-    if (advanced && leechStage === 3) {
+    if (plan.suspend) {
       // The suspension is what removes the card from review, so a failed insert
       // has to fail the write instead of leaving it due.
       const { error: suspendError } = await supabase.from('suspended_cards').upsert(
@@ -532,7 +834,7 @@ export class FlashcardPracticeService {
       if (suspendError) return toDbFailure(suspendError);
     }
 
-    if (!existing) {
+    if (plan.isNew) {
       const { error: introError } = await supabase
         .from('user_study_settings')
         .update({ new_cards_introduced: settings.new_cards_introduced + 1 })
@@ -541,6 +843,19 @@ export class FlashcardPracticeService {
     }
 
     return success(reviewState);
+  }
+
+  private async getReviewLoadCounts(bases: readonly string[], fuzz: number): Promise<LoadCountMap> {
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_review_load_counts', {
+      p_bases: [...bases],
+      p_fuzz: fuzz,
+    });
+    if (error) {
+      warn('flashcard practice load counts read failed');
+      return new Map();
+    }
+    return toLoadCountMap(parseRpcJson(ReviewLoadCountsSchema, data, []));
   }
 
   /**
@@ -553,49 +868,17 @@ export class FlashcardPracticeService {
    * future day.
    */
   private async pickLoadBalancedDate(
-    ctx: RequestContext,
+    _ctx: RequestContext,
     baseDate: Date,
     fuzzRangeDays: number,
   ): Promise<Date> {
-    const supabase = await this.clientFactory();
-
-    const windowStart = new Date(baseDate);
-    windowStart.setUTCDate(windowStart.getUTCDate() - fuzzRangeDays);
-    const windowEnd = new Date(baseDate);
-    windowEnd.setUTCDate(windowEnd.getUTCDate() + fuzzRangeDays + 1);
-
-    const { data } = await supabase
-      .from('flashcard_review_state')
-      .select('next_review_at')
-      .eq('user_id', ctx.userId)
-      .gte('next_review_at', windowStart.toISOString())
-      .lt('next_review_at', windowEnd.toISOString());
-
-    const dayMs = 24 * 60 * 60 * 1000;
+    const loadCounts = await this.getReviewLoadCounts([baseDate.toISOString()], fuzzRangeDays);
     const countsByOffset = new Map<number, number>();
-    for (const row of (data ?? []) as { next_review_at: string }[]) {
-      const offset = Math.round(
-        (new Date(row.next_review_at).getTime() - baseDate.getTime()) / dayMs,
-      );
-      countsByOffset.set(offset, (countsByOffset.get(offset) ?? 0) + 1);
+    for (const offsets of loadCounts.values()) {
+      for (const [offset, count] of offsets) countsByOffset.set(offset, count);
     }
-
-    let bestOffset = 0;
-    let bestCount = countsByOffset.get(0) ?? 0;
-    let bestAbs = 0;
-    for (let offset = -fuzzRangeDays; offset <= fuzzRangeDays; offset++) {
-      const count = countsByOffset.get(offset) ?? 0;
-      const abs = Math.abs(offset);
-      if (count < bestCount || (count === bestCount && abs < bestAbs)) {
-        bestCount = count;
-        bestOffset = offset;
-        bestAbs = abs;
-      }
-    }
-
-    const picked = new Date(baseDate);
-    picked.setUTCDate(picked.getUTCDate() + bestOffset);
-    return picked;
+    const bestOffset = chooseLoadBalancedOffset(countsByOffset, fuzzRangeDays);
+    return addDays(baseDate, bestOffset);
   }
 
   async getDueCards(
@@ -693,83 +976,21 @@ export class FlashcardPracticeService {
   }
 
   async getStatsAll(ctx: RequestContext): Promise<ServiceResult<unknown>> {
-    const supabase = await this.clientFactory();
-    const suspendedCardIds = await this.getSuspendedCardIds(ctx);
-
     // `flashcard_practice` and `flashcard_review_state` carry no scope of their
     // own, so counting by `user_id` alone counts every org row the caller ever
-    // practised. The personal scope resolves its accessible cards first and
-    // partitions both reads by them (#1785). Every other scope keeps the old
-    // count.
+    // practised. The personal scope partitions both aggregates by the caller's
+    // own NULL-org cards (#1785). Every other scope keeps the old user-wide
+    // count, excluding only deck-suspended cards.
     const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    let scopedCardIds: string[] | null = null;
-    if (filter.organization_id_null === true) {
-      scopedCardIds = await this.getMatchingFlashcardIds(ctx, {});
-    }
+    if (isImpossibleFilter(filter)) return success(EMPTY_STATS_SUMMARY);
 
-    // `.in()` values travel in the request URL, which the gateway refuses past
-    // ~15 KB (#1780), so the scoped ids go to both reads in bounded chunks.
-    // `null` is the unscoped org read; an empty set has no chunk and therefore
-    // issues no query, so it answers the zero envelope below.
-    const idLists = scopedCardIds === null ? [null] : idChunks(scopedCardIds);
-
-    let totalPracticed = 0;
-    for (const cardIds of idLists) {
-      let practiceQuery = supabase
-        .from('flashcard_practice')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', ctx.userId);
-
-      if (cardIds) {
-        practiceQuery = practiceQuery.in('flashcard_id', cardIds);
-      }
-
-      if (suspendedCardIds.length > 0) {
-        practiceQuery = practiceQuery.filter(
-          'flashcard_id',
-          'not.in',
-          `(${suspendedCardIds.join(',')})`,
-        );
-      }
-
-      const { count, error: countError } = await practiceQuery;
-      if (countError) return toDbFailure(countError);
-      totalPracticed += count ?? 0;
-    }
-
-    const filteredStates: ReviewStateListRow[] = [];
-    for (const cardIds of idLists) {
-      let stateQuery = supabase
-        .from('flashcard_review_state')
-        .select('*')
-        .eq('user_id', ctx.userId);
-
-      if (cardIds) {
-        stateQuery = stateQuery.in('flashcard_id', cardIds);
-      }
-
-      if (suspendedCardIds.length > 0) {
-        stateQuery = stateQuery.filter('flashcard_id', 'not.in', `(${suspendedCardIds.join(',')})`);
-      }
-
-      const { data: stateRows } = await stateQuery;
-      filteredStates.push(...(stateRows ?? []));
-    }
-
-    const now = new Date();
-    const totalDue = filteredStates.filter((s) => new Date(s.next_review_at) <= now).length;
-
-    const avgEF =
-      filteredStates.length > 0
-        ? filteredStates.reduce((sum, s) => sum + s.easiness_factor, 0) / filteredStates.length
-        : 0;
-
-    return success({
-      totalPracticed,
-      totalDue,
-      totalCardsReviewed: filteredStates.length,
-      averageEasinessFactor: Math.round(avgEF * 100) / 100,
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_practice_stats_summary', {
+      p_personal_only: filter.organization_id_null === true,
     });
+    if (error) return toDbFailure(error);
+
+    return success(parseRpcJson(PracticeStatsSummarySchema, data, EMPTY_STATS_SUMMARY));
   }
 
   async getStateBreakdown(ctx: RequestContext): Promise<ServiceResult<StateBreakdown>> {
@@ -807,23 +1028,21 @@ export class FlashcardPracticeService {
 
     const supabase = await this.clientFactory();
 
-    const { data: attempts, error } = await supabase
-      .from('flashcard_practice')
-      .select('*')
-      .eq('flashcard_id', flashcardId)
-      .eq('user_id', ctx.userId)
-      .order('practiced_at', { ascending: false });
-
+    const { data, error } = await supabase.rpc('get_flashcard_practice_aggregate', {
+      p_flashcard_id: flashcardId,
+    });
     if (error) return toDbFailure(error);
+    const aggregate = parseRpcJson(
+      FlashcardPracticeAggregateSchema,
+      data,
+      EMPTY_PRACTICE_AGGREGATE,
+    );
 
     const reviewStateResult = await this.getReviewState(flashcardId, ctx);
     if (!reviewStateResult.success) return reviewStateResult;
 
-    const practice = dbRows(attempts);
-    const totalAttempts = practice.length;
-    const correctAttempts = practice.filter((a) => a.was_correct).length;
-    const avgResponseTime =
-      practice.reduce((sum, a) => sum + (a.response_time_ms ?? 0), 0) / (totalAttempts || 1);
+    const { totalAttempts, correctAttempts, responseTimeMsSum } = aggregate;
+    const avgResponseTime = responseTimeMsSum / (totalAttempts || 1);
 
     return success({
       totalAttempts,
@@ -847,142 +1066,31 @@ export class FlashcardPracticeService {
       cursor?: string;
     },
   ): Promise<ServiceResult<unknown>> {
-    const supabase = await this.clientFactory();
-
-    // Group scope needs the resolved member-of-group card ids; the synchronous
+    // Group scope needs the resolved member-of-group card filter; the synchronous
     // `buildQueryFilter` only signals `_useRpc` and would fall back to an
     // org-wide read here (#343).
     const cardFilter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    const suspendedCardIds = await this.getSuspendedCardIds(ctx);
+    if (isImpossibleFilter(cardFilter)) return success(EMPTY_CARD_STATS_PAGE);
 
-    let query = supabase.from('flashcards').select('id, front, back, created_at');
-
-    if (isImpossibleFilter(cardFilter))
-      return success({ items: [], nextCursor: null, hasMore: false });
-    if (cardFilter.or) {
-      query = query.or(cardFilter.or);
-    }
-    if (cardFilter.organization_id) {
-      query = query.eq('organization_id', cardFilter.organization_id);
-    }
-    if (cardFilter.created_by) {
-      query = query.eq('created_by', cardFilter.created_by);
-    }
-    if (cardFilter.organization_id_null) {
-      query = query.is('organization_id', null);
-    }
-
-    // A learner with more than a page of cards can have a suspended card past
-    // the 100-row slice, so this filter has to reach the query, not the page.
-    if (filters?.state === 'suspended') {
-      const cardSuspensionIds = await this.getCardSuspensionIds(ctx);
-      if (cardSuspensionIds.length === 0)
-        return success({ items: [], nextCursor: null, hasMore: false });
-      query = query.in('id', cardSuspensionIds);
-    }
-
-    if (suspendedCardIds.length > 0) {
-      query = query.filter('id', 'not.in', `(${suspendedCardIds.join(',')})`);
-    }
-
-    const pageSize = Math.min(filters?.limit ?? 50, 100);
-    query = query.order('id').limit(pageSize + 1);
-    if (filters?.cursor) {
-      query = query.gt('id', filters.cursor);
-    }
-
-    const { data: flashcards, error } = await query;
+    const scope = resolveScopeFilter(cardFilter, ctx);
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_card_stats_page', {
+      p_filter_type: scope.filterType,
+      p_organization_id: scope.organizationId === null ? undefined : scope.organizationId,
+      p_personal_only: scope.personalOnly,
+      p_state: filters?.state,
+      p_after_id: filters?.cursor,
+      p_limit: filters?.limit ?? 50,
+    });
     if (error) return toDbFailure(error);
 
-    const rows = dbRows(flashcards);
-    const hasMore = rows.length > pageSize;
-    const page = hasMore ? rows.slice(0, pageSize) : rows;
+    const page = parseRpcJson(CardStatsPageSchema, data, EMPTY_CARD_STATS_PAYLOAD);
 
-    if (page.length === 0) return success({ items: [], nextCursor: null, hasMore: false });
+    const lastItem = page.items.at(-1);
+    let items = [...page.items];
 
-    const flashcardIds = page.map((fc) => fc.id);
-
-    const { data: states } = await supabase
-      .from('flashcard_review_state')
-      .select('*')
-      .eq('user_id', ctx.userId)
-      .in('flashcard_id', flashcardIds);
-
-    const stateMap = new Map((states ?? []).map((s) => [s.flashcard_id, s]));
-
-    const { data: suspensions } = await supabase
-      .from('suspended_cards')
-      .select('flashcard_id')
-      .eq('user_id', ctx.userId)
-      .in('flashcard_id', flashcardIds);
-
-    const suspendedIds = new Set((suspensions ?? []).map((s) => s.flashcard_id));
-
-    const { data: practiceRows } = await supabase
-      .from('flashcard_practice')
-      .select('flashcard_id, was_correct, practiced_at')
-      .eq('user_id', ctx.userId)
-      .in('flashcard_id', flashcardIds)
-      .order('practiced_at', { ascending: false });
-
-    const practiceByCard = new Map<string, PracticeSummary>();
-    for (const row of practiceRows ?? []) {
-      // The query filters on `flashcard_id`, so NULLs cannot appear here.
-      if (!row.flashcard_id) continue;
-      const entry = practiceByCard.get(row.flashcard_id) ?? {
-        total: 0,
-        correct: 0,
-        wrong: 0,
-        lastPracticedAt: null,
-      };
-      entry.total++;
-      if (row.was_correct) entry.correct++;
-      else entry.wrong++;
-      if (!entry.lastPracticedAt) entry.lastPracticedAt = row.practiced_at;
-      practiceByCard.set(row.flashcard_id, entry);
-    }
-
-    let items = page.map((fc) => {
-      const state = stateMap.get(fc.id) ?? null;
-      const practice = practiceByCard.get(fc.id);
-
-      const ls = state?.learning_state ?? null;
-      const isLeech = state?.is_leech ?? false;
-      let stateLabel: string;
-      if (!state) stateLabel = 'new';
-      else if (isLeech) stateLabel = 'leech';
-      else stateLabel = ls ?? 'new';
-
-      return {
-        id: fc.id,
-        front: fc.front,
-        back: fc.back,
-        createdAt: fc.created_at ?? null,
-        state: stateLabel,
-        totalAttempts: practice?.total ?? 0,
-        correctRate:
-          practice && practice.total > 0
-            ? Math.round((practice.correct / practice.total) * 100)
-            : 0,
-        lastPracticedAt: practice?.lastPracticedAt ?? null,
-        easinessFactor: state?.easiness_factor ?? null,
-        intervalValue: state?.interval_days ?? null,
-        intervalUnit: isIntervalUnit(state?.interval_unit) ? state.interval_unit : null,
-        nextReviewAt: state?.next_review_at ?? null,
-        repetitions: state?.repetitions ?? null,
-        isLeech,
-        suspended: suspendedIds.has(fc.id),
-        leechStage: state?.leech_stage ?? 0,
-        leechRestUntil: state?.leech_rest_until ?? null,
-        learningStep: state?.learning_step ?? null,
-        // „Pomyłki” is the practice log's wrong-answer count — the SM-2 lapse
-        // counter is 0 until a card graduates, so it cannot represent this.
-        mistakeCount: practice?.wrong ?? 0,
-      };
-    });
-
-    // `suspended` is resolved by the query above (before the page slice); the
-    // other states are derived from the row, so they filter after the map.
+    // `suspended` is resolved in SQL (before the page slice); the other states
+    // are derived from the row, so they filter after the page arrives.
     if (filters?.state && filters.state !== 'suspended') {
       items = items.filter((i) => i.state === filters.state);
     }
@@ -996,10 +1104,9 @@ export class FlashcardPracticeService {
       return sortText(av).localeCompare(sortText(bv)) * sortOrder;
     });
 
-    const lastItem = page.at(-1);
-    const nextCursor = hasMore && lastItem ? lastItem.id : null;
+    const nextCursor = page.hasMore && lastItem ? lastItem.id : null;
 
-    return success({ items, nextCursor, hasMore });
+    return success({ items, nextCursor, hasMore: page.hasMore });
   }
 
   private async getMatchingFlashcardIds(
@@ -1009,87 +1116,28 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-
-    if (isImpossibleFilter(filter)) return [];
-
-    let topicCardIds: string[] | null = null;
-    if (filters.topicIds && filters.topicIds.length > 0) {
-      const { data: assignments } = await supabase
-        .from('flashcard_topic_assignments')
-        .select('flashcard_id')
-        .in('topic_id', filters.topicIds);
-
-      topicCardIds = [...new Set(assignments?.map((a) => a.flashcard_id) ?? [])];
-      if (topicCardIds.length === 0) return [];
-    }
-
-    // A fresh builder per page: the filter chain is reused, and one read stops at
-    // `max_rows`, so the paged read is what makes the set whole.
-    const buildQuery = () => {
-      let query = supabase.from('flashcards').select('id');
-      if (filter.or) {
-        query = query.or(filter.or);
-      }
-      if (filter.organization_id) {
-        query = query.eq('organization_id', filter.organization_id);
-      }
-      if (filter.created_by) {
-        query = query.eq('created_by', filter.created_by);
-      }
-      if (filter.organization_id_null) {
-        query = query.is('organization_id', null);
-      }
-      if (topicCardIds) {
-        query = query.in('id', topicCardIds);
-      }
-      if (filters.deckIds && filters.deckIds.length > 0) {
-        query = query.in('deck_id', filters.deckIds);
-      }
-      return query;
-    };
+    const scope = resolveScopeFilter(filter, ctx);
+    if (scope.filterType === 'impossible') return [];
 
     const ids: string[] = [];
-    for (let start = 0; ; start += CARD_ID_PAGE) {
-      const { data, error } = await buildQuery()
-        .order('id')
-        .range(start, start + CARD_ID_PAGE - 1);
+    let afterId: string | undefined;
+
+    for (;;) {
+      const { data, error } = await supabase.rpc('get_practice_matching_flashcard_ids', {
+        ...practiceScopeArgs(scope, filters),
+        p_after_id: afterId,
+        p_limit: CARD_ID_PAGE,
+      });
       if (error) return [];
+
       const page = dbRows(data);
-      ids.push(...page.map((r) => r.id));
+      ids.push(...page);
       if (page.length < CARD_ID_PAGE) return ids;
+
+      const lastId = page[page.length - 1];
+      if (lastId === undefined) return ids;
+      afterId = lastId;
     }
-  }
-
-  /** Cards that belong to a deck the caller suspended (deck-level exclusion). */
-  private async getSuspendedCardIds(ctx: RequestContext): Promise<string[]> {
-    const supabase = await this.clientFactory();
-
-    const { data: suspendedDecks } = await supabase
-      .from('suspended_decks')
-      .select('deck_id')
-      .eq('user_id', ctx.userId);
-
-    const deckIds = (suspendedDecks ?? []).map((s) => s.deck_id);
-    if (deckIds.length === 0) return [];
-
-    const { data: flashcards } = await supabase
-      .from('flashcards')
-      .select('id')
-      .in('deck_id', deckIds);
-
-    return [...new Set((flashcards ?? []).map((f) => f.id))];
-  }
-
-  /** The caller's own card suspensions (`suspended_cards`), the ids the session action writes. */
-  private async getCardSuspensionIds(ctx: RequestContext): Promise<string[]> {
-    const supabase = await this.clientFactory();
-
-    const { data } = await supabase
-      .from('suspended_cards')
-      .select('flashcard_id')
-      .eq('user_id', ctx.userId);
-
-    return [...new Set((data ?? []).map((s) => s.flashcard_id))];
   }
 
   async completeSession(
@@ -1118,91 +1166,26 @@ export class FlashcardPracticeService {
   async getCardsForPractice(
     ctx: RequestContext,
     filters: { deckIds?: string[]; topicIds?: string[] },
+    page?: { cursor?: string; limit?: number },
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
     const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) return success([]);
+    const scope = resolveScopeFilter(filter, ctx);
+    if (scope.filterType === 'impossible') {
+      return success(EMPTY_PRACTICE_CARDS_PAGE);
+    }
 
-    const matchingIds = await this.getMatchingFlashcardIds(ctx, filters);
+    const limit = page?.limit;
+    const { data, error } = await supabase.rpc('get_practice_cards_page', {
+      ...practiceScopeArgs(scope, filters),
+      p_after_id: page?.cursor,
+      p_limit: limit === undefined ? 100 : limit,
+    });
 
-    if (matchingIds.length === 0) return success([]);
+    if (error) return toDbFailure(error);
 
-    // Both reads take the id list through `.in()`, so they are chunked the same
-    // way the stats partition chunks it (#1780).
-    const idLists = idChunks(matchingIds);
-
-    const reviewStateChunks = await Promise.all(
-      idLists.map((cardIds) =>
-        supabase
-          .from('flashcard_review_state')
-          .select(
-            'flashcard_id, easiness_factor, interval_days, interval_unit, repetitions, next_review_at, last_reviewed_at, last_quality, learning_state, learning_step, sm2_lapse_count, is_leech, leech_stage, leech_rest_until',
-          )
-          .eq('user_id', ctx.userId)
-          .in('flashcard_id', cardIds),
-      ),
-    );
-
-    const stateByCard = new Map(
-      reviewStateChunks.flatMap((chunk) => chunk.data ?? []).map((s) => [s.flashcard_id, s]),
-    );
-
-    const cardChunks = await Promise.all(
-      idLists.map((cardIds) =>
-        supabase
-          .from('flashcards')
-          .select(
-            'id, front, back, created_at, deck_id, flashcard_topic_assignments(topic_id, topics(name))',
-          )
-          .in('id', cardIds),
-      ),
-    );
-
-    const cardError = cardChunks.find((chunk) => chunk.error)?.error;
-    if (cardError) return toDbFailure(cardError);
-
-    return success(
-      cardChunks
-        .flatMap((chunk) => dbRows(chunk.data))
-        .map((fc) => {
-          const state = stateByCard.get(fc.id);
-          return {
-            id: fc.id,
-            front: fc.front,
-            back: fc.back,
-            createdAt: fc.created_at ?? null,
-            // The query only joins topic assignments, so no deck name is available.
-            deckName: null,
-            topicNames: dbRows(fc.flashcard_topic_assignments).flatMap((a) => {
-              // The generated types model `topics(name)` as a to-one embed
-              // (object); tolerate the array shape too, as before.
-              const name = topicName(a.topics);
-              return name ? [name] : [];
-            }),
-            reviewState: state
-              ? {
-                  easinessFactor: state.easiness_factor,
-                  intervalValue: state.interval_days,
-                  intervalUnit: isIntervalUnit(state.interval_unit) ? state.interval_unit : null,
-                  repetitions: state.repetitions,
-                  nextReviewAt: state.next_review_at,
-                  lastReviewedAt: state.last_reviewed_at,
-                  lastQuality: state.last_quality,
-                  learningState: state.learning_state,
-                  learningStep: state.learning_step,
-                  sm2LapseCount: state.sm2_lapse_count,
-                  isLeech: state.is_leech,
-                  // The client compares these with the batch result to spot the
-                  // transition that advances the ladder, so a resting leech does
-                  // not reopen the dialog on every review.
-                  leechStage: state.leech_stage,
-                  leechRestUntil: state.leech_rest_until,
-                }
-              : null,
-          };
-        }),
-    );
+    return success(parseRpcJson(PracticeCardsPageSchema, data, EMPTY_PRACTICE_CARDS_PAGE));
   }
 }
 
@@ -1227,6 +1210,63 @@ function resolveFilterType(
     return { filterType: 'own', organizationId: ctx.activeOrgId ?? null };
   }
   return { filterType: 'any', organizationId: null };
+}
+
+/**
+ * Maps an `accessibleFilter`/`buildQueryFilter` shape to the explicit scope
+ * predicate of the bounded practice RPCs, including the organization and group
+ * branches the legacy due RPCs do not express.
+ */
+interface PracticeScope {
+  filterType: string;
+  organizationId: string | null;
+  personalOnly: boolean;
+}
+
+function practiceScopeArgs(
+  scope: PracticeScope,
+  filters: { deckIds?: string[]; topicIds?: string[] },
+): {
+  p_filter_type: string;
+  p_organization_id: string | undefined;
+  p_personal_only: boolean;
+  p_deck_ids: string[] | undefined;
+  p_topic_ids: string[] | undefined;
+} {
+  return {
+    p_filter_type: scope.filterType,
+    p_organization_id: scope.organizationId === null ? undefined : scope.organizationId,
+    p_personal_only: scope.personalOnly,
+    p_deck_ids: filters.deckIds?.length ? filters.deckIds : undefined,
+    p_topic_ids: filters.topicIds?.length ? filters.topicIds : undefined,
+  };
+}
+
+function resolveScopeFilter(filter: QueryFilter, ctx: RequestContext): PracticeScope {
+  if (isImpossibleFilter(filter)) {
+    return { filterType: 'impossible', organizationId: null, personalOnly: false };
+  }
+  if (filter.organization_id_null) {
+    return { filterType: 'own', organizationId: null, personalOnly: true };
+  }
+  if ('_useRpc' in filter || filter.or) {
+    return { filterType: 'group', organizationId: ctx.activeOrgId, personalOnly: false };
+  }
+  if (filter.created_by) {
+    return {
+      filterType: 'own',
+      organizationId: filter.organization_id ? filter.organization_id : ctx.activeOrgId,
+      personalOnly: false,
+    };
+  }
+  if (filter.organization_id) {
+    return {
+      filterType: 'organization',
+      organizationId: filter.organization_id,
+      personalOnly: false,
+    };
+  }
+  return { filterType: 'any', organizationId: ctx.activeOrgId, personalOnly: false };
 }
 export const flashcardPracticeService = wrapService(
   new FlashcardPracticeService(createClient),

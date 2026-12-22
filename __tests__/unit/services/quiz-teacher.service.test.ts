@@ -3,6 +3,20 @@ import { QuizTeacherService } from '@studiq/server/services/quiz-teacher.service
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
+const keyAccess = vi.hoisted(() => ({
+  canReadQuestionKey: vi.fn(),
+  readQuestionKeys: vi.fn(),
+}));
+
+vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@studiq/server/lib/question-keys')>();
+  return {
+    ...actual,
+    canReadQuestionKey: keyAccess.canReadQuestionKey,
+    readQuestionKeys: keyAccess.readQuestionKeys,
+  };
+});
+
 type ChainResult<T> = { data: T | null; error: { message: string; code: string } | null };
 
 interface FakeQueryBuilder<T> {
@@ -112,6 +126,8 @@ describe('QuizTeacherService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    keyAccess.canReadQuestionKey.mockReturnValue(false);
+    keyAccess.readQuestionKeys.mockResolvedValue(new Map());
     mock = mockSupabaseClient();
     service = new QuizTeacherService(() => Promise.resolve(mock));
   });
@@ -295,6 +311,92 @@ describe('QuizTeacherService', () => {
       if (!result.success) {
         expect(result.error).toBe('NOT_FOUND');
       }
+    });
+
+    it('adds the answer key only to a question the caller may key', async () => {
+      const dbRow = {
+        id: quizId,
+        name: 'My Quiz',
+        organization_id: orgId,
+        created_by: userId,
+        quiz_questions: [
+          {
+            question_id: 'q-1',
+            order_index: 0,
+            points: 2,
+            question: {
+              id: 'q-1',
+              content: 'Which one?',
+              type: 'mcq',
+              status: 'open',
+              created_by: userId,
+              organization_id: orgId,
+              question_answers: [
+                { id: 'a-1', content: 'Yes' },
+                { id: 'a-2', content: 'No' },
+              ],
+            },
+          },
+        ],
+      };
+      mock.from.mockReturnValue(chain(dbRow));
+      keyAccess.canReadQuestionKey.mockReturnValue(true);
+      keyAccess.readQuestionKeys.mockResolvedValue(
+        new Map([['q-1', { explanation: null, modelAnswer: null, correctOptionIds: ['a-1'] }]]),
+      );
+
+      const result = await service.getById(quizId, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data).toMatchObject({
+          quiz_questions: [
+            {
+              question: {
+                question_answers: [
+                  { id: 'a-1', is_correct: true },
+                  { id: 'a-2', is_correct: false },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      expect(keyAccess.readQuestionKeys).toHaveBeenCalledWith(['q-1']);
+    });
+
+    it('leaves the options unkeyed when the caller may not read the key', async () => {
+      const dbRow = {
+        id: quizId,
+        name: 'My Quiz',
+        organization_id: orgId,
+        created_by: userId,
+        quiz_questions: [
+          {
+            question_id: 'q-1',
+            order_index: 0,
+            points: 2,
+            question: {
+              id: 'q-1',
+              content: 'Which one?',
+              type: 'mcq',
+              status: 'open',
+              created_by: 'someone-else',
+              organization_id: orgId,
+              question_answers: [{ id: 'a-1', content: 'Yes' }],
+            },
+          },
+        ],
+      };
+      mock.from.mockReturnValue(chain(dbRow));
+
+      const result = await service.getById(quizId, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(JSON.stringify(result.data)).not.toContain('is_correct');
+      }
+      expect(keyAccess.readQuestionKeys).toHaveBeenCalledWith([]);
     });
   });
 

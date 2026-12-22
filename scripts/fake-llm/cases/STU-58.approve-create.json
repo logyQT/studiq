@@ -1,0 +1,22 @@
+{
+  "key": "STU-58:approve-create",
+  "case": "STU-58",
+  "match": { "lastUserContains": "STU-58 zatwierdź bank", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_create_bank_approved",
+          "name": "create_question_bank",
+          "arguments": { "name": "STU-58 Zatwierdzony Bank" }
+        }
+      ],
+      "usage": { "input": 220, "output": 40 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "content": "Bank pytań został utworzony.",
+      "usage": { "input": 420, "output": 20 }
+    }
+  ]
+}

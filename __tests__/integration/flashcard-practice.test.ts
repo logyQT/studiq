@@ -8,6 +8,7 @@ import {
   cleanupFlashcardPractice,
   cleanupFlashcardReviewState,
   cleanupFlashcards,
+  mockSignedInUser,
   mockUser,
 } from '#test/integration/helpers';
 import {
@@ -431,7 +432,7 @@ describe(`Flashcard Practice Integration`, () => {
 
   describe('GET /api/v1/flashcards/{id}/practice/stats', () => {
     it('returns stats for flashcard', async () => {
-      mockUser(student.user);
+      await mockSignedInUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice/stats`,
@@ -527,7 +528,7 @@ describe(`Flashcard Practice Integration`, () => {
       );
 
       // STU-42: the state filter scopes the table only, never the KPI row.
-      mockUser(kpi.user);
+      await mockSignedInUser(kpi.user);
       const filteredResponse = await getCardsStats(
         createNextRequest(
           'http://localhost/api/v1/flashcards/practice/cards-stats?state=new&limit=100',
@@ -593,7 +594,7 @@ describe(`Flashcard Practice Integration`, () => {
         interval_unit: 'minutes',
       });
 
-      mockUser(units.user);
+      await mockSignedInUser(units.user);
       const response = await getCardsStats(
         createNextRequest('http://localhost/api/v1/flashcards/practice/cards-stats?limit=100'),
       );
@@ -656,7 +657,7 @@ describe(`Flashcard Practice Integration`, () => {
       // B: „Nie pamiętam” -> learning; sm2_lapse_count stays 0 by design.
       await practice(cardB, 1);
 
-      mockUser(mistakes.user);
+      await mockSignedInUser(mistakes.user);
       const response = await getCardsStats(
         createNextRequest('http://localhost/api/v1/flashcards/practice/cards-stats?limit=100'),
       );
@@ -690,7 +691,7 @@ describe(`Flashcard Practice Integration`, () => {
     });
 
     async function postBatch(body: unknown) {
-      mockUser(cram.user);
+      await mockSignedInUser(cram.user);
       const { request, params } = createNextRequestWithParams(
         'http://localhost/api/v1/flashcards/batch/practice',
         { action: 'practice' },
@@ -715,7 +716,7 @@ describe(`Flashcard Practice Integration`, () => {
     }
 
     async function readCardStats(flashcardId: string) {
-      mockUser(cram.user);
+      await mockSignedInUser(cram.user);
       const response = await getCardsStats(
         createNextRequest('http://localhost/api/v1/flashcards/practice/cards-stats?limit=100'),
       );
@@ -915,7 +916,7 @@ describe(`Flashcard Practice Integration`, () => {
 
   describe('GET /api/v1/flashcards/practice/stats', () => {
     it('returns aggregate stats', async () => {
-      mockUser(student.user);
+      await mockSignedInUser(student.user);
 
       const req = createNextRequest('http://localhost/api/v1/flashcards/practice/stats');
       const response = await getStatsAll(req);

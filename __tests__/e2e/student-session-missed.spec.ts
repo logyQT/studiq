@@ -36,8 +36,27 @@ async function rate(page: Page, key: string) {
 }
 
 async function schedule(page: Page, deckId: string) {
-  const response = await page.request.get(`/api/v1/flashcards/practice/prepare?deckIds=${deckId}`);
-  const cards = (await json<{ data: Array<{ id: string; reviewState: unknown }> }>(response)).data;
+  const cards: Array<{ id: string; reviewState: unknown }> = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const query = new URLSearchParams({ deckIds: deckId, limit: '100' });
+    if (cursor) query.set('cursor', cursor);
+    const response = await page.request.get(
+      `/api/v1/flashcards/practice/prepare?${query.toString()}`,
+    );
+    const body = (
+      await json<{
+        data: {
+          items: Array<{ id: string; reviewState: unknown }>;
+          nextCursor: string | null;
+          hasMore: boolean;
+        };
+      }>(response)
+    ).data;
+    cards.push(...body.items);
+    if (!body.hasMore || body.nextCursor === null) break;
+    cursor = body.nextCursor;
+  }
   return cards.toSorted((a, b) => a.id.localeCompare(b.id)).map((c) => [c.id, c.reviewState]);
 }
 
