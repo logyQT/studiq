@@ -105,7 +105,7 @@ export const entitlementKeys = {
 export const brandingKeys = {
   all: ['branding'] as const,
   /** The snapshot a switch answered with, until the org's entitlements answer. */
-  switched: (orgId: string | null | undefined) => ['branding', 'switch', orgId ?? null] as const,
+  switched: (orgId: string | undefined) => ['branding', 'switch', orgId] as const,
 };
 
 export const aiKeys = {

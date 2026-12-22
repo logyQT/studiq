@@ -68,7 +68,7 @@ describe('OrgController', () => {
         accountType: AccountType.STUDENT,
         orgId: '550e8400-e29b-41d4-a716-446655440000',
         orgRoleId: 'role-1',
-        byokEnabled: false,
+        byokEnabled: undefined,
       });
     });
     it('accepts a personal scope body and answers scope personal with a null orgId', async () => {

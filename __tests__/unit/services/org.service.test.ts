@@ -1,5 +1,6 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import type { ServiceResult } from '@studiq/server/lib/service-result';
+import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import { OrgService } from '@studiq/server/services/org.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
@@ -378,6 +379,44 @@ describe('OrgService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');
+    });
+  });
+
+  describe('resolveBranding', () => {
+    it('answers what the member’s organization paints', async () => {
+      vi.spyOn(entitlementResolver, 'resolveEntitlements').mockResolvedValue({
+        entitlements: ['branding'],
+        limits: {},
+        limitSources: {},
+        sources: {
+          org: null,
+          seat: null,
+          personal: null,
+          overrides: [],
+          revokedOverrides: [],
+          flagsOff: [],
+        },
+        plan: { primary: null, sources: [] },
+      });
+      const orgId = '00000000-0000-4000-8000-000000000001';
+      mock.from.mockReturnValueOnce(
+        qb({
+          logo_url: null,
+          brand_color: '#7C3AED',
+          brand_background_color: null,
+          brand_accent_color: null,
+          brand_scheme: 'light',
+        }),
+      );
+
+      const snapshot = await service.resolveBranding({
+        userId: 'user-1',
+        accountType: AccountType.STUDENT,
+        orgId,
+        orgRoleId: 'role-1',
+      });
+
+      expect(snapshot).toMatchObject({ orgId, primaryColor: '#7C3AED' });
     });
   });
 });

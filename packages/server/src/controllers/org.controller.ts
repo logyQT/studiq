@@ -58,7 +58,7 @@ export class OrgController {
       accountType: ctx.accountType,
       orgId,
       orgRoleId,
-      byokEnabled: ctx.byokEnabled ?? false,
+      byokEnabled: ctx.byokEnabled,
     });
 
     return controllerResponse.success({ scope: 'org', orgId, branding });

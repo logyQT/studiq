@@ -81,6 +81,7 @@ function stubReads(opts: {
   org?: Record<string, unknown> | null;
   entitlement?: string[];
   membershipError?: unknown;
+  orgError?: unknown;
 }) {
   const membershipReads: string[] = [];
   mock.from.mockImplementation((table: string) => {
@@ -114,7 +115,7 @@ function stubReads(opts: {
       return builder;
     }
     if (table === 'organizations') {
-      const builder = query({ data: opts.org ?? null, error: null });
+      const builder = query({ data: opts.org ?? null, error: opts.orgError ?? null });
       builder.eq = vi.fn((column: string, value: string) => {
         queryCalls.orgFilters.push([column, value]);
         return builder;
@@ -283,5 +284,11 @@ describe('resolveMemberBranding', () => {
     vi.spyOn(entitlementResolver, 'resolveEntitlements').mockResolvedValue(resolved([]));
     await expect(resolveMemberBranding(await createClient(), member)).resolves.toBeNull();
     expect(mock.from).not.toHaveBeenCalledWith('organizations');
+  });
+
+  it('paints nothing when the organization read reports an error', async () => {
+    stubReads({ memberships: {}, org: ORG_ROW, orgError: { code: '42501', message: 'denied' } });
+
+    await expect(resolveMemberBranding(await createClient(), member)).resolves.toBeNull();
   });
 });

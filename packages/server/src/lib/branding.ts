@@ -14,7 +14,7 @@ export interface BrandingMember {
   accountType: AccountType;
   orgId: string;
   orgRoleId: string | null;
-  byokEnabled: boolean;
+  byokEnabled?: boolean;
 }
 
 /**
