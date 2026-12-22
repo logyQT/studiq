@@ -106,7 +106,7 @@ export function TopicCard({
 
         <CardFooter
           count={t('flashcards_count', { count: topic.flashcard_count })}
-          avatars={sharedAvatars}
+          meta={sharedAvatars}
           action={
             <Button
               variant="ghost"

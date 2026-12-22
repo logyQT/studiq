@@ -84,7 +84,7 @@ export const QuizCard = memo(
           isSelected={false}
           onToggleSelect={() => {}}
           menu={
-            <div className="hover-capable:opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -mr-2">
+            <div className="hover-capable:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 -mr-2">
               {menu()}
             </div>
           }
@@ -99,7 +99,7 @@ export const QuizCard = memo(
 
           <CardFooter
             count={t('questions', { count: questionCount })}
-            detail={
+            meta={
               <span className="truncate text-xs text-muted-foreground">
                 {t('last_updated', { date: formatDateTime(quiz.updated_at, locale) })}
               </span>

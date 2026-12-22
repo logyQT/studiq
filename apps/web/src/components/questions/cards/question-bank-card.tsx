@@ -120,7 +120,7 @@ export const QuestionBankCard = memo(
 
           <CardFooter
             count={t('n_questions', { count: bank.question_count })}
-            avatars={sharedAvatars}
+            meta={sharedAvatars}
             open={{
               canUpdate,
               manageLabel: t('common_manage'),

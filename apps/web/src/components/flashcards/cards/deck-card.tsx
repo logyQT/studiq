@@ -158,7 +158,7 @@ export const DeckCard = memo(
 
           <CardFooter
             count={t('flashcards_count', { count: deck.flashcard_count })}
-            avatars={sharedAvatars}
+            meta={sharedAvatars}
             open={{
               canUpdate,
               manageLabel: t('common_manage'),
