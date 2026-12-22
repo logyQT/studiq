@@ -3656,7 +3656,6 @@
     "sort_oldest": "Od najstarszych",
     "sort_name_asc": "Nazwa (A-Z)",
     "sort_name_desc": "Nazwa (Z-A)",
-    "quizzes_count": "{count, plural, one {# quiz} few {# quizy} many {# quizów} other {# quizów}}",
     "no_results_subject": "quizów",
     "delete_title": "Usunąć quiz?",
     "delete_desc": "Quiz zostanie trwale usunięty. Tej operacji nie można cofnąć.",

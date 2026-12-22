@@ -324,7 +324,7 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
    * empty view in its own namespace. A key that exists in one locale only would
    * print the raw key on that locale's page.
    */
-  it('translates the quiz library toolbar, count and empty copy in both locales', () => {
+  it('translates the quiz library toolbar and empty copy in both locales', () => {
     for (const localeMessages of Object.values(locales)) {
       const copy = localeMessages.EduQuizzesPage as Record<string, string>;
 
@@ -336,7 +336,6 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
         'sort_oldest',
         'sort_name_asc',
         'sort_name_desc',
-        'quizzes_count',
         'no_results_subject',
         'delete_title',
         'delete_desc',
@@ -346,7 +345,6 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
         expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
         expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
       }
-      expect(copy.quizzes_count, 'EduQuizzesPage.quizzes_count').toContain('{count');
     }
   });
 

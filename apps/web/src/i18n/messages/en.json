@@ -3614,7 +3614,6 @@
     "sort_oldest": "Oldest First",
     "sort_name_asc": "Name (A-Z)",
     "sort_name_desc": "Name (Z-A)",
-    "quizzes_count": "{count, plural, one {# quiz} other {# quizzes}}",
     "no_results_subject": "quizzes",
     "delete_title": "Delete quiz?",
     "delete_desc": "This will permanently delete the quiz. This action cannot be undone.",

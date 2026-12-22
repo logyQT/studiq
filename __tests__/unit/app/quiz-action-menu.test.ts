@@ -343,9 +343,16 @@ describe.each([CARD, BUILDER])('%s', (file) => {
 describe('quiz list screen', () => {
   const text = read(LIST);
 
-  it('has no page header and no ad-hoc card grid', () => {
-    expect(text).not.toContain('ListPageHeader');
+  it('shows the collection page title with the shared title menu and no ad-hoc card grid', () => {
+    expect(text).toContain(
+      "      title={t('title')}\n      titleAction={<CollectionTitleMenu title={t('title')} t={t} />}",
+    );
     expect(text).not.toContain('md:grid-cols-2');
+  });
+
+  it('has no total quiz count line', () => {
+    expect(text).not.toContain('countLabel');
+    expect(text).not.toContain('quizzes_count');
   });
 
   it('keeps the entitlement gate in front of the toolbar, the rows and the create action', () => {
