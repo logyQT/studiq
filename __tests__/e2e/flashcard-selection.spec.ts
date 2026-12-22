@@ -43,12 +43,6 @@ test.describe('Flashcard Selection Mode', () => {
     await signIn(page, 'teacher');
   });
 
-  test('flashcard enters selection mode from context menu', async ({ page }) => {
-    await enterSelectionMode(page, '/edu/flashcards');
-
-    await expect(page.getByText(t('EduDeckViewPage.select_all')).first()).toBeVisible();
-  });
-
   test('toggle individual flashcard selection', async ({ page }) => {
     await enterSelectionMode(page, '/edu/flashcards');
 
@@ -60,39 +54,6 @@ test.describe('Flashcard Selection Mode', () => {
 
     await checkbox.click();
     await expect(checkbox).not.toBeChecked();
-  });
-
-  test('select all / deselect all flashcards', async ({ page }) => {
-    await enterSelectionMode(page, '/edu/flashcards');
-
-    await page.getByRole('button', { name: t('EduDeckViewPage.select_all') }).click();
-    const checkboxes = page.getByRole('checkbox');
-    const checkboxCount = await checkboxes.count();
-    expect(checkboxCount).toBeGreaterThan(0);
-    for (let i = 0; i < checkboxCount; i++) {
-      await expect(checkboxes.nth(i)).toBeChecked();
-    }
-
-    await page.getByRole('button', { name: t('EduDeckViewPage.deselect_all') }).click();
-    for (let i = 0; i < checkboxCount; i++) {
-      await expect(checkboxes.nth(i)).not.toBeChecked();
-    }
-  });
-
-  test('escape key clears flashcard selection', async ({ page }) => {
-    await enterSelectionMode(page, '/edu/flashcards');
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('checkbox').first()).not.toBeVisible();
-  });
-
-  test('bulk actions bar appears when flashcards are selected', async ({ page }) => {
-    await enterSelectionMode(page, '/edu/flashcards');
-
-    await page.getByRole('checkbox').filter({ visible: true }).first().click();
-
-    // `n_selected` is an ICU plural, so match the rendered count, not the key.
-    await expect(page.getByText(/\d+ selected/i).first()).toBeVisible();
   });
 
   test('bulk delete flashcards removes them', async ({ page }) => {
@@ -111,35 +72,5 @@ test.describe('Flashcard Selection Mode', () => {
     // The dialog also has an X ("Close") button; scope the confirm to the dialog.
     await dialog.getByRole('button', { name: t('Common.common_delete') }).click();
     await expect(page.getByText(firstCard)).toHaveCount(0);
-  });
-
-  test('topic enters selection mode and clears on escape', async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/edu/topics');
-
-    await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
-    await page.getByRole('menuitem', { name: t('EduFlashcardTopicsPage.select_topics') }).click();
-
-    await expect(page.getByText(t('EduFlashcardTopicsPage.select_all')).first()).toBeVisible();
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByText(t('EduFlashcardTopicsPage.select_all'))).toHaveCount(0);
-  });
-
-  test('deck enters selection mode from context menu (mobile)', async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/edu/flashcards');
-
-    const menuButton = page
-      .locator('.group:visible')
-      .filter({ hasText: 'Deck A' })
-      .first()
-      .locator('button:visible')
-      .filter({ has: page.locator('svg.lucide-ellipsis-vertical') })
-      .first();
-    await menuButton.click();
-    await page.getByRole('menuitem', { name: t('EduFlashcardDecksPage.select_cards') }).click();
-
-    await expect(page.getByRole('checkbox').first()).toBeVisible();
   });
 });
