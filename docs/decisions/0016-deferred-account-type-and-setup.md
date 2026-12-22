@@ -324,8 +324,10 @@ Two paths still mint a token before the write, and both must close it:
   refreshes the session cookies before returning its redirect (it already owns a
   redirect response), so the first post-activation request carries the claim the
   proxy and the shell read for product state.
-- **`/auth/me`** reports the row from `getUser()`, which is fresh even when the
-  cookie is stale. It returns the verified token claim beside the user
+- **`/auth/me`** reports the fresh row persona from the caller's own
+  `profiles.account_type` (verified token claims supply identity), so the row is
+  fresh even when the cookie is stale without a `/auth/v1/user` read. It returns
+  the verified token claim beside the user
   (`claimedAccountType`); the shell gates on the claim, and a row/claim mismatch
   shows a session-refresh state instead of advancing. The row is never treated as
   proof of the claim, and neither is an authorization input: `account_type` selects
