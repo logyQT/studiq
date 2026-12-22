@@ -3327,6 +3327,8 @@
     "persona_manager_desc": "Your whole institution in one place: members, roles and access.",
     "persona_consequence_plan": "Switching to {persona}. Your personal plan is set to the free plan for the new persona. Your organisations and roles in them do not change.",
     "persona_consequence_manager": "Switching to {persona}. Your personal plan is removed. Your organisations and roles in them do not change.",
+    "persona_consequence_next_educator": "Next, you will create a class or join an existing one.",
+    "persona_consequence_next_manager": "Next, you will create a space or join an existing one.",
     "persona_confirm": "Confirm switch",
     "persona_cancel": "Cancel",
     "persona_changing": "Switching...",

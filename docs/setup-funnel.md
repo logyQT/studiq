@@ -21,7 +21,7 @@ log('setup event', {
   'setup.event': input.event,
   'setup.persona': input.persona, // student | educator | manager
   'setup.action': input.action, // join | create | skip
-  'setup.reason': input.reason, // invalid-code | expired-code | org-full | server | network
+  'setup.reason': input.reason, // invalid-code | expired-code | class-invite | org-full | server | network
 });
 ```
 
@@ -41,9 +41,8 @@ log('setup event', {
 
 ## Events
 
-Every step from ADR-0016 §4.11 is listed. "Emitted" names the browser emitter
-in this tree; an event that is accepted by the endpoint but has no emitter reads
-zero in every query below.
+Every step from ADR-0016 §4.11 is listed. "Emitted by" names the browser
+emitter in this tree.
 
 | Event                       | Emitted by                                                                               | Labels                         |
 | --------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------ |
@@ -51,13 +50,31 @@ zero in every query below.
 | `setup.persona_selected`    | `useSetupFlow` on a persona card or the institution link                                 | `persona`                      |
 | `setup.persona_completed`   | `useSetupFlow` after a successful finalize that typed an untyped caller                  | `persona`                      |
 | `setup.action_selected`     | `useSetupFlow` when the action is chosen                                                 | `action`, `persona` when known |
-| `setup.join_completed`      | closed enum only; no browser emitter in this tree                                        | none                           |
-| `setup.create_completed`    | closed enum only; no browser emitter in this tree                                        | none                           |
+| `setup.join_completed`      | `useSetupFlow` after a successful join finalize                                          | `persona` when known           |
+| `setup.create_completed`    | `useSetupFlow` after a successful create finalize                                        | `persona` when known           |
 | `setup.completed`           | `useSetupFlow` after a successful finalize (skip counts)                                 | `action`, `persona` when known |
-| `setup.join_failed`         | closed enum only; no browser emitter in this tree                                        | `reason`                       |
-| `setup.create_failed`       | closed enum only; no browser emitter in this tree                                        | `reason`                       |
+| `setup.join_failed`         | `useSetupFlow` when a join finalize fails                                                | `reason`                       |
+| `setup.create_failed`       | `useSetupFlow` when a create finalize fails                                              | `reason`                       |
 | `setup.checklist_completed` | `NextStepsChecklist` once per browser scope when every step is done                      | `persona`                      |
 | `setup.checklist_dismissed` | `NextStepsChecklist` on dismiss                                                          | `persona`                      |
+
+Each finalize submission emits one outcome event: a successful join emits
+`setup.join_completed` and a successful create emits `setup.create_completed`,
+both with the written persona; a failed join emits `setup.join_failed` and a
+failed create emits `setup.create_failed`, both with the bounded reason. A skip
+emits neither a join nor a create event. No event body carries the invitation
+token.
+
+Failure reasons are mapped from the shell's classified error kinds:
+
+| `classifySetupError` kind | `setup.reason` |
+| ------------------------- | -------------- |
+| `invalid-code`            | `invalid-code` |
+| `already-used`            | `expired-code` |
+| `class-invite`            | `class-invite` |
+| `org-full`                | `org-full`     |
+| `server` (API error)      | `server`       |
+| transport failure         | `network`      |
 
 `setup.started` is the first `/setup` render of a gated first run: its
 `shouldEmitSetupStarted` guard requires resolved auth and `/setup/state`, the
@@ -88,6 +105,14 @@ Starts per persona step (the selection counts from the chosen persona):
 ```logql
 sum by (setup_persona) (
   count_over_time({service_name="<service>"} | setup_event="setup.persona_selected" [24h])
+)
+```
+
+Join and create outcomes, split by event, persona and reason:
+
+```logql
+sum by (setup_event, setup_persona, setup_reason) (
+  count_over_time({service_name="<service>"} | setup_event=~"setup\\.(join|create)_(completed|failed)" [24h])
 )
 ```
 
@@ -159,10 +184,9 @@ The funnel from register to done is read as:
 3. `setup.started` (Loki).
 4. `setup.persona_selected` and `setup.persona_completed` (Loki, by persona).
 5. `setup.action_selected` (Loki, by action) and `setup.completed` (Loki).
-6. `setup.join_completed` and `setup.create_completed`: accepted by the endpoint
-   and in the closed enum, with no emitter in this tree; read zero until an
-   emitter ships. `setup.completed` carries `action`, so the action split is
-   available today.
+6. `setup.join_completed` and `setup.create_completed` (Loki, by persona) and
+   `setup.join_failed` / `setup.create_failed` (Loki, by reason). `setup.completed`
+   carries `action`, so the action split is also available.
 7. `setup.checklist_completed` and `setup.checklist_dismissed` (Loki, by
    persona).
 

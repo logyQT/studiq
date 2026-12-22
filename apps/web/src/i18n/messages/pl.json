@@ -3327,6 +3327,8 @@
     "persona_manager_desc": "Cała instytucja w jednym miejscu: członkowie, role i dostęp.",
     "persona_consequence_plan": "Po zmianie na: {persona}. Twój osobisty plan zostanie ustawiony na darmowy plan dla nowej persony. Twoje organizacje i role w nich się nie zmienią.",
     "persona_consequence_manager": "Po zmianie na: {persona}. Twój osobisty plan zostanie usunięty. Twoje organizacje i role w nich się nie zmienią.",
+    "persona_consequence_next_educator": "Następnie utworzysz klasę lub dołączysz do istniejącej.",
+    "persona_consequence_next_manager": "Następnie utworzysz przestrzeń lub dołączysz do istniejącej.",
     "persona_confirm": "Potwierdź zmianę",
     "persona_cancel": "Anuluj",
     "persona_changing": "Zmieniam...",

@@ -13,6 +13,7 @@ import {
   clearsInviteHandoff,
   resolveCompletionFact,
   resolveInviteTokenState,
+  setupFailureReason,
   type SetupSubmitError,
 } from '@/lib/setup-flow';
 import {
@@ -166,9 +167,15 @@ export function useSetupFlow() {
   const responsePersona = resolvePersonaFromDestination(responseDestination);
   const effectivePersona = claim ?? responsePersona ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
-  // A completion fact outranks the org read: a returning (or just-finished) run
-  // is Done even when that read is still settling or failed (ADR-0016 §4.1).
+  // A completion fact outranks the org read for a student: a returning (or
+  // just-finished) run is Done even when that read is still settling or failed
+  // (ADR-0016 §4.1). A completed staff caller still needs the settled org read
+  // because a staff account without an organisation gets the action step
+  // (§4.13), so the read decides between action and Done.
   const completed = setupCompletedAt !== null;
+  const staff =
+    effectivePersona === AccountType.EDUCATOR || effectivePersona === AccountType.MANAGER;
+  const skipOrgRead = !(completed && staff) && (isLocalChoice || completed);
 
   const origin: SetupOrigin = setupCompletedAt
     ? 'returning'
@@ -185,11 +192,11 @@ export function useSetupFlow() {
         // An untyped caller cannot read `/me/orgs`; once a local persona is
         // chosen, that 401 belongs to the untyped claim, not to this step. The
         // row read is session-only, so it answers for every caller.
-        isRowPending: isLocalChoice || completed ? false : stateQuery.isPending,
+        isRowPending: skipOrgRead ? false : stateQuery.isPending,
         orgsCount: orgs.length,
-        isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
-        isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
-        isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
+        isPending: skipOrgRead ? false : stateQuery.isPending || orgsPending,
+        isFetching: skipOrgRead ? false : stateQuery.isFetching || orgsFetching,
+        isError: skipOrgRead ? false : stateQuery.isError || orgsError,
         // The untyped join branch of the resolver is the invite handoff: the
         // accept writes the persona from the invitation row, so the token is
         // enough and no local persona is needed (ADR-0016 §4.1, §4.5).
@@ -204,8 +211,7 @@ export function useSetupFlow() {
       effectivePersona,
       authLoading,
       rowAccountType,
-      isLocalChoice,
-      completed,
+      skipOrgRead,
       orgs.length,
       stateQuery.isPending,
       stateQuery.isFetching,
@@ -401,9 +407,25 @@ export function useSetupFlow() {
           });
         }
 
+        if (action === 'join') {
+          emit('setup.join_completed', {
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        } else if (action === 'create') {
+          emit('setup.create_completed', {
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        }
+
         return response;
       } catch (error) {
-        setSubmitError(classifySetupError(error));
+        const failure = classifySetupError(error);
+        setSubmitError(failure);
+        if (action === 'join') {
+          emit('setup.join_failed', { reason: setupFailureReason(failure) });
+        } else if (action === 'create') {
+          emit('setup.create_failed', { reason: setupFailureReason(failure) });
+        }
         return false;
       } finally {
         setIsSubmitting(false);

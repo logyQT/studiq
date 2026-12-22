@@ -32,6 +32,7 @@ interface State {
   locale: 'en' | 'pl';
   persona: AccountType | null;
   claimed: AccountType | null;
+  orgs: { id: string }[];
   refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
   apiPost: ReturnType<typeof vi.fn<(url: string, body: unknown) => Promise<unknown>>>;
   invalidateAuthority: ReturnType<typeof vi.fn>;
@@ -46,6 +47,7 @@ const state = vi.hoisted((): State => ({
   locale: 'en',
   persona: 'student',
   claimed: 'student',
+  orgs: [],
   refresh: vi.fn<() => Promise<void>>(),
   apiPost: vi.fn<(url: string, body: unknown) => Promise<unknown>>(),
   invalidateAuthority: vi.fn(),
@@ -93,6 +95,10 @@ vi.mock('@/components/providers/AuthProvider', () => ({
     claimedAccountType: state.claimed,
     refresh: state.refresh,
   }),
+}));
+
+vi.mock('@/hooks/use-orgs', () => ({
+  useOrgs: () => ({ orgs: state.orgs }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -177,6 +183,7 @@ beforeEach(() => {
   state.locale = 'en';
   state.persona = 'student';
   state.claimed = 'student';
+  state.orgs = [];
   state.refresh.mockResolvedValue(undefined);
   state.apiPost.mockReset();
   state.queryClient.invalidateQueries.mockResolvedValue(undefined);
@@ -204,6 +211,50 @@ describe('PersonaSection', () => {
     expect(polish).toContain('Prowadzę zajęcia');
     expect(polish).toContain('Zarządzam instytucją');
     expect(polish).toContain('Zmień na');
+  });
+
+  it('says a solo caller will create or join a class or space next, in both locales', () => {
+    render();
+    select('educator');
+    const educatorEn = render();
+    expect(educatorEn).toContain('Next, you will create a class or join an existing one.');
+    expect(educatorEn).not.toContain('Next, you will create a space');
+
+    select('manager');
+    const managerEn = render();
+    expect(managerEn).toContain('Next, you will create a space or join an existing one.');
+
+    state.slots = [];
+    state.locale = 'pl';
+    render();
+    select('educator');
+    const educatorPl = render();
+    expect(educatorPl).toContain('Następnie utworzysz klasę lub dołączysz do istniejącej.');
+    expect(educatorPl).not.toContain('Następnie utworzysz przestrzeń');
+
+    select('manager');
+    const managerPl = render();
+    expect(managerPl).toContain('Następnie utworzysz przestrzeń lub dołączysz do istniejącej.');
+  });
+
+  it('omits the next-space consequence when the caller already has an organisation', () => {
+    state.orgs = [{ id: 'org-1' }];
+    render();
+    select('educator');
+    const markup = render();
+
+    expect(markup).not.toContain('Next, you will create a class');
+    expect(markup).not.toContain('Next, you will create a space');
+  });
+
+  it('omits the next-space consequence when the target is the student persona', () => {
+    state.persona = 'educator';
+    state.claimed = 'educator';
+    render();
+    select('student');
+    const markup = render();
+
+    expect(markup).not.toContain('Next, you will create a class');
   });
 
   it('names the removed plan when the choice is the manager persona', () => {

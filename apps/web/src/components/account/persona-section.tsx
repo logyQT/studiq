@@ -18,6 +18,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useOrgs } from '@/hooks/use-orgs';
 import {
   classifyPersonaChangeError,
   otherPersonas,
@@ -35,6 +36,7 @@ import { invalidateAuthority } from '@/lib/query-cache';
 export function PersonaSection() {
   const t = useTranslations('AccountPage');
   const { user, claimedAccountType, refresh } = useAuth();
+  const { orgs } = useOrgs();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<AccountType | null>(null);
   const [error, setError] = useState<PersonaChangeError | null>(null);
@@ -134,11 +136,21 @@ export function PersonaSection() {
 
         {selected ? (
           <div className="space-y-3 rounded-lg border border-border p-4">
-            <p className="text-sm">
-              {selected === AccountType.MANAGER
-                ? t('persona_consequence_manager', { persona: t(`persona_${selected}`) })
-                : t('persona_consequence_plan', { persona: t(`persona_${selected}`) })}
-            </p>
+            <div className="space-y-1">
+              <p className="text-sm">
+                {selected === AccountType.MANAGER
+                  ? t('persona_consequence_manager', { persona: t(`persona_${selected}`) })
+                  : t('persona_consequence_plan', { persona: t(`persona_${selected}`) })}
+              </p>
+              {orgs.length === 0 &&
+              (selected === AccountType.EDUCATOR || selected === AccountType.MANAGER) ? (
+                <p className="text-sm text-muted-foreground">
+                  {selected === AccountType.EDUCATOR
+                    ? t('persona_consequence_next_educator')
+                    : t('persona_consequence_next_manager')}
+                </p>
+              ) : null}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={confirmChange} disabled={isSaving}>
                 {isSaving && <Loader2 className="size-4 mr-2 animate-spin" />}
