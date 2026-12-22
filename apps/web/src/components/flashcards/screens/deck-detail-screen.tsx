@@ -421,11 +421,9 @@ export function DeckDetailScreen({
         setD((prev) => ({
           ...prev,
           copyOpen: false,
-          copyResult: outcome.alreadyCopied
-            ? null
-            : { id: outcome.result.id, deckId: copyTargetDeckId },
+          copyResult: outcome && { id: outcome.result.id, deckId: copyTargetDeckId },
         }));
-        toast.success(t(outcome.alreadyCopied ? 'already_copied' : 'flashcard_copied'));
+        toast.success(t(outcome ? 'flashcard_copied' : 'already_copied'));
       },
     );
   }
@@ -529,9 +527,7 @@ export function DeckDetailScreen({
         );
         selection.handleClearSelection();
         setD((prev) => ({ ...prev, bulkCopyOpen: false, bulkCopyTargetDeckId: null }));
-        toast.success(
-          outcome.alreadyCopied ? t('already_copied') : t('bulk_copied', { count: ids.length }),
-        );
+        toast.success(outcome ? t('bulk_copied', { count: ids.length }) : t('already_copied'));
       },
     );
   }

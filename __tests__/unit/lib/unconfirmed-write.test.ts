@@ -57,9 +57,7 @@ describe('copyOnce', () => {
     cards = 5;
     const again = vi.fn();
 
-    await expect(copyOnce(unconfirmed, request, count, again)).resolves.toEqual({
-      alreadyCopied: true,
-    });
+    await expect(copyOnce(unconfirmed, request, count, again)).resolves.toBeNull();
     expect(again).not.toHaveBeenCalled();
     expect(unconfirmed.size).toBe(0);
   });
@@ -70,8 +68,20 @@ describe('copyOnce', () => {
 
     await expect(
       copyOnce(unconfirmed, request, threeCards, () => Promise.resolve('ok')),
-    ).resolves.toEqual({ alreadyCopied: false, result: 'ok' });
+    ).resolves.toEqual({ result: 'ok' });
     expect(unconfirmed.size).toBe(0);
+  });
+
+  it('keeps the count from before the first lost copy, also when it was zero', async () => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+    let cards = 0;
+    const count = () => Promise.resolve(cards);
+    await expect(copyOnce(unconfirmed, request, count, lost)).rejects.toThrow('NETWORK_ERROR');
+    cards = 1;
+    await expect(copyOnce(unconfirmed, request, count, lost)).rejects.toThrow('NETWORK_ERROR');
+    cards = 2;
+
+    await expect(copyOnce(unconfirmed, request, count, vi.fn())).resolves.toBeNull();
   });
 
   it('remembers nothing after a refusal, so a later copy is sent', async () => {

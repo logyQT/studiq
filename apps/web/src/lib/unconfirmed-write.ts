@@ -37,25 +37,26 @@ export type UnconfirmedCopies = Map<string, number>;
 
 /**
  * Copy cards without writing them twice. After an unknown result, the next try reads the
- * target deck first: when it already grew by the number of cards, nothing is sent.
+ * target deck first: when it already grew by the number of cards, nothing is sent
+ * and the answer is `null`.
  */
 export async function copyOnce<T>(
   unconfirmed: UnconfirmedCopies,
   { targetDeckId, ids }: { targetDeckId: string; ids: string[] },
   countCards: (deckId: string) => Promise<number>,
   copy: () => Promise<T>,
-): Promise<{ alreadyCopied: true } | { alreadyCopied: false; result: T }> {
+): Promise<{ result: T } | null> {
   const key = `${targetDeckId}:${ids.toSorted().join()}`;
   const count = await countCards(targetDeckId);
   const before = unconfirmed.get(key);
   if (before !== undefined && count >= before + ids.length) {
     unconfirmed.delete(key);
-    return { alreadyCopied: true };
+    return null;
   }
   try {
     const result = await copy();
     unconfirmed.delete(key);
-    return { alreadyCopied: false, result };
+    return { result };
   } catch (error) {
     if (isUnconfirmedWrite(error)) unconfirmed.set(key, before ?? count);
     throw error;
