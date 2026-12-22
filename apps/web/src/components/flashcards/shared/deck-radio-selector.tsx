@@ -11,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@studiq/ui';
+import { useState } from 'react';
+import { NewDeckInPicker } from '@/components/flashcards/shared/new-deck-in-picker';
 
 interface DeckRadioSelectorProps {
   open: boolean;
@@ -41,6 +43,10 @@ export function DeckRadioSelector({
   emptyLabel,
   countLabel,
 }: DeckRadioSelectorProps) {
+  // Shown from the create response until the refetched list carries the deck.
+  const [created, setCreated] = useState<Deck[]>([]);
+  const choices = [...decks, ...created.filter((deck) => !decks.some((d) => d.id === deck.id))];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
@@ -49,7 +55,7 @@ export function DeckRadioSelector({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="space-y-2 mt-2 max-h-60 overflow-y-auto">
-          {decks.map((d) => (
+          {choices.map((d) => (
             <button
               key={d.id}
               type="button"
@@ -74,10 +80,17 @@ export function DeckRadioSelector({
               {countLabel && <Badge variant="secondary">{countLabel(d.flashcard_count)}</Badge>}
             </button>
           ))}
-          {decks.length === 0 && (
+          {choices.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-4">{emptyLabel}</p>
           )}
         </div>
+        <NewDeckInPicker
+          onCreated={(deck) => {
+            // The create response carries no card count.
+            setCreated((previous) => [...previous, { ...deck, flashcard_count: 0 }]);
+            onSelectionChange(deck.id);
+          }}
+        />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {cancelLabel}

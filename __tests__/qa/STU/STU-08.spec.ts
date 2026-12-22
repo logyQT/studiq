@@ -95,6 +95,12 @@ interface PracticeCard {
   reviewState: unknown;
 }
 
+interface PracticeCardPage {
+  items: PracticeCard[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 interface StateBreakdown {
   totalCards: number;
   neverPracticed: number;
@@ -117,6 +123,23 @@ async function getData<T>(page: Page, url: string): Promise<T> {
 /** `GET /api/v1/flashcards/decks` — the same list the picker renders. */
 async function listDecks(page: Page): Promise<DeckListResult> {
   return getData<DeckListResult>(page, `${DECKS_URL}?limit=200`);
+}
+
+/** Every card `practice/prepare` returns for the deck, following `nextCursor`. */
+async function getAllPreparedCards(page: Page, deckId: string): Promise<PracticeCard[]> {
+  const cards: PracticeCard[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const query = new URLSearchParams({ deckIds: deckId, limit: '100' });
+    if (cursor) query.set('cursor', cursor);
+    const prepared = await getData<PracticeCardPage>(
+      page,
+      `/api/v1/flashcards/practice/prepare?${query.toString()}`,
+    );
+    cards.push(...prepared.items);
+    if (!prepared.hasMore || prepared.nextCursor === null) return cards;
+    cursor = prepared.nextCursor;
+  }
 }
 
 /** The deck's cards, read through the same list endpoint the deck view uses. */
@@ -320,10 +343,7 @@ test.describe('@case:STU-08 @area:STU @prio:P2 cram study mode', () => {
     );
     expect(due.count, 'no card of the main deck is due for review').toBe(0);
 
-    const preparedBefore = await getData<PracticeCard[]>(
-      page,
-      `/api/v1/flashcards/practice/prepare?deckIds=${main.id}`,
-    );
+    const preparedBefore = await getAllPreparedCards(page, main.id);
     expect(
       preparedBefore.map((card) => card.front).toSorted(),
       'cram prepares the whole deck, due or not',
@@ -425,10 +445,7 @@ test.describe('@case:STU-08 @area:STU @prio:P2 cram study mode', () => {
     await expect(deckCard(page, main.name)).toBeVisible();
 
     // Cram is side-effect-free: two full runs left the SM-2 schedule untouched.
-    const preparedAfter = await getData<PracticeCard[]>(
-      page,
-      `/api/v1/flashcards/practice/prepare?deckIds=${main.id}`,
-    );
+    const preparedAfter = await getAllPreparedCards(page, main.id);
     expect(
       preparedAfter.every((preparedCard) => preparedCard.reviewState === null),
       'cram writes no review state',

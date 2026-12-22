@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
+import { bulkDeleteImpact } from '@/lib/question-usage-impact';
 import { useQuery } from '@tanstack/react-query';
 
 /** Usage of the listed items, in one request (#1323). */
@@ -89,6 +90,23 @@ export function useDeleteImpact(usage: QuestionUsage | undefined, fallback: stri
         ].join(', '),
       }),
     assignments > 0 && t('impact_assignments'),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** The bulk delete text: the given one, then the quizzes and runs that use any selected item. */
+export function useBulkDeleteImpact(
+  usages: ReadonlyArray<QuestionUsage | undefined>,
+  description: string,
+) {
+  const t = useTranslations('QuestionUsage');
+  const { quizNames, hiddenQuizzes, assignments } = bulkDeleteImpact(usages);
+  const names = [...quizNames, ...(hiddenQuizzes ? [t('bulk_impact_hidden')] : [])];
+  return [
+    description,
+    names.length > 0 && t('bulk_impact_quizzes', { names: names.join(', ') }),
+    assignments && t('impact_assignments'),
   ]
     .filter(Boolean)
     .join(' ');

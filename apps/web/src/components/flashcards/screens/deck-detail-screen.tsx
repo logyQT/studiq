@@ -42,7 +42,7 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
-import { saveFailureMessage } from '@/lib/error-messages';
+import { failureWithReason, saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
 import { observeBackToTop, resolveScrollContainer } from '@/lib/scroll-container';
@@ -396,8 +396,8 @@ export function DeckDetailScreen({
       });
       setD((prev) => ({ ...prev, moveOpen: false, moveTargetDeckId: null }));
       toast.success(t('flashcard_moved'));
-    } catch {
-      toast.error(t('move_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('move_failed'), tErr));
     }
   }
 
@@ -413,8 +413,8 @@ export function DeckDetailScreen({
         copyResult: { id: copy.id, deckId: d.copyTargetDeckId! },
       }));
       toast.success(t('flashcard_copied'));
-    } catch {
-      toast.error(t('copy_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('copy_failed'), tErr));
     }
   }
 
@@ -491,8 +491,8 @@ export function DeckDetailScreen({
       selection.handleClearSelection();
       setD((prev) => ({ ...prev, bulkMoveOpen: false, bulkMoveTargetDeckId: null }));
       toast.success(t('bulk_moved', { count: ids.length }));
-    } catch {
-      toast.error(t('move_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('move_failed'), tErr));
     }
   }
 
@@ -505,8 +505,8 @@ export function DeckDetailScreen({
       selection.handleClearSelection();
       setD((prev) => ({ ...prev, bulkCopyOpen: false, bulkCopyTargetDeckId: null }));
       toast.success(t('bulk_copied', { count: ids.length }));
-    } catch {
-      toast.error(t('copy_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('copy_failed'), tErr));
     }
   }
 

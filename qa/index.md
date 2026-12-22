@@ -100,6 +100,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | STU-55      | P2 ważny       | Statystyki – część diagnostyczna z planem osobistym pro              | —           | STU – Panel studenta (/app)                       |
 | STU-56      | P2 ważny       | Licznik „do powtórki dziś” równa się kolejce powtórek                | —           | STU – Panel studenta (/app)                       |
 | STU-57      | P2 ważny       | Czat AI – zatwierdzanie zmian w taliach i fiszkach                   | —           | STU – Panel studenta (/app)                       |
+| STU-58      | P2 ważny       | Czat AI – zatwierdzanie zmian w bankach pytań                        | —           | STU – Panel studenta (/app)                       |
 | EDU-01      | P2 ważny       | Pulpit nauczyciela (/edu)                                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-02      | P2 ważny       | Menu boczne nauczyciela                                              | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-01 | P2 ważny       | Hub fiszek (/edu/flashcards)                                         | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -132,7 +133,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-ASG-07  | P2 ważny       | Wyniki kartkówki – lista uczniów                                     | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-08  | P1 krytyczny   | Ocena odpowiedzi ucznia (per uczeń)                                  | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-09  | P2 ważny       | Eksport odpowiedzi                                                   | —           | EDU – Panel nauczyciela (/edu)                    |
-| EDU-ASG-10  | P2 ważny       | Wydruk kartkówki i klucz odpowiedzi                                  | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-ASG-10  | P2 ważny       | Wydruk quizu i klucz odpowiedzi                                      | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-11  | P2 ważny       | Kartkówka kolegi z klasy, której uczę                                | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-01  | P2 ważny       | Lista i tworzenie grup                                               | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-02  | P2 ważny       | Zarządzanie członkami grupy                                          | EDU-GRP-01  | EDU – Panel nauczyciela (/edu)                    |

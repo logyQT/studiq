@@ -1,11 +1,12 @@
 'use client';
 
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
-import { Edit, ScrollText, Send, Trash2 } from 'lucide-react';
+import { Edit, Printer, ScrollText, Send } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
+import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 import { BackLink } from '@/components/shared/back-link';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
@@ -116,15 +117,15 @@ export function QuizDetailClient() {
     <div className="p-6 max-w-3xl mx-auto space-y-6">
       <BackLink href="/edu/quizzes" label={t('back_to_quizzes')} />
 
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">{quiz.name}</h1>
           {quiz.description && (
             <p className="text-sm text-muted-foreground mt-1">{quiz.description}</p>
           )}
         </div>
-        <div className="flex gap-2">
-          {!canTemplates ? (
+        <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+          {!canTemplates && (
             <div className="w-72">
               <PlanLockedCard
                 title={t('locked_title')}
@@ -132,23 +133,48 @@ export function QuizDetailClient() {
                 cta={t('locked_cta')}
               />
             </div>
-          ) : (
-            <>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={`/edu/quizzes/${id}/edit`}>
-                  <Edit className="w-4 h-4 mr-1" /> {t('edit')}
-                </Link>
-              </Button>
-              <Button variant="destructive" size="sm" onClick={handleDelete}>
-                <Trash2 className="w-4 h-4 mr-1" /> {t('delete')}
-              </Button>
-            </>
           )}
           <Button variant="outline" size="sm" asChild>
             <Link href={`/edu/assignments/new?quizId=${id}`}>
               <Send className="w-4 h-4 mr-1" /> {t('create_assignment')}
             </Link>
           </Button>
+          <ActionMenu
+            t={t}
+            srLabel={{ k: 'more_actions_for', values: { name: quiz.name } }}
+            actions={
+              <>
+                {canTemplates && (
+                  <ActionMenuItem
+                    icon={Edit}
+                    onSelect={() => {
+                      router.push(`/edu/quizzes/${id}/edit`);
+                    }}
+                  >
+                    {t('edit')}
+                  </ActionMenuItem>
+                )}
+                <ActionMenuItem
+                  icon={Printer}
+                  onSelect={() => {
+                    router.push(`/edu/quizzes/${id}/print`);
+                  }}
+                >
+                  {t('print')}
+                </ActionMenuItem>
+              </>
+            }
+            deleteAction={
+              canTemplates
+                ? {
+                    label: t('delete'),
+                    onSelect: () => {
+                      void handleDelete();
+                    },
+                  }
+                : undefined
+            }
+          />
         </div>
       </div>
 

@@ -1,6 +1,12 @@
 import type { RequestContext } from '@studiq/authz';
 import { evaluate, resolveScope } from '@studiq/server/lib/authz';
 import { sameOrgId } from '@studiq/server/lib/org-id';
+import {
+  canReadQuestionKey,
+  readQuestionKeys,
+  withAnswerKey,
+} from '@studiq/server/lib/question-keys';
+import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { openQuestionIds } from '@studiq/server/lib/question-status';
 import { copiedQuizName } from '@studiq/server/lib/quiz-copy';
 import { insertAssessmentItemLinks } from '@studiq/server/lib/quiz-assignment';
@@ -64,7 +70,9 @@ export class QuizTeacherService {
 
     const { data: quiz, error } = await supabase
       .from('quizzes')
-      .select('*, quiz_questions(*, question:questions(id, content, type, status))')
+      .select(
+        `*, quiz_questions(*, question:questions(id, content, type, status, created_by, organization_id, question_answers:question_options(${OPTION_READER_COLUMNS})))`,
+      )
       .eq('id', id)
       .maybeSingle();
 
@@ -72,11 +80,30 @@ export class QuizTeacherService {
     if (!owned.success) return owned;
 
     // A deleted item leaves the builder (it is hidden from authoring); the quiz row stays.
+    const rows = dbRows(owned.data.quiz_questions).filter(
+      (row) => dbNested(row.question)?.status !== 'deleted',
+    );
+    const live = rows.flatMap((row) => {
+      const question = dbNested(row.question);
+      return question ? [question] : [];
+    });
+    const keyed = new Set(
+      live.filter((question) => canReadQuestionKey(ctx, question)).map((q) => q.id),
+    );
+    const keys = await readQuestionKeys([...keyed]);
+
     return success({
       ...owned.data,
-      quiz_questions: dbRows(owned.data.quiz_questions).filter(
-        (row) => dbNested(row.question)?.status !== 'deleted',
-      ),
+      quiz_questions: rows.map((row) => {
+        const question = dbNested(row.question);
+        if (!question) return row;
+        return {
+          ...row,
+          question: keyed.has(question.id)
+            ? withAnswerKey(question, keys.get(question.id))
+            : question,
+        };
+      }),
     });
   }
 

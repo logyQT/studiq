@@ -244,9 +244,9 @@ async function chooseRowAction(page: Page, row: Locator, label: string): Promise
   await page.getByRole('menuitem', { name: label, exact: true }).click();
 }
 
-/** The answers column (Question / Type / Topics / Answers / Actions). */
+/** The answers column (Select / Question / Type / Topics / Answers / Actions). */
 function answersCell(row: Locator): Locator {
-  return row.getByRole('cell').nth(3);
+  return row.getByRole('cell').nth(4);
 }
 
 test.describe('@case:EDU-Q-05 @area:EDU @prio:P2 edit and delete a question', () => {
