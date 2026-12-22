@@ -29,22 +29,24 @@ interface CardFooterProps {
  */
 export function CardFooter({ count, avatars, detail, action, open }: CardFooterProps) {
   return (
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <ResourceCountBadge>{count}</ResourceCountBadge>
-        {avatars}
-        {detail}
+    <div className="mt-auto space-y-2 pt-1">
+      {avatars && <div className="flex min-w-0 items-center">{avatars}</div>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <ResourceCountBadge>{count}</ResourceCountBadge>
+          {detail}
+        </div>
+        {open ? (
+          <CardOpenButton
+            canUpdate={open.canUpdate}
+            manageLabel={open.manageLabel}
+            readLabel={open.readLabel}
+            onOpen={open.onOpen}
+          />
+        ) : (
+          action
+        )}
       </div>
-      {open ? (
-        <CardOpenButton
-          canUpdate={open.canUpdate}
-          manageLabel={open.manageLabel}
-          readLabel={open.readLabel}
-          onOpen={open.onOpen}
-        />
-      ) : (
-        action
-      )}
     </div>
   );
 }
