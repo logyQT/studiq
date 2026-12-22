@@ -6,7 +6,8 @@ import {
   type CatalogScope,
   type PermissionCatalogKey,
 } from '@studiq/authz';
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@studiq/ui';
+import { Button } from '@studiq/ui';
+import Link from 'next/link';
 import { useState } from 'react';
 import {
   CATALOG_KEYS,
@@ -33,69 +34,38 @@ export interface RolePermission {
   scope: CatalogScope | null;
 }
 
-export function PermissionEditorDialog({
-  open,
-  onOpenChange,
-  role,
-  t,
-  callerScopes,
-  onSave,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  role: OrgRoleDetail | null;
-  t: RolesTranslator;
-  callerScopes: CallerScopeMap | undefined;
-  onSave: (
-    roleId: string,
-    permissions: RolePermission[],
-    entitlementProfile: EntitlementProfile | null,
-  ) => Promise<void>;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        aria-describedby={undefined}
-        className="max-w-2xl max-h-[80vh] overflow-y-auto"
-      >
-        <DialogHeader>
-          <DialogTitle>{t('perms_title', { name: role?.name ?? '' })}</DialogTitle>
-        </DialogHeader>
-        {/* Radix unmounts the content on close, so the editor state is rebuilt from
-            the role the page just fetched every time the dialog opens. */}
-        {role && (
-          <PermissionEditorBody
-            role={role}
-            t={t}
-            callerScopes={callerScopes}
-            onSave={onSave}
-            onCancel={() => onOpenChange(false)}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function PermissionEditorBody({
-  role,
-  t,
-  callerScopes,
-  onSave,
-  onCancel,
-}: {
+interface RolePermissionEditorProps {
   role: OrgRoleDetail;
   t: RolesTranslator;
   callerScopes: CallerScopeMap | undefined;
+  /** A caller without `org.role.manage` sees the matrix but cannot change or save it. */
+  readOnly: boolean;
+  /** Resolves `true` when the save went through. */
   onSave: (
     roleId: string,
     permissions: RolePermission[],
     entitlementProfile: EntitlementProfile | null,
-  ) => Promise<void>;
-  onCancel: () => void;
-}) {
-  const [scopes, setScopes] = useState<ScopeMap>(() => initialScopes(role));
+  ) => Promise<boolean>;
+}
+
+/**
+ * The permission matrix of one role, as the body of `/manage/roles/[roleId]` (#1820). The state is
+ * built from the role the page fetched, so a reload or a deep link starts from the stored grants.
+ */
+export function RolePermissionEditor({
+  role,
+  t,
+  callerScopes,
+  readOnly,
+  onSave,
+}: RolePermissionEditorProps) {
+  const [baseline] = useState<ScopeMap>(() => initialScopes(role));
+  const [scopes, setScopes] = useState<ScopeMap>(baseline);
   const [profile, setProfile] = useState<EntitlementProfile>(role.entitlementProfile);
+  const [saving, setSaving] = useState(false);
+  const dirty =
+    profile !== role.entitlementProfile ||
+    CATALOG_KEYS.some((key) => scopes[key] !== baseline[key]);
 
   function grant(key: PermissionCatalogKey, granted: boolean) {
     // A granted key starts at the narrowest scope the caller may grant
@@ -109,25 +79,41 @@ function PermissionEditorBody({
     setScopes((current) => ({ ...current, [key]: scope }));
   }
 
+  async function save() {
+    setSaving(true);
+    // The payload is the role's whole set: one entry per catalog key, so a
+    // save can never delete a permission it did not render (D24).
+    const permissions: RolePermission[] = CATALOG_KEYS.map((key) => ({
+      permissionName: key,
+      scope: scopes[key] ?? null,
+    }));
+    const saved = await onSave(role.id, permissions, role.isSystem ? null : profile);
+    // A saved draft is the new baseline only once the page has left; a failed save keeps it.
+    if (!saved) setSaving(false);
+  }
+
   return (
     <>
       {/* ADR-0015 §4.4: the editor offers only what the caller can grant, but the
           whole catalog stays visible (a hidden key would delete its grant). */}
-      <p className="text-xs text-muted-foreground">{t('perms_authority_hint')}</p>
+      <p className="text-xs text-muted-foreground">
+        {readOnly ? t('perms_read_only') : t('perms_authority_hint')}
+      </p>
       <p className="text-xs text-muted-foreground">{t('perms_hint')}</p>
       <div className="space-y-6 py-4">
         {CATALOG_SECTIONS.map((section) => (
           <div key={section.family}>
-            <h3 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+            <h2 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
               {sectionTitle(section.family, t)}
-            </h3>
-            <div className="space-y-2">
+            </h2>
+            <div className="space-y-3 sm:space-y-2">
               {section.keys.map((key) => (
                 <PermissionRow
                   key={key}
                   permissionKey={key}
                   scope={scopes[key] ?? null}
                   callerScopes={callerScopes}
+                  readOnly={readOnly}
                   t={t}
                   onGrant={(granted) => grant(key, granted)}
                   onScope={(scope) => setScope(key, scope)}
@@ -140,7 +126,7 @@ function PermissionEditorBody({
         {/* A system role's profile is what its entitlement surface rests on: the
             Admin role's `all` must not be movable from the dictionary editor. */}
         {!role.isSystem && (
-          <fieldset className="space-y-2 border-t pt-4">
+          <fieldset className="space-y-2 border-t pt-4" disabled={readOnly}>
             <legend className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
               {t('profile_title')}
             </legend>
@@ -164,24 +150,14 @@ function PermissionEditorBody({
           </fieldset>
         )}
       </div>
-      <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
-          {t('common_cancel')}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" asChild>
+          <Link href="/manage/roles">{t('common_cancel')}</Link>
         </Button>
-        <Button
-          onClick={() => {
-            // The payload is the role's whole set: one entry per catalog key, so a
-            // save can never delete a permission it did not render (D24).
-            const permissions: RolePermission[] = CATALOG_KEYS.map((key) => ({
-              permissionName: key,
-              scope: scopes[key] ?? null,
-            }));
-            void onSave(role.id, permissions, role.isSystem ? null : profile);
-          }}
-        >
+        <Button disabled={readOnly || !dirty || saving} onClick={() => void save()}>
           {t('perms_save')}
         </Button>
-      </DialogFooter>
+      </div>
     </>
   );
 }

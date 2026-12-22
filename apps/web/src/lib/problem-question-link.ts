@@ -6,7 +6,7 @@ import type { ProblematicQuestionStats } from '@studiq/server/models/stats.model
  * schema's `max` does. Cutting by `slice` would count UTF-16 units and could leave half of
  * an emoji, which reaches the URL as a replacement character and matches nothing.
  */
-function searchPrefix(text: string): string {
+export function searchPrefix(text: string): string {
   return Array.from(text.trim()).slice(0, QUESTION_SEARCH_MAX_LENGTH).join('').trim();
 }
 

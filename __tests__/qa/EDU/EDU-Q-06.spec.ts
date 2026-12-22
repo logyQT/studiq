@@ -525,7 +525,7 @@ test.describe('@case:EDU-Q-06 @area:EDU @prio:P2 flashcard from a question', () 
     await page.goto('/edu/reports');
     await expect(page).toHaveURL(/\/edu\/reports$/);
     const reportRow = page
-      .locator('[data-slot="card"]')
+      .locator('[data-slot="table-row"]')
       .filter({ hasText: QUESTION_CONTENT })
       .first();
     await expect(reportRow, 'the educator sees the report with the question content').toBeVisible();
