@@ -7,7 +7,10 @@ import {
   PracticeCardsPageSchema,
   PracticePrepareQuerySchema,
   PracticeStatsSummarySchema,
+  ReviewLoadCountsSchema,
+  SavePracticeBatchSchema,
 } from '@studiq/server/models/flashcard-practice.model';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { describe, expect, it } from 'vitest';
 
 describe('LogPracticeSchema', () => {
@@ -85,6 +88,12 @@ describe('LogPracticeSchema', () => {
   });
 });
 
+const makeItems = (count: number) =>
+  Array.from({ length: count }, () => ({
+    flashcardId: '550e8400-e29b-41d4-a716-446655440000',
+    wasCorrect: true,
+  }));
+
 describe('BatchPracticeSchema', () => {
   const items = [{ flashcardId: '550e8400-e29b-41d4-a716-446655440000', wasCorrect: true }];
 
@@ -103,6 +112,35 @@ describe('BatchPracticeSchema', () => {
   it('rejects an unknown mode (#617)', () => {
     const result = BatchPracticeSchema.safeParse({ items, mode: 'bogus' });
     expect(result.success).toBe(false);
+  });
+
+  it('accepts 100 items and refuses 101 with TOO_MANY (#1865)', () => {
+    expect(BatchPracticeSchema.safeParse({ items: makeItems(100) }).success).toBe(true);
+    const over = BatchPracticeSchema.safeParse({ items: makeItems(101) });
+    expect(over.success).toBe(false);
+    expect(over.error?.issues[0]?.message).toBe(ValidationErrorCode.TOO_MANY);
+  });
+});
+
+describe('SavePracticeBatchSchema (#1865)', () => {
+  it('parses the result rows and defaults the rest position to null', () => {
+    const result = SavePracticeBatchSchema.safeParse({
+      results: [{ flashcardId: 'fc-1', isLeech: false, leechStage: 1, suspended: false }],
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.results[0]?.leechRestUntil).toBeNull();
+  });
+});
+
+describe('ReviewLoadCountsSchema (#1865)', () => {
+  it('parses base/offset/count rows', () => {
+    const result = ReviewLoadCountsSchema.safeParse([
+      { base: '2026-01-10T00:00:00.000Z', offset: -1, count: 2 },
+    ]);
+
+    expect(result.success).toBe(true);
+    expect(result.data?.[0]?.offset).toBe(-1);
   });
 });
 

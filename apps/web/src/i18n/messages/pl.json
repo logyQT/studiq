@@ -132,6 +132,7 @@
     }
   },
   "Errors": {
+    "NETWORK_ERROR": "Brak połączenia z serwerem. Sprawdź internet i spróbuj ponownie.",
     "ERROR_INTERNAL_SERVER": "Wystąpił nieoczekiwany błąd serwera. Spróbuj ponownie później.",
     "ERROR_INVALID_INPUT": "Przekazane dane są niepoprawne.",
     "ERROR_VALIDATION_FAILED": "Błąd walidacji danych. Sprawdź formularz.",
@@ -469,7 +470,7 @@
   },
   "Breadcrumbs": {
     "difficulty": "Poziom trudności",
-    "print_assignment": "Drukuj kartkówkę",
+    "print_quiz": "Drukuj quiz",
     "take_assignment": "Rozwiązywanie kartkówki",
     "assignment_review": "Podsumowanie kartkówki",
     "live_faq": "FAQ",
@@ -1469,6 +1470,8 @@
     "status_published": "opublikowane",
     "status_closed": "zamknięte",
     "impact_quizzes": "To pytanie zniknie z {count, plural, one {# quizu} other {# quizów}} ({names}). Nie utworzysz zadań z {count, plural, one {tego quizu} other {tych quizów}} bez wcześniejszej edycji.",
+    "bulk_impact_quizzes": "Wybrane pytania znikną z tych quizów: {names}. Nie utworzysz z nich zadań bez wcześniejszej edycji.",
+    "bulk_impact_hidden": "quizy innych nauczycieli",
     "impact_assignments": "Opublikowane zadania zachowają swoją kopię."
   },
   "InvitationRenewal": {
@@ -3181,6 +3184,28 @@
     "forbidden": "Nie masz uprawnień do dodawania pytań do tego banku."
   },
   "QuestionBankDetail": {
+    "bulk_select_page": "Zaznacz wszystkie pytania na tej stronie",
+    "bulk_select_row": "Zaznacz pytanie: {question}",
+    "select_all": "Zaznacz Wszystkie",
+    "deselect_all": "Odznacz Wszystkie",
+    "bulk_copy": "Kopiuj do banku…",
+    "bulk_topics": "Ustaw tematy",
+    "bulk_apply": "Zastosuj",
+    "bulk_delete_title": "{count, plural, one {Usunąć # pytanie?} few {Usunąć # pytania?} other {Usunąć # pytań?}}",
+    "bulk_delete_desc": "Pytania znikną z tego banku. Pytanie użyte w opublikowanym zadaniu pozostaje w nim czytelne. Pytania, których nie jesteś autorem, są pomijane.",
+    "bulk_topics_title": "{count, plural, one {Ustaw tematy dla # pytania} other {Ustaw tematy dla # pytań}}",
+    "bulk_topics_desc": "Dodaj lub usuń tematy w pytaniach, których jesteś autorem.",
+    "bulk_topics_add": "Dodaj tematy",
+    "bulk_topics_remove": "Usuń tematy",
+    "bulk_topics_none": "Brak dostępnych tematów.",
+    "bulk_copy_title": "{count, plural, one {Kopiuj # pytanie do banku} few {Kopiuj # pytania do banku} other {Kopiuj # pytań do banku}}",
+    "bulk_copy_desc": "Kopie są nowymi pytaniami, których jesteś autorem. Oryginały zostają na miejscu. Pytania, których klucza odpowiedzi nie możesz czytać, są pomijane.",
+    "bulk_copy_no_banks": "Nie masz innego banku, do którego można kopiować.",
+    "bulk_done_delete": "{count, plural, one {Usunięto # pytanie} few {Usunięto # pytania} other {Usunięto # pytań}}",
+    "bulk_done_topics": "{count, plural, one {Zmieniono tematy w # pytaniu} other {Zmieniono tematy w # pytaniach}}",
+    "bulk_done_copy": "{count, plural, one {Skopiowano # pytanie} few {Skopiowano # pytania} other {Skopiowano # pytań}}",
+    "bulk_skipped": "{count, plural, one {Pominięto # pytanie: nie możesz go zmienić lub już nie istnieje.} few {Pominięto # pytania: nie możesz ich zmienić lub już nie istnieją.} other {Pominięto # pytań: nie możesz ich zmienić lub już nie istnieją.}}",
+    "bulk_failed": "Akcja się nie powiodła. Nic nie zostało zmienione.",
     "load_error": "Nie udało się wczytać pytań.",
     "bank_load_error": "Nie udało się wczytać banku pytań.",
     "retry": "Spróbuj ponownie",
@@ -3433,7 +3458,6 @@
     "delete_confirm_desc": "Tej operacji nie można cofnąć.",
     "delete_failed": "Błąd usuwania",
     "results": "Wyniki",
-    "print": "Drukuj",
     "questions": "Pytania",
     "total_points": "Suma punktów",
     "deadline": "Termin",
@@ -3446,7 +3470,6 @@
     "target_students_placeholder": "Szukaj uczniów...",
     "no_targets": "Wybierz co najmniej jedną grupę lub ucznia, aby opublikować",
     "actions": "Akcje",
-    "print_blank": "Drukuj pusty test",
     "view_results": "Zobacz wyniki",
     "browse_questions": "Przeglądaj pytania",
     "randomize": "Losuj",
@@ -3674,8 +3697,12 @@
     "locked_desc": "Zapisywanie testów i używanie ich w wielu kartkówkach jest częścią płatnego planu.",
     "locked_cta": "Zobacz plany"
   },
-  "EduAssignmentPrintPage": {
-    "print_hint": "Ta strona jest zoptymalizowana do druku. Użyj Ctrl+P (Cmd+P), aby zapisać jako PDF.",
+  "EduQuizPrintPage": {
+    "back_to_quiz": "Wróć do quizu",
+    "back_to_quizzes": "Wróć do quizów",
+    "print_button": "Drukuj",
+    "settings_title": "Ustawienia drukowania",
+    "print_hint": "Użyj Drukuj, Ctrl+P lub Cmd+P, aby zapisać podgląd jako PDF.",
     "total": "Razem: {points} punktów",
     "name": "Imię i nazwisko:",
     "class": "Klasa:",
@@ -3683,7 +3710,18 @@
     "pts_single": "{count} pkt",
     "pts_plural": "{count} pkt",
     "answer_key": "Klucz odpowiedzi",
-    "open_question": "(pytanie otwarte)"
+    "open_question": "(pytanie otwarte)",
+    "answer_key_unavailable": "Odpowiedź niedostępna",
+    "student_name": "Pole imienia i nazwiska",
+    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
+    "class_field": "Pole klasy",
+    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
+    "date_field": "Pole daty",
+    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
+    "points_per_question": "Punkty za pytanie",
+    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
+    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
+    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "EduAssignmentResultsPage": {
     "not_started": "Nie rozpoczęli ({count})",
@@ -3764,24 +3802,6 @@
     "feedback_placeholder": "Opcjonalnie",
     "saving": "Zapisywanie...",
     "save": "Zapisz ocenę"
-  },
-  "EduAssignmentSettingsPage": {
-    "title": "Ustawienia drukowania",
-    "subtitle": "Skonfiguruj domyślne opcje drukowanych kartkówek",
-    "pdf_defaults": "Domyślne PDF",
-    "student_name": "Pole imienia i nazwiska",
-    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
-    "class_field": "Pole klasy",
-    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
-    "date_field": "Pole daty",
-    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
-    "points_per_question": "Punkty za pytanie",
-    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
-    "answer_key": "Klucz odpowiedzi",
-    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
-    "save": "Zapisz ustawienia",
-    "saved": "Ustawienia zapisane",
-    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "AppAssignmentsPage": {
     "title": "Moje kartkówki",

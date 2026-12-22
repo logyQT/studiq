@@ -36,7 +36,7 @@ export function BulkActionBar({
 
   return (
     <div className="pointer-events-auto w-full border-t bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3">
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={allSelected ? onDeselectAll : onSelectAll}>
             <CheckCheck className="mr-1.5 h-4 w-4" />
@@ -46,7 +46,7 @@ export function BulkActionBar({
             {t('n_selected', { count: selectedCount })}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {selectedCount > 0 && children}
           <Button variant="ghost" size="icon-sm" onClick={onClearSelection}>
             <X className="h-4 w-4" />

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { json } from '#test/helpers/json';
+import { asJson, json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import {
   type BeforeResult,
@@ -16,6 +16,8 @@ import {
   latestShippedFunction,
 } from '#test/integration/test-utils';
 import { GET as getStatsForCard } from '@/app/(backend)/api/v1/flashcards/[id]/practice/stats/route';
+import { POST as logPractice } from '@/app/(backend)/api/v1/flashcards/[id]/practice/route';
+import { POST as batchPractice } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { GET as getCardsStats } from '@/app/(backend)/api/v1/flashcards/practice/cards-stats/route';
 import { GET as prepareRoute } from '@/app/(backend)/api/v1/flashcards/practice/prepare/route';
 import { GET as getStatsAll } from '@/app/(backend)/api/v1/flashcards/practice/stats/route';
@@ -1026,5 +1028,676 @@ describe('Flashcard practice stats bounds (#1865 slice 2)', () => {
     });
     expect(foreignPage.error).toBeNull();
     expect(foreignPage.data).toEqual({ items: [], hasMore: false });
+  });
+});
+
+interface BatchResponse {
+  success?: boolean;
+  data?: { success: boolean; results: Array<Record<string, unknown>> };
+  error?: string;
+}
+
+const BATCH_MIGRATION = 'supabase/migrations/20261222000000_practice_batch_write_rpc.sql';
+
+async function seedCards(
+  user: TestUserFixture,
+  deckId: string,
+  ids: readonly string[],
+  label: string,
+  organizationId: string | null = null,
+): Promise<void> {
+  const rows = ids.map((id, index) => ({
+    id,
+    front: `${label} ${index + 1}`,
+    back: `${label} back ${index + 1}`,
+    created_by: user.id,
+    organization_id: organizationId,
+    visibility: 'personal' as const,
+    deck_id: deckId,
+  }));
+  for (let offset = 0; offset < rows.length; offset += INSERT_CHUNK) {
+    const { error } = await createSeedDb()
+      .from('flashcards')
+      .insert(rows.slice(offset, offset + INSERT_CHUNK));
+    if (error) throw new Error(`[setup] cards failed: ${error.message}`);
+  }
+}
+function stateRow(
+  userId: string,
+  flashcardId: string,
+  overrides: {
+    easiness_factor?: number;
+    interval_days?: number;
+    repetitions?: number;
+    next_review_at?: string;
+    learning_state?: string;
+    sm2_lapse_count?: number;
+    is_leech?: boolean;
+    leech_stage?: number;
+    leech_rest_until?: string | null;
+  } = {},
+) {
+  return {
+    user_id: userId,
+    flashcard_id: flashcardId,
+    easiness_factor: 2.5,
+    interval_days: 10,
+    interval_unit: 'days',
+    repetitions: 1,
+    next_review_at: '2099-01-01T00:00:00.000Z',
+    last_reviewed_at: '2026-01-01T00:00:00.000Z',
+    last_quality: 4,
+    learning_state: 'review',
+    learning_step: 0,
+    sm2_lapse_count: 0,
+    is_leech: false,
+    leech_stage: 0,
+    leech_rest_until: null,
+    ...overrides,
+  };
+}
+async function countRows(
+  table: 'flashcard_practice' | 'flashcard_review_state' | 'suspended_cards',
+  userId: string,
+  cardIds: readonly string[],
+): Promise<number> {
+  const { count, error } = await createSeedDb()
+    .from(table)
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .in('flashcard_id', [...cardIds]);
+  if (error) throw new Error(`count ${table} failed: ${error.message}`);
+  return count ?? 0;
+}
+async function postBatch(body: unknown) {
+  const { request, params } = createNextRequestWithParams(
+    'http://localhost/api/v1/flashcards/batch/practice',
+    { action: 'practice' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  const response = await batchPractice(request, { params });
+  const text = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  return { status: response.status, body: asJson<BatchResponse | null>(parsed), text };
+}
+
+async function insertReviewStates(rows: ReturnType<typeof stateRow>[]): Promise<void> {
+  for (let offset = 0; offset < rows.length; offset += INSERT_CHUNK) {
+    const { error } = await createSeedDb()
+      .from('flashcard_review_state')
+      .insert(rows.slice(offset, offset + INSERT_CHUNK));
+    if (error) throw new Error(`[setup] review states failed: ${error.message}`);
+  }
+}
+
+async function postLogConfidence4(flashcardId: string) {
+  const { request, params } = createNextRequestWithParams(
+    `http://localhost/api/v1/flashcards/${flashcardId}/practice`,
+    { id: flashcardId },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wasCorrect: true, confidenceLevel: 4 }),
+    },
+  );
+  return logPractice(request, { params });
+}
+
+async function nextReviewAtFor(userId: string, cardId: string): Promise<string> {
+  const { data, error } = await createSeedDb()
+    .from('flashcard_review_state')
+    .select('next_review_at')
+    .eq('user_id', userId)
+    .eq('flashcard_id', cardId)
+    .maybeSingle();
+  if (error) throw new Error(`read dropped parity state failed: ${error.message}`);
+  if (!data) throw new Error(`missing review state for ${cardId}`);
+  return data.next_review_at;
+}
+
+describe('Flashcard practice batch bounds (#1865 slice 3)', () => {
+  let baseUser!: TestUserFixture;
+  let foreignUser!: TestUserFixture;
+  let isolatedUser!: TestUserFixture;
+  let orgId!: string;
+  const userIds: string[] = [];
+  const deckIds: string[] = [];
+
+  beforeAll(async () => {
+    const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      await sql.unsafe(readFileSync(BATCH_MIGRATION, 'utf8'));
+    } finally {
+      await sql.end();
+    }
+
+    baseUser = await createTestUser({ role: 'student' });
+    foreignUser = await createTestUser({ role: 'student' });
+    isolatedUser = await createTestUser({ role: 'student' });
+    userIds.push(baseUser.id, foreignUser.id, isolatedUser.id);
+    const orgAdmin = await before({
+      role: 'educator',
+      org: `batch-bounds-${crypto.randomUUID().slice(0, 8)}`,
+    });
+    if (!orgAdmin.orgId) throw new Error('[setup] org not created');
+    orgId = orgAdmin.orgId;
+  });
+
+  afterAll(async () => {
+    const db = createSeedDb();
+    for (const userId of userIds) {
+      await db.from('suspended_cards').delete().eq('user_id', userId);
+      await db.from('flashcard_review_state').delete().eq('user_id', userId);
+      await db.from('flashcard_practice').delete().eq('user_id', userId);
+      await db.from('user_study_settings').delete().eq('user_id', userId);
+    }
+    for (const deckId of deckIds) {
+      await db.from('flashcards').delete().eq('deck_id', deckId);
+      await db.from('flashcard_decks').delete().eq('id', deckId);
+    }
+    if (orgId) await cleanupOrganizationDeep(orgId);
+  });
+
+  async function ensureDeck(user: TestUserFixture, label: string): Promise<string> {
+    const deck = await createSeedDb()
+      .from('flashcard_decks')
+      .insert({
+        name: `batch-bounds-${label}-${crypto.randomUUID().slice(0, 8)}`,
+        created_by: user.id,
+        organization_id: null,
+        visibility: 'personal',
+      })
+      .select('id')
+      .single();
+    if (deck.error) throw new Error(`[setup] deck failed: ${deck.error.message}`);
+    deckIds.push(deck.data.id);
+    return deck.data.id;
+  }
+
+  it('writes a 100-item batch atomically: practice rows, review states and the new-card counter', async () => {
+    const deckId = await ensureDeck(baseUser, 'hundred');
+    const ids = Array.from({ length: 100 }, (_, index) =>
+      prefixedUuid('a1000000-0000-4000-8000-', index + 1),
+    );
+    await seedCards(baseUser, deckId, ids, 'hundred');
+    await createSeedDb().from('user_study_settings').delete().eq('user_id', baseUser.id);
+
+    await mockSignedInUser(baseUser);
+    const result = await postBatch({
+      mode: 'review',
+      items: ids.map((flashcardId) => ({ flashcardId, wasCorrect: true, confidenceLevel: 3 })),
+    });
+
+    expect(result.status, result.text).toBe(200);
+    expect(result.body?.data?.results).toHaveLength(100);
+    expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(100);
+    expect(await countRows('flashcard_review_state', baseUser.id, ids)).toBe(100);
+    const { data: settings } = await createSeedDb()
+      .from('user_study_settings')
+      .select('new_cards_introduced')
+      .eq('user_id', baseUser.id)
+      .maybeSingle();
+    expect(settings?.new_cards_introduced).toBe(100);
+  });
+
+  it('rolls the whole batch back on a forced error and a retry writes once', async () => {
+    const deckId = await ensureDeck(baseUser, 'rollback');
+    const ids = [1, 2, 3].map((index) => prefixedUuid('a2000000-0000-4000-8000-', index));
+    await seedCards(baseUser, deckId, ids, 'rollback');
+    const failingId = ids[1]!;
+    const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+
+    try {
+      await sql.unsafe(`
+        CREATE OR REPLACE FUNCTION public._test_fail_batch_state()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $fn$
+        BEGIN
+          IF NEW.flashcard_id = '${failingId}'::uuid THEN
+            RAISE EXCEPTION 'forced batch failure';
+          END IF;
+          RETURN NEW;
+        END;
+        $fn$;
+      `);
+      await sql.unsafe(
+        'DROP TRIGGER IF EXISTS _test_fail_batch_state ON public.flashcard_review_state',
+      );
+      await sql.unsafe(`
+        CREATE TRIGGER _test_fail_batch_state
+        BEFORE INSERT OR UPDATE ON public.flashcard_review_state
+        FOR EACH ROW EXECUTE FUNCTION public._test_fail_batch_state();
+      `);
+
+      await mockSignedInUser(baseUser);
+      const first = await postBatch({
+        mode: 'review',
+        items: ids.map((flashcardId) => ({ flashcardId, wasCorrect: true, confidenceLevel: 3 })),
+      });
+
+      expect(first.status).toBeGreaterThanOrEqual(400);
+      expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(0);
+      expect(await countRows('flashcard_review_state', baseUser.id, ids)).toBe(0);
+
+      await sql.unsafe(
+        'DROP TRIGGER IF EXISTS _test_fail_batch_state ON public.flashcard_review_state',
+      );
+      await sql.unsafe('DROP FUNCTION IF EXISTS public._test_fail_batch_state()');
+
+      const retry = await postBatch({
+        mode: 'review',
+        items: ids.map((flashcardId) => ({ flashcardId, wasCorrect: true, confidenceLevel: 3 })),
+      });
+
+      expect(retry.status, retry.text).toBe(200);
+      expect(retry.body?.data?.results).toHaveLength(3);
+      expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(3);
+      expect(await countRows('flashcard_review_state', baseUser.id, ids)).toBe(3);
+      for (const id of ids) {
+        expect(await countRows('flashcard_practice', baseUser.id, [id])).toBe(1);
+        expect(await countRows('flashcard_review_state', baseUser.id, [id])).toBe(1);
+      }
+    } finally {
+      await sql.unsafe(
+        'DROP TRIGGER IF EXISTS _test_fail_batch_state ON public.flashcard_review_state',
+      );
+      await sql.unsafe('DROP FUNCTION IF EXISTS public._test_fail_batch_state()');
+      await sql.end();
+    }
+  });
+
+  it('refuses 101 items with 422 and the SQL RPC enforces the 100-item cap', async () => {
+    const ids = Array.from({ length: 101 }, (_, index) =>
+      prefixedUuid('a3000000-0000-4000-8000-', index + 1),
+    );
+    await mockSignedInUser(baseUser);
+
+    const refused = await postBatch({
+      mode: 'review',
+      items: ids.map((flashcardId) => ({ flashcardId, wasCorrect: true, confidenceLevel: 3 })),
+    });
+
+    expect(refused.status).toBe(422);
+    expect(refused.body?.success).toBe(false);
+    expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(0);
+    expect(await countRows('flashcard_review_state', baseUser.id, ids)).toBe(0);
+
+    const client = await signInClient(baseUser);
+    const tooManyPractice = await client.rpc('save_practice_batch', {
+      p_practice: ids.map((flashcard_id) => ({
+        flashcard_id,
+        was_correct: true,
+        confidence_level: 3,
+        session_id: null,
+      })),
+      p_states: [],
+      p_filter_type: 'own',
+      p_personal_only: true,
+    });
+    expect(tooManyPractice.error).not.toBeNull();
+    expect(tooManyPractice.error?.message ?? '').toContain('exceeds 100');
+
+    const tooManyStates = await client.rpc('save_practice_batch', {
+      p_practice: [],
+      p_states: ids.map((flashcard_id) => stateRow(baseUser.id, flashcard_id)),
+      p_filter_type: 'own',
+      p_personal_only: true,
+    });
+    expect(tooManyStates.error).not.toBeNull();
+    expect(tooManyStates.error?.message ?? '').toContain('exceeds 100');
+  });
+
+  it('rejects a null actor in save_practice_batch', async () => {
+    const { error } = await createSeedDb().rpc('save_practice_batch', {
+      p_practice: [],
+      p_states: [],
+      p_filter_type: 'own',
+      p_personal_only: false,
+    });
+
+    expect(error).not.toBeNull();
+    expect(error?.message ?? '').toContain('authenticated caller');
+  });
+
+  it('keeps cram a zero-write success', async () => {
+    const deckId = await ensureDeck(baseUser, 'cram');
+    const ids = [prefixedUuid('a4000000-0000-4000-8000-', 1)];
+    await seedCards(baseUser, deckId, ids, 'cram');
+    await mockSignedInUser(baseUser);
+
+    const result = await postBatch({
+      mode: 'cram',
+      items: [{ flashcardId: ids[0]!, wasCorrect: true, confidenceLevel: 3 }],
+    });
+
+    expect(result.status, result.text).toBe(200);
+    expect(result.body?.data).toEqual({ success: true, results: [] });
+    expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(0);
+    expect(await countRows('flashcard_review_state', baseUser.id, ids)).toBe(0);
+  });
+
+  it('creates the stage-3 leech suspension in the same atomic save', async () => {
+    const deckId = await ensureDeck(baseUser, 'leech');
+    const ids = [prefixedUuid('a5000000-0000-4000-8000-', 1)];
+    const cardId = ids[0]!;
+    await seedCards(baseUser, deckId, ids, 'leech');
+    await insertReviewStates([
+      stateRow(baseUser.id, cardId, {
+        sm2_lapse_count: 9,
+        is_leech: true,
+        leech_stage: 2,
+        leech_rest_until: '2027-01-01T00:00:00.000Z',
+      }),
+    ]);
+    await mockSignedInUser(baseUser);
+
+    const result = await postBatch({
+      mode: 'review',
+      items: [{ flashcardId: cardId, wasCorrect: false, confidenceLevel: 1 }],
+    });
+
+    expect(result.status, result.text).toBe(200);
+    expect(result.body?.data?.results).toHaveLength(1);
+    expect(result.body?.data?.results[0]).toMatchObject({
+      flashcardId: cardId,
+      isLeech: true,
+      leechStage: 3,
+      leechRestUntil: null,
+      suspended: true,
+    });
+    expect(await countRows('flashcard_practice', baseUser.id, ids)).toBe(1);
+    expect(await countRows('suspended_cards', baseUser.id, ids)).toBe(1);
+    const { data: state } = await createSeedDb()
+      .from('flashcard_review_state')
+      .select('leech_stage, leech_rest_until, sm2_lapse_count, is_leech')
+      .eq('user_id', baseUser.id)
+      .eq('flashcard_id', cardId)
+      .maybeSingle();
+    expect(state).toMatchObject({
+      leech_stage: 3,
+      leech_rest_until: null,
+      sm2_lapse_count: 10,
+      is_leech: true,
+    });
+    const { data: suspension } = await createSeedDb()
+      .from('suspended_cards')
+      .select('reason')
+      .eq('user_id', baseUser.id)
+      .eq('flashcard_id', cardId)
+      .maybeSingle();
+    expect(suspension?.reason).toBe('leech');
+  });
+
+  it('drops foreign cards exactly like missing ones and keeps cross-tenant writes empty', async () => {
+    const ownDeck = await ensureDeck(baseUser, 'own');
+    const foreignDeck = await ensureDeck(foreignUser, 'foreign');
+    const ownId = prefixedUuid('a6000000-0000-4000-8000-', 1);
+    const foreignCardId = prefixedUuid('a6000000-0000-4000-8000-', 2);
+    const missingId = prefixedUuid('a6000000-0000-4000-8000-', 3);
+    const orgOwnedCardId = prefixedUuid('a6000000-0000-4000-8000-', 4);
+    await seedCards(baseUser, ownDeck, [ownId], 'own');
+    await seedCards(baseUser, ownDeck, [orgOwnedCardId], 'org own', orgId);
+    await seedCards(foreignUser, foreignDeck, [foreignCardId], 'foreign');
+
+    await mockSignedInUser(baseUser);
+    const result = await postBatch({
+      mode: 'review',
+      items: [ownId, foreignCardId, orgOwnedCardId, missingId].map((flashcardId) => ({
+        flashcardId,
+        wasCorrect: true,
+        confidenceLevel: 3,
+      })),
+    });
+
+    expect(result.status, result.text).toBe(200);
+    expect(result.body?.data?.results.map((row) => row.flashcardId)).toEqual([ownId]);
+    expect(await countRows('flashcard_practice', baseUser.id, [ownId])).toBe(1);
+    expect(await countRows('flashcard_review_state', baseUser.id, [ownId])).toBe(1);
+    expect(
+      await countRows('flashcard_practice', baseUser.id, [
+        foreignCardId,
+        orgOwnedCardId,
+        missingId,
+      ]),
+    ).toBe(0);
+    expect(
+      await countRows('flashcard_review_state', baseUser.id, [
+        foreignCardId,
+        orgOwnedCardId,
+        missingId,
+      ]),
+    ).toBe(0);
+
+    const foreignClient = await signInClient(foreignUser);
+    const crossTenant = await foreignClient.rpc('save_practice_batch', {
+      p_practice: [
+        {
+          flashcard_id: ownId,
+          was_correct: true,
+          confidence_level: 3,
+          session_id: null,
+        },
+      ],
+      p_states: [stateRow(foreignUser.id, ownId)],
+      p_filter_type: 'any',
+      p_personal_only: false,
+    });
+    expect(crossTenant.error).toBeNull();
+    expect(crossTenant.data).toEqual({ results: [] });
+    expect(await countRows('flashcard_practice', baseUser.id, [ownId])).toBe(1);
+    expect(await countRows('flashcard_review_state', baseUser.id, [ownId])).toBe(1);
+    expect(await countRows('flashcard_practice', foreignUser.id, [ownId])).toBe(0);
+  });
+
+  it('matches sequential log load-balance dates for a same-batch write order', async () => {
+    const logUser = await createTestUser({ role: 'student' });
+    const batchUser = await createTestUser({ role: 'student' });
+    userIds.push(logUser.id, batchUser.id);
+
+    const naturalBase = new Date();
+    naturalBase.setDate(naturalBase.getDate() + 100);
+    naturalBase.setHours(0, 0, 0, 0);
+    const nextDay = new Date(naturalBase);
+    nextDay.setDate(nextDay.getDate() + 1);
+
+    async function seedParityUser(user: TestUserFixture, prefix: string) {
+      const deckId = await ensureDeck(user, `parity-${prefix.slice(0, 4)}`);
+      const allIds = [1, 2, 3, 4, 5, 6, 7].map((index) => prefixedUuid(prefix, index));
+      await seedCards(user, deckId, allIds, `parity ${prefix}`);
+      const pairIds = allIds.slice(3);
+      await insertReviewStates([
+        stateRow(user.id, allIds[0]!, { next_review_at: naturalBase.toISOString() }),
+        stateRow(user.id, allIds[1]!, { next_review_at: naturalBase.toISOString() }),
+        stateRow(user.id, allIds[2]!, { next_review_at: nextDay.toISOString() }),
+        ...pairIds.map((flashcardId) =>
+          stateRow(user.id, flashcardId, {
+            interval_days: 40,
+            repetitions: 1,
+            easiness_factor: 2.5,
+            next_review_at: '2099-01-01T00:00:00.000Z',
+          }),
+        ),
+      ]);
+      return pairIds;
+    }
+
+    const logPairIds = await seedParityUser(logUser, 'b1000000-0000-4000-8000-');
+    const batchPairIds = await seedParityUser(batchUser, 'b2000000-0000-4000-8000-');
+
+    await mockSignedInUser(logUser);
+    for (const id of logPairIds) {
+      const { request, params } = createNextRequestWithParams(
+        `http://localhost/api/v1/flashcards/${id}/practice`,
+        { id },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wasCorrect: true, confidenceLevel: 3 }),
+        },
+      );
+      const response = await logPractice(request, { params });
+      expect(response.status, await response.clone().text()).toBe(201);
+    }
+
+    await mockSignedInUser(batchUser);
+    const batchResult = await postBatch({
+      mode: 'review',
+      items: batchPairIds.map((flashcardId) => ({
+        flashcardId,
+        wasCorrect: true,
+        confidenceLevel: 3,
+      })),
+    });
+    expect(batchResult.status, batchResult.text).toBe(200);
+    expect(batchResult.body?.data?.results).toHaveLength(4);
+
+    async function offsets(userId: string, ids: readonly string[]): Promise<number[]> {
+      const { data, error } = await createSeedDb()
+        .from('flashcard_review_state')
+        .select('flashcard_id, next_review_at')
+        .eq('user_id', userId)
+        .in('flashcard_id', [...ids]);
+      if (error) throw new Error(`read parity states failed: ${error.message}`);
+      const byId = new Map(data.map((row) => [row.flashcard_id, row.next_review_at]));
+      return ids.map((id) => {
+        const iso = byId.get(id);
+        if (!iso) throw new Error(`missing review state for ${id}`);
+        return Math.floor((new Date(iso).getTime() - naturalBase.getTime()) / 86_400_000 + 0.5);
+      });
+    }
+
+    const logOffsets = await offsets(logUser.id, logPairIds);
+    const batchOffsets = await offsets(batchUser.id, batchPairIds);
+    expect(new Set(logOffsets).size).toBe(4);
+    expect(batchOffsets).toEqual(logOffsets);
+  });
+
+  it('keeps dropped cards out of load-balance dates for later in-scope cards', async () => {
+    const logUser = await createTestUser({ role: 'student' });
+    const batchUser = await createTestUser({ role: 'student' });
+    userIds.push(logUser.id, batchUser.id);
+
+    const logDeckId = await ensureDeck(logUser, 'drop-parity-log');
+    const batchDeckId = await ensureDeck(batchUser, 'drop-parity-batch');
+    const foreignDeckId = await ensureDeck(foreignUser, 'drop-parity-foreign');
+    const logCardId = prefixedUuid('b5000000-0000-4000-8000-', 1);
+    const batchCardId = prefixedUuid('b5000000-0000-4000-8000-', 2);
+    const missingId = prefixedUuid('b5000000-0000-4000-8000-', 3);
+    const foreignCardId = prefixedUuid('b5000000-0000-4000-8000-', 4);
+    await seedCards(logUser, logDeckId, [logCardId], 'drop-parity-log');
+    await seedCards(batchUser, batchDeckId, [batchCardId], 'drop-parity-batch');
+    await seedCards(foreignUser, foreignDeckId, [foreignCardId], 'drop-parity-foreign');
+
+    await mockSignedInUser(logUser);
+    expect((await postLogConfidence4(missingId)).status).toBe(404);
+    expect((await postLogConfidence4(foreignCardId)).status).toBe(404);
+    expect((await postLogConfidence4(logCardId)).status).toBe(201);
+
+    await mockSignedInUser(batchUser);
+    const batchResult = await postBatch({
+      mode: 'review',
+      items: [missingId, foreignCardId, batchCardId].map((flashcardId) => ({
+        flashcardId,
+        wasCorrect: true,
+        confidenceLevel: 4,
+      })),
+    });
+    expect(batchResult.status, batchResult.text).toBe(200);
+    expect(batchResult.body?.data?.results.map((row) => row.flashcardId)).toEqual([batchCardId]);
+
+    expect(await nextReviewAtFor(batchUser.id, batchCardId)).toBe(
+      await nextReviewAtFor(logUser.id, logCardId),
+    );
+  });
+
+  it('aggregates get_review_load_counts with JS Math.round offsets, clamped fuzz and actor isolation', async () => {
+    const deckId = await ensureDeck(isolatedUser, 'rounding');
+    const foreignDeckId = await ensureDeck(foreignUser, 'rounding-foreign');
+    const ids = Array.from({ length: 8 }, (_, index) =>
+      prefixedUuid('b3000000-0000-4000-8000-', index + 1),
+    );
+    const foreignCardId = prefixedUuid('b4000000-0000-4000-8000-', 1);
+    await seedCards(isolatedUser, deckId, ids, 'rounding');
+    await seedCards(foreignUser, foreignDeckId, [foreignCardId], 'rounding foreign');
+    const base = new Date('2026-06-15T00:00:00.000Z');
+    const baseMs = base.getTime();
+    const dayMs = 86_400_000;
+    const atDays = (days: number) => new Date(baseMs + days * dayMs).toISOString();
+    await insertReviewStates([
+      stateRow(isolatedUser.id, ids[0]!, { next_review_at: atDays(0.4) }),
+      stateRow(isolatedUser.id, ids[1]!, { next_review_at: atDays(-0.4) }),
+      stateRow(isolatedUser.id, ids[2]!, { next_review_at: atDays(0.6) }),
+      stateRow(isolatedUser.id, ids[3]!, { next_review_at: atDays(-0.6) }),
+      stateRow(isolatedUser.id, ids[4]!, { next_review_at: atDays(3.4) }),
+      stateRow(isolatedUser.id, ids[5]!, { next_review_at: atDays(-2.6) }),
+      stateRow(isolatedUser.id, ids[6]!, { next_review_at: atDays(3.6) }),
+      stateRow(isolatedUser.id, ids[7]!, { next_review_at: atDays(-3.2) }),
+      stateRow(foreignUser.id, foreignCardId, { next_review_at: atDays(0.4) }),
+    ]);
+
+    const client = await signInClient(isolatedUser);
+    const result = await client.rpc('get_review_load_counts', {
+      p_bases: [base.toISOString()],
+      p_fuzz: 9,
+    });
+    expect(result.error).toBeNull();
+    const rows = asJson<Array<{ base: string; offset: number; count: number }>>(result.data);
+    expect(rows).toHaveLength(7);
+    const counts = new Map(rows.map((row) => [row.offset, row.count]));
+    expect(counts).toEqual(
+      new Map([
+        [-3, 1],
+        [-2, 0],
+        [-1, 1],
+        [0, 2],
+        [1, 1],
+        [2, 0],
+        [3, 1],
+      ]),
+    );
+
+    const otherClient = await signInClient(foreignUser);
+    const other = await otherClient.rpc('get_review_load_counts', {
+      p_bases: [base.toISOString()],
+      p_fuzz: 3,
+    });
+    expect(other.error).toBeNull();
+    const otherRows = asJson<Array<{ offset: number; count: number }>>(other.data);
+    expect(otherRows).toHaveLength(7);
+    expect(new Map(otherRows.map((row) => [row.offset, row.count]))).toEqual(
+      new Map([
+        [-3, 0],
+        [-2, 0],
+        [-1, 0],
+        [0, 1],
+        [1, 0],
+        [2, 0],
+        [3, 0],
+      ]),
+    );
+
+    // The owner connection bypasses RLS, so the explicit actor filter alone
+    // keeps the foreign state out of the isolated user's counts.
+    const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      await sql`select set_config('request.jwt.claims', ${JSON.stringify({ sub: isolatedUser.id })}, false)`;
+      const [ownerResult] = await sql`
+        select public.get_review_load_counts(array[${base.toISOString()}]::timestamptz[], 3) as payload
+      `;
+      const ownerRows = asJson<Array<{ offset: number; count: number }>>(ownerResult?.payload);
+      expect(new Map(ownerRows.map((row) => [row.offset, row.count]))).toEqual(counts);
+    } finally {
+      await sql.end();
+    }
   });
 });

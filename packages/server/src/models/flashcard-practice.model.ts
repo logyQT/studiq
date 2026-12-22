@@ -54,7 +54,10 @@ export const BatchPracticeItemSchema = registry.register(
 export const BatchPracticeSchema = registry.register(
   'BatchFlashcardPracticeRequest',
   z.object({
-    items: z.array(BatchPracticeItemSchema).min(1, { error: ValidationErrorCode.TOO_FEW }),
+    items: z
+      .array(BatchPracticeItemSchema)
+      .min(1, { error: ValidationErrorCode.TOO_FEW })
+      .max(100, { error: ValidationErrorCode.TOO_MANY }),
     mode: PracticeModeSchema,
   }),
 );
@@ -101,6 +104,34 @@ export interface BatchPracticeResultItem {
   leechRestUntil: string | null;
   suspended: boolean;
 }
+
+/** One result row of `save_practice_batch` (a `json` column). */
+export const BatchPracticeResultItemSchema = z.object({
+  flashcardId: z.string(),
+  isLeech: z.boolean(),
+  leechStage: z.number(),
+  leechRestUntil: z.string().nullish().default(null),
+  suspended: z.boolean(),
+});
+
+/** Payload of `save_practice_batch`: one result per eligible input item, in input order. */
+export const SavePracticeBatchSchema = z.object({
+  results: z.array(BatchPracticeResultItemSchema).default([]),
+});
+
+export type SavePracticeBatchPayload = z.infer<typeof SavePracticeBatchSchema>;
+
+/** One nonzero or zero bucket of `get_review_load_counts`. */
+export const ReviewLoadCountSchema = z.object({
+  base: z.string(),
+  offset: z.number(),
+  count: z.number(),
+});
+
+/** Payload of `get_review_load_counts`: one row per base and offset in the fuzz window. */
+export const ReviewLoadCountsSchema = z.array(ReviewLoadCountSchema);
+
+export type ReviewLoadCount = z.infer<typeof ReviewLoadCountSchema>;
 /**
  * Payload of `get_due_breakdown` (a `json` column from PostgREST's point of view).
  * `byTopic`/`byDeck` default to `[]` so a partial payload still parses.

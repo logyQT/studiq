@@ -51,12 +51,11 @@ export const PATH_LABELS: Record<string, BreadcrumbEntry> = {
   '/edu/quizzes': { labelKey: 'EduQuizzesPage.title' },
   '/edu/quizzes/new': { labelKey: 'EduQuizNewPage.title' },
   '/edu/quizzes/*/edit': { labelKey: 'EduQuizEditPage.title' },
+  '/edu/quizzes/*/print': { labelKey: 'Breadcrumbs.print_quiz' },
 
   '/edu/assignments': { labelKey: 'EduAssignmentsPage.title' },
   '/edu/assignments/new': { labelKey: 'EduAssignmentNewPage.title' },
-  '/edu/assignments/settings': { labelKey: 'EduAssignmentSettingsPage.title' },
   '/edu/assignments/*/edit': { labelKey: 'EduAssignmentEditPage.title' },
-  '/edu/assignments/*/print': { labelKey: 'Breadcrumbs.print_assignment' },
   '/edu/assignments/*/results': { labelKey: 'EduAssignmentResultsPage.title' },
   // `[studentId]` / `[qId]` are UUIDs, dropped before the route lookup — there is
   // deliberately no `/…/results/*` entry (keep the trail free of raw ids).
