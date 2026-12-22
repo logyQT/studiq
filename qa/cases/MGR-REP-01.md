@@ -51,13 +51,14 @@ tenant with the same shape instead:
 - Sidebar „Zgłoszenia” opens `/manage/reports`; the page heading is „Zgłoszenia” and
   the description is exactly „Zgłoszenia dotyczące pytań i grup w Twojej
   organizacji.”. The toolbar above the list has the search field „Szukaj po treści
-  pytania lub nazwy grupy”, the status filter „Wszystkie” and the sort „Ostatnia
-  aktywność”. The sidebar entry carries the unread-count badge.
-- One card per report: avatar + the counterpart's name (the student, because the
+  pytania lub nazwy grupy”, the status filter „Otwarte” (the default) and the
+  sort „Ostatnia aktywność”. The sidebar entry carries the unread-count badge.
+- One table row per report with columns „Zgłaszający”, „Problem”, „Status”,
+  „Data” and „Akcje”: avatar + the counterpart's name (the student, because the
   manager participates in neither thread as a reporter), an unread dot for a new
-  report, the status badge „Otwarte” on the right and the date `DD.MM.YYYY`. The
-  second line is the question content for a question report and „Grupa: G1” for a
-  group report.
+  report, the status badge „Otwarte” and the date `DD.MM.YYYY`. The problem column
+  is the question content for a question report and „Grupa: G1” for a group report.
+  The actions column has an object link and a conversation link, each with a tooltip.
 - The question report between the student and the teacher is listed for the manager
   even though the manager is neither reporter nor recipient — i.e. the whole
   organization's reports are visible, not just the manager's own threads.

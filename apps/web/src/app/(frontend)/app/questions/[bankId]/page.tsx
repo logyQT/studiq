@@ -1,8 +1,4 @@
 import BankDetailClient from '@/app/(frontend)/app/questions/[bankId]/bank-detail-client';
+import { createBankDetailPage } from '@/components/questions/bank-detail-page';
 
-export default async function AppQuestionBankDetailPage(props: {
-  params: Promise<{ bankId: string }>;
-}) {
-  const { bankId } = await props.params;
-  return <BankDetailClient bankId={bankId} />;
-}
+export default createBankDetailPage(BankDetailClient);

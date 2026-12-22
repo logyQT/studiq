@@ -230,6 +230,9 @@ export { HoverCard, HoverCardContent, HoverCardTrigger } from './components/ui/h
 // ── Input ──────────────────────────────────────────────────────────────────
 export { Input } from './components/ui/input';
 
+// ── Icon Button ────────────────────────────────────────────────────────────
+export { IconButton, type IconButtonProps } from './components/ui/icon-button';
+
 // ── Input Group ────────────────────────────────────────────────────────────
 export {
   InputGroup,
