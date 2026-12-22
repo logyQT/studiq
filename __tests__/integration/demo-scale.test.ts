@@ -373,7 +373,7 @@ describe('demo-scale script', () => {
 
       const result = runScript('demo-scale.ts', ['--copies', '1', '--yes']);
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain('demo-scale failed');
+      expect(result.stderr).toContain('question_report_messages_pkey');
 
       await withSql(async (sql) => {
         const [scaledGroups] = await sql<{ count: number }[]>`
