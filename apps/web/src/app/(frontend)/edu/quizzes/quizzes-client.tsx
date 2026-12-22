@@ -46,6 +46,7 @@ function QuizzesLibrary({ canTemplates }: { canTemplates: boolean }) {
     <CollectionScreen<QuizRow>
       t={t}
       screen={screen}
+      title={t('title')}
       actions={
         <Button asChild>
           <Link href="/edu/quizzes/new">
@@ -55,7 +56,6 @@ function QuizzesLibrary({ canTemplates }: { canTemplates: boolean }) {
       }
       searchPlaceholder={t('search_placeholder')}
       hint={<FirstVisitHint id="quizzes" />}
-      countLabel={(total) => t('quizzes_count', { count: total })}
       skeleton={<CollectionCardSkeleton />}
       skeletonCount={12}
       emptyIcon={<ScrollText className="h-10 w-10 text-muted-foreground" />}

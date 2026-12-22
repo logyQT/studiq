@@ -15,7 +15,6 @@ import {
   contentFormDialogProps,
   useCollectionScreen,
 } from '@/components/shared/collection-screen';
-import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
@@ -154,9 +153,7 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
       t={t}
       screen={screen}
       title={t('title')}
-      titleAction={
-        <CollectionTitleMenu title={t('title')} t={t} onImport={() => setImportOpen(true)} />
-      }
+      onImport={() => setImportOpen(true)}
       actions={
         <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_deck')}

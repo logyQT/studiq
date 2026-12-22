@@ -126,8 +126,11 @@ test.describe('@case:EDU-QZ-01 @area:EDU @prio:P2 create a quiz', () => {
     // --- Step 1: „Nowy quiz” -------------------------------------------------
     await page.goto('/edu/quizzes');
     await expect(page).toHaveURL(/\/edu\/quizzes$/);
-    // The list follows the deck page: the trail names the page, there is no h1.
+    // The list follows the deck page: the header and the trail name the page.
     await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.listTitle);
+    await expect(
+      page.getByRole('heading', { level: 1, name: COPY.listTitle, exact: true }),
+    ).toBeVisible();
 
     const newQuizLink = page.getByRole('link', { name: COPY.newQuiz, exact: true });
     await expect(newQuizLink).toHaveCount(1);

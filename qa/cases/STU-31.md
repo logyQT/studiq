@@ -71,8 +71,8 @@ they are another author's banks — the student owns neither.
 - The „Grupy” row selects every group the student belongs to — the trigger then shows a
   „Grupy” chip — while the groups themselves open in a panel beside the list, where a
   single group can be ticked to narrow the list to the banks shared with it.
-- Sorting: „Najnowsze” (default), „Ostatnio zmienione”, „Najstarsze”, „Nazwa A-Z”,
-  „Nazwa Z-A”. Name ordering is case-insensitive enough for the assertions here
-  (Geografia → Historia → Moje notatki STU-31 ascending).
+- Sorting: „Od najnowszych” (default), „Ostatnio edytowane”, „Od najstarszych”,
+  „Nazwa (A-Z)”, „Nazwa (Z-A)”. Name ordering is case-insensitive enough for the assertions
+  here (Geografia → Historia → Moje notatki STU-31 ascending).
 - The case's „Szukaj banków…” uses a typographic ellipsis; the shipped placeholder uses
   three periods. Cosmetic only — the spec asserts the shipped text.

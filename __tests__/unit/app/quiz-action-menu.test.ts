@@ -343,9 +343,15 @@ describe.each([CARD, BUILDER])('%s', (file) => {
 describe('quiz list screen', () => {
   const text = read(LIST);
 
-  it('has no page header and no ad-hoc card grid', () => {
-    expect(text).not.toContain('ListPageHeader');
+  it('uses the shared page header with no ad-hoc card grid', () => {
+    expect(text).toContain("title={t('title')}");
+    expect(text).not.toContain('titleAction');
     expect(text).not.toContain('md:grid-cols-2');
+  });
+
+  it('has no total quiz count line', () => {
+    expect(text).not.toContain('countLabel');
+    expect(text).not.toContain('quizzes_count');
   });
 
   it('keeps the entitlement gate in front of the toolbar, the rows and the create action', () => {
@@ -377,7 +383,7 @@ describe('quiz row card', () => {
   const text = read(CARD);
 
   it('uses the shared card primitives with the quiz glyph', () => {
-    for (const primitive of ['<CardRow', '<CardPanel', '<CardOpenButton', 'glyph="quiz"']) {
+    for (const primitive of ['<CardRow', '<CardPanel', '<CardFooter', 'glyph="quiz"']) {
       expect(text).toContain(primitive);
     }
   });

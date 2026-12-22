@@ -12,7 +12,6 @@ import { TopicCard } from '@/components/flashcards/cards/topic-card';
 import { TopicFormDialog } from '@/components/flashcards/shared/topic-form-dialog';
 import { TopicViewDialog } from '@/components/flashcards/shared/topic-view-dialog';
 import { CollectionScreen, useCollectionScreen } from '@/components/shared/collection-screen';
-import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
@@ -121,7 +120,6 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       t={t}
       screen={screen}
       title={t('title')}
-      titleAction={<CollectionTitleMenu title={t('title')} t={t} />}
       actions={
         <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_topic')}
