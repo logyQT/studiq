@@ -149,7 +149,11 @@ export default function PerQuestionGradingClient() {
               </div>
 
               {closestSpelling && spellingAttempt?.trim() ? (
-                <SpellingFeedback attempt={spellingAttempt} accepted={[closestSpelling]} />
+                <SpellingFeedback
+                  attempt={spellingAttempt}
+                  accepted={[closestSpelling]}
+                  answerLabel="student"
+                />
               ) : studentData.answerText ? (
                 <p className="text-sm">{t('student_answer', { text: studentData.answerText })}</p>
               ) : (

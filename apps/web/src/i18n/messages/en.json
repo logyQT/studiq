@@ -3976,6 +3976,8 @@
     "verdict_close": "Close match",
     "verdict_not_close": "Not close",
     "yours": "Yours",
+    "selected": "Selected answer",
+    "student": "Student answer",
     "correct": "Correct"
   },
   "AnswerImageUpload": {

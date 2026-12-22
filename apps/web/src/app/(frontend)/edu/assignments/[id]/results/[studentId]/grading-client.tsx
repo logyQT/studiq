@@ -221,6 +221,7 @@ function GradingSheet() {
                     <SpellingFeedback
                       attempt={studentAnswer?.text_answer}
                       accepted={acceptedSpellings}
+                      answerLabel="selected"
                     />
                   ) : (
                     <div className="text-sm space-y-1">
