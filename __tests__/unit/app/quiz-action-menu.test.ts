@@ -377,7 +377,7 @@ describe('quiz row card', () => {
   const text = read(CARD);
 
   it('uses the shared card primitives with the quiz glyph', () => {
-    for (const primitive of ['<CardRow', '<CardPanel', '<CardOpenButton', 'glyph="quiz"']) {
+    for (const primitive of ['<CardRow', '<CardPanel', '<CardFooter', 'glyph="quiz"']) {
       expect(text).toContain(primitive);
     }
   });
