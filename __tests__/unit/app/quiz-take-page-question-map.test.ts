@@ -2,7 +2,7 @@ import { createElement, type EffectCallback } from 'react';
 import type * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import QuizTakingPage from '@/app/(frontend)/app/study/session/quiz/[attemptId]/page';
+import QuizTakingClient from '@/app/(frontend)/app/study/session/quiz/[attemptId]/quiz-taking-client';
 
 const mount = vi.hoisted(() => ({
   states: [] as unknown[],
@@ -71,8 +71,14 @@ function loadedAttempt(): Record<string, unknown> {
 function renderPage(): string {
   mount.cursor = 0;
   mount.effects.length = 0;
-  mount.states = [loadedAttempt(), false, 0, { 'q-1': 'q-1-a', 'q-2': '   ' }, false, new Set([2])];
-  return renderToStaticMarkup(createElement(QuizTakingPage));
+  mount.states = [0, { 'q-1': 'q-1-a', 'q-2': '   ' }, false, false, {}, new Set([2])];
+  return renderToStaticMarkup(
+    createElement(QuizTakingClient, {
+      attemptId: 'a-1',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fixture builds the same detail shape the loader passes
+      initialAttempt: loadedAttempt() as never,
+    }),
+  );
 }
 
 describe('quiz take page question map', () => {
