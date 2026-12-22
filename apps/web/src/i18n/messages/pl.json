@@ -257,7 +257,9 @@
     "bank_not_found": "Nie znaleziono banku pytań",
     "bank_not_found_desc": "Ten bank pytań mógł zostać usunięty lub nie masz do niego dostępu.",
     "group_not_found": "Nie znaleziono grupy",
-    "group_not_found_desc": "Ta grupa mogła zostać usunięta lub nie masz do niej dostępu."
+    "group_not_found_desc": "Ta grupa mogła zostać usunięta lub nie masz do niej dostępu.",
+    "role_not_found": "Nie znaleziono roli",
+    "role_not_found_desc": "Ta rola mogła zostać usunięta lub nie masz do niej dostępu."
   },
   "Navbar": {
     "logo": "StudiQ",
@@ -1670,6 +1672,8 @@
     "section_classes": "Grupy",
     "section_organization": "Organizacja",
     "perms_hint": "Zaznacz uprawnienia, które ma mieć ta rola, i wybierz ich zakres. Odznaczone uprawnienie nie jest przyznane.",
+    "back_to_roles": "Wróć do ról",
+    "perms_read_only": "Możesz przeglądać uprawnienia tej roli, ale nie możesz ich zmieniać.",
     "perms_authority_hint": "Możesz przyznawać tylko uprawnienia i zakresy, które sam posiadasz.",
     "perms_scope_denied": "Nie masz tego uprawnienia w tym zakresie.",
     "action_read": "Odczyt",
@@ -3302,6 +3306,15 @@
     "page_description_student": "Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.",
     "page_description_teacher": "Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.",
     "page_description_manager": "Zgłoszenia dotyczące pytań i grup w Twojej organizacji.",
+    "table_label": "Zgłoszenia",
+    "col_reporter": "Zgłaszający",
+    "col_problem": "Problem",
+    "col_status": "Status",
+    "col_date": "Data",
+    "col_actions": "Akcje",
+    "open_reported_object": "Przejdź do zgłoszonego obiektu",
+    "show_conversation": "Pokaż rozmowę",
+    "reported_object_unavailable": "Ten obiekt nie ma strony w tym widoku",
     "reply_placeholder": "Napisz odpowiedź...",
     "report_target_group": "Grupa: {name}",
     "status_open": "Otwarte",
@@ -3991,6 +4004,8 @@
     "verdict_close": "Blisko",
     "verdict_not_close": "Daleko od poprawnej pisowni",
     "yours": "Twoja odpowiedź",
+    "selected": "Wybrana odpowiedź",
+    "student": "Odpowiedź ucznia",
     "correct": "Poprawna odpowiedź"
   },
   "AnswerImageUpload": {

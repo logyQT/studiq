@@ -59,6 +59,7 @@ const COPY = {
   unread: 'Nieprzeczytane',
   replyPlaceholder: 'Napisz odpowiedź...',
   sendReply: 'Wyślij odpowiedź',
+  showConversation: 'Pokaż rozmowę',
 } as const;
 
 const BANK_NAME = 'EDU-REP-02 Bank pytań';
@@ -250,7 +251,9 @@ test.describe('@case:EDU-REP-02 @area:EDU @prio:P2 reply to a question report', 
     await expect(main.getByText(COPY.description, { exact: true })).toBeVisible();
 
     // The report row carries the question, the reporter, the date and the unread mark.
-    const reportRow = main.locator(`a[href="/edu/reports/${report.id}"]`);
+    const reportRow = main.locator('[data-slot="table-row"]').filter({
+      has: page.locator(`a[href="/edu/reports/${report.id}"]`),
+    });
     await expect(reportRow, 'the educator sees the student report').toBeVisible();
     await expect(reportRow).toContainText(QUESTION_CONTENT);
     await expect(reportRow).toContainText('QA student');
@@ -267,7 +270,7 @@ test.describe('@case:EDU-REP-02 @area:EDU @prio:P2 reply to a question report', 
     await expect(teacherNav.getByText('1', { exact: true })).toBeVisible();
 
     // Open the thread: the original message is there and the composer is empty.
-    await reportRow.click();
+    await reportRow.getByRole('link', { name: COPY.showConversation }).click();
     await expect(page).toHaveURL(new RegExp(`/edu/reports/${report.id}$`));
     await expect(main.getByText(REPORT_MESSAGE, { exact: true })).toBeVisible();
 

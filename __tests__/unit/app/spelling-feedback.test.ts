@@ -10,8 +10,14 @@ const copy = createTranslator({ locale: 'en', messages: en, namespace: 'Spelling
 const provider = (child: ReactElement) =>
   createElement(NextIntlClientProvider, { locale: 'en', messages: en }, child);
 
-function render(attempt: string, accepted: readonly string[]): string {
-  return renderToStaticMarkup(provider(createElement(SpellingFeedback, { attempt, accepted })));
+function render(
+  attempt: string,
+  accepted: readonly string[],
+  answerLabel?: 'yours' | 'selected' | 'student',
+): string {
+  return renderToStaticMarkup(
+    provider(createElement(SpellingFeedback, { attempt, accepted, answerLabel })),
+  );
 }
 
 describe('SpellingFeedback', () => {
@@ -88,6 +94,18 @@ describe('SpellingFeedback', () => {
     expect(html).toContain('✓');
     expect(html).toContain('house');
     expect(html).not.toContain(copy('yours'));
+  });
+
+  it('uses teacher answer labels on grading surfaces and renders no verdict dot', () => {
+    const selected = render('hous', ['house'], 'selected');
+    const student = render('hous', ['house'], 'student');
+
+    expect(selected).toContain(copy('selected'));
+    expect(selected).not.toContain(copy('yours'));
+    expect(selected).not.toContain('size-2');
+    expect(selected).not.toContain('border border-border/70');
+    expect(student).toContain(copy('student'));
+    expect(student).not.toContain(copy('yours'));
   });
 
   it('renders nothing for a blank answer or no accepted spellings', () => {

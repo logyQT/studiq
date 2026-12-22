@@ -33,22 +33,17 @@ import {
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, ShieldCheck } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  type OrgRoleDetail,
-  PermissionEditorDialog,
-  type RolePermission,
-} from '@/components/manage/role-permission-editor';
-import type { RolesTranslator } from '@/components/manage/role-permission-matrix';
 import { RoleRowActions } from '@/app/(frontend)/manage/roles/role-row-actions';
+import type { RolesTranslator } from '@/components/manage/role-permission-matrix';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { useOrgs } from '@/hooks/use-orgs';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { usePermission } from '@/hooks/use-permission';
-import { usePermissions } from '@/hooks/use-permissions';
 import { ApiError, apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { isArrayOf } from '@/lib/unknown-value';
@@ -66,11 +61,8 @@ interface OrgRole {
 export default function RolesPage() {
   const t = useTranslations('ManageRolesPage');
   const queryClient = useQueryClient();
+  const router = useRouter();
   const permission = usePermission();
-  // The raw authority map, so the editor can disable a scope the caller does not
-  // hold instead of letting the server answer 403 after the save.
-  const { data: permissionsData } = usePermissions();
-  const callerScopes = permissionsData?.permissions;
   const { activeOrg } = useOrgs();
   // The write gate is `org.role.manage` (ADR-0015 §4.4). `usePermission()` is a
   // provisional `false` until `/me/permissions` resolves, so the write affordances
@@ -82,8 +74,6 @@ export default function RolesPage() {
   const [editing, setEditing] = useState<OrgRole | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<OrgRole | null>(null);
-  const [permRole, setPermRole] = useState<OrgRoleDetail | null>(null);
-  const [permDialogOpen, setPermDialogOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,11 +91,7 @@ export default function RolesPage() {
   useOrgScopedLoad(load);
 
   async function handleSave(
-    role: {
-      name: string;
-      description?: string | null;
-      template?: RoleTemplateName;
-    },
+    role: { name: string; description?: string | null; template?: RoleTemplateName },
     id?: string,
   ) {
     try {
@@ -140,39 +126,6 @@ export default function RolesPage() {
       } else {
         toast.error(t('delete_failed'));
       }
-    }
-  }
-
-  async function openPermEditor(role: OrgRole) {
-    try {
-      setPermRole(await apiGet<OrgRoleDetail>(`/api/v1/organization/roles/${role.id}`));
-      setPermDialogOpen(true);
-    } catch {
-      toast.error(t('perms_save_failed'));
-    }
-  }
-
-  async function handleSavePermissions(
-    roleId: string,
-    permissions: RolePermission[],
-    entitlementProfile: EntitlementProfile | null,
-  ) {
-    try {
-      // One request: the profile rides with the permission rows, so a failed
-      // profile write can no longer leave a half-saved role behind a second PUT.
-      await apiPut(`/api/v1/organization/roles/${roleId}/permissions`, {
-        permissions,
-        entitlementProfile,
-      });
-      toast.success(t('perms_saved'));
-      setPermDialogOpen(false);
-      setPermRole(null);
-      void load();
-      // The saved role may be the caller's own (refused server-side) or a
-      // colleague's: either way the nav and the editor gate must re-ask.
-      invalidateAuthority(queryClient);
-    } catch {
-      toast.error(t('perms_save_failed'));
     }
   }
 
@@ -249,9 +202,7 @@ export default function RolesPage() {
                         roleName={role.name}
                         isSystem={role.isSystem}
                         t={t}
-                        onPermissions={() => {
-                          void openPermEditor(role);
-                        }}
+                        onPermissions={() => router.push(`/manage/roles/${role.id}`)}
                         onEdit={() => setEditing(role)}
                         onDelete={() => setDeleting(role)}
                       />
@@ -308,19 +259,6 @@ export default function RolesPage() {
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}
       />
-
-      <PermissionEditorDialog
-        key={permRole?.id ?? 'perm-editor'}
-        open={permDialogOpen}
-        onOpenChange={(o) => {
-          setPermDialogOpen(o);
-          if (!o) setPermRole(null);
-        }}
-        role={permRole}
-        t={t}
-        callerScopes={callerScopes}
-        onSave={handleSavePermissions}
-      />
     </div>
   );
 }
@@ -328,7 +266,7 @@ export default function RolesPage() {
 /**
  * Create/edit form. The template picker is create-only: a template describes the
  * permission rows a *new* role starts with (D17), so an edit never offers one —
- * permissions are edited in the permission dialog instead.
+ * permissions are edited on the role's own page instead.
  */
 interface RoleFormProps {
   initial?: OrgRole;
