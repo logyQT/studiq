@@ -18,7 +18,7 @@
  */
 import { SQL } from 'bun';
 import { join } from 'node:path';
-import { fail, finish, flag, option, printJson, resolveDbUrl } from './seed/cli';
+import { fail, finish, flag, printJson, resolveDbUrl } from './seed/cli';
 
 const USAGE = `usage: bun scripts/demo-scale.ts [--locale en|pl] [--copies N] [--yes] [--dry-run] [--json]
   --locale en|pl  demo tenant to scale (default: en)
@@ -49,8 +49,25 @@ interface ScaleSummary {
   reports: number;
 }
 
+function optionValue(args: string[], name: string, hint: string): string | undefined {
+  const prefix = `--${name}=`;
+  const inline = args.find((arg) => arg.startsWith(prefix));
+  if (inline !== undefined) {
+    const value = inline.slice(prefix.length);
+    if (!value) fail(`${USAGE}\n--${name} needs a value: ${hint}`);
+    return value;
+  }
+  const index = args.indexOf(`--${name}`);
+  if (index < 0) return undefined;
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith('--')) {
+    fail(`${USAGE}\n--${name} needs a value: ${hint}`);
+  }
+  return value;
+}
+
 function readLocale(args: string[]): DemoLocale {
-  const value = option(args, 'locale') ?? 'en';
+  const value = optionValue(args, 'locale', 'en or pl') ?? 'en';
   if (value !== 'en' && value !== 'pl') {
     fail(`${USAGE}\nunknown --locale "${value}": expected en or pl`);
   }
@@ -58,12 +75,21 @@ function readLocale(args: string[]): DemoLocale {
 }
 
 function readCopies(args: string[]): number {
-  const raw = option(args, 'copies') ?? '29';
+  const raw = optionValue(args, 'copies', 'an integer from 1 to 99') ?? '29';
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 1 || value > 99) {
     fail(`${USAGE}\n--copies must be an integer from 1 to 99 (got "${raw}")`);
   }
   return value;
+}
+
+/** The refusal message for a tenant that already has scaled groups. */
+function scaledRefusal(existing: number, locale: DemoLocale, orgId: string): string | undefined {
+  if (existing <= 0) return undefined;
+  return (
+    `demo-scale: tenant ${orgId} already has scaled groups; reset it with ` +
+    `bun scripts/demo-seed.ts --locale ${locale} --yes before scaling again`
+  );
 }
 
 function strayArgs(args: string[]): string[] {
@@ -159,38 +185,26 @@ CREATE TEMP TABLE map_report ON COMMIT DROP AS
 INSERT INTO public.topics (id, organization_id, created_by, name, created_at, visibility, updated_at)
 SELECT m.new_id, t.organization_id, t.created_by, t.name || ' · ' || m.r, t.created_at, t.visibility, t.updated_at
 FROM base_topics t JOIN map_topic m ON m.old_id = t.id;
-INSERT INTO public.topic_groups (topic_id, group_id)
-SELECT m.new_id, tg.group_id
-FROM base_topic_groups tg JOIN map_topic m ON m.old_id = tg.topic_id;
 INSERT INTO public.groups (id, organization_id, name, description, created_at, is_default, created_by)
 SELECT m.new_id, g.organization_id, g.name || ' · ' || m.r, g.description, g.created_at, false, g.created_by
 FROM base_groups g JOIN map_group m ON m.old_id = g.id;
+INSERT INTO public.topic_groups (topic_id, group_id)
+SELECT m.new_id, mg.new_id
+FROM base_topic_groups tg
+JOIN map_topic m ON m.old_id = tg.topic_id
+JOIN map_group mg ON mg.old_id = tg.group_id AND mg.r = m.r;
 INSERT INTO public.group_members (id, group_id, user_id, role, joined_at)
 SELECT pg_temp.demo_scale_uuid('scale:gm:' || m.new_id || ':' || gm.user_id),
        m.new_id, gm.user_id, gm.role, gm.joined_at
 FROM base_group_members gm JOIN map_group m ON m.old_id = gm.group_id;
-INSERT INTO public.flashcard_decks (id, organization_id, created_by, name, description, created_at, updated_at, visibility)
-SELECT m.new_id, d.organization_id, d.created_by, d.name || ' · ' || m.r, d.description, d.created_at, d.updated_at, d.visibility
-FROM base_decks d JOIN map_deck m ON m.old_id = d.id;
-INSERT INTO public.deck_groups (deck_id, group_id)
-SELECT m.new_id, dg.group_id
-FROM base_deck_groups dg JOIN map_deck m ON m.old_id = dg.deck_id;
-INSERT INTO public.flashcards (id, organization_id, created_by, front, back, created_at, visibility, deck_id, question_id)
-SELECT cm.new_id, f.organization_id, f.created_by, f.front, f.back, f.created_at, f.visibility, dm.new_id, f.question_id
-FROM base_flashcards f
-JOIN map_card cm ON cm.old_id = f.id
-JOIN map_deck dm ON dm.old_id = f.deck_id AND dm.r = cm.r;
-INSERT INTO public.flashcard_topic_assignments (flashcard_id, topic_id)
-SELECT cm.new_id, tm.new_id
-FROM base_card_topics ft
-JOIN map_card cm ON cm.old_id = ft.flashcard_id
-JOIN map_topic tm ON tm.old_id = ft.topic_id AND tm.r = cm.r;
 INSERT INTO public.question_banks (id, organization_id, created_by, name, description, created_at, updated_at, visibility)
 SELECT m.new_id, b.organization_id, b.created_by, b.name || ' · ' || m.r, b.description, b.created_at, b.updated_at, b.visibility
 FROM base_banks b JOIN map_bank m ON m.old_id = b.id;
 INSERT INTO public.bank_groups (bank_id, group_id)
-SELECT m.new_id, bg.group_id
-FROM base_bank_groups bg JOIN map_bank m ON m.old_id = bg.bank_id;
+SELECT m.new_id, mg.new_id
+FROM base_bank_groups bg
+JOIN map_bank m ON m.old_id = bg.bank_id
+JOIN map_group mg ON mg.old_id = bg.group_id AND mg.r = m.r;
 INSERT INTO public.questions (id, created_by, type, content, explanation, created_at, updated_at, organization_id, visibility, bank_id, status, version, model_answer)
 SELECT qm.new_id, q.created_by, q.type, q.content, q.explanation, q.created_at, q.updated_at, q.organization_id, q.visibility, bm.new_id, q.status, q.version, q.model_answer
 FROM base_questions q
@@ -205,6 +219,25 @@ SELECT qm.new_id, tm.new_id
 FROM base_question_topics qt
 JOIN map_question qm ON qm.old_id = qt.question_id
 JOIN map_topic tm ON tm.old_id = qt.topic_id AND tm.r = qm.r;
+INSERT INTO public.flashcard_decks (id, organization_id, created_by, name, description, created_at, updated_at, visibility)
+SELECT m.new_id, d.organization_id, d.created_by, d.name || ' · ' || m.r, d.description, d.created_at, d.updated_at, d.visibility
+FROM base_decks d JOIN map_deck m ON m.old_id = d.id;
+INSERT INTO public.deck_groups (deck_id, group_id)
+SELECT m.new_id, mg.new_id
+FROM base_deck_groups dg
+JOIN map_deck m ON m.old_id = dg.deck_id
+JOIN map_group mg ON mg.old_id = dg.group_id AND mg.r = m.r;
+INSERT INTO public.flashcards (id, organization_id, created_by, front, back, created_at, visibility, deck_id, question_id)
+SELECT cm.new_id, f.organization_id, f.created_by, f.front, f.back, f.created_at, f.visibility, dm.new_id, qm.new_id
+FROM base_flashcards f
+JOIN map_card cm ON cm.old_id = f.id
+JOIN map_deck dm ON dm.old_id = f.deck_id AND dm.r = cm.r
+LEFT JOIN map_question qm ON qm.old_id = f.question_id AND qm.r = cm.r;
+INSERT INTO public.flashcard_topic_assignments (flashcard_id, topic_id)
+SELECT cm.new_id, tm.new_id
+FROM base_card_topics ft
+JOIN map_card cm ON cm.old_id = ft.flashcard_id
+JOIN map_topic tm ON tm.old_id = ft.topic_id AND tm.r = cm.r;
 INSERT INTO public.quizzes (id, organization_id, created_by, name, description, created_at, updated_at)
 SELECT m.new_id, q.organization_id, q.created_by, q.name || ' · ' || m.r, q.description, q.created_at, q.updated_at
 FROM base_quizzes q JOIN map_quiz m ON m.old_id = q.id;
@@ -233,13 +266,50 @@ INSERT INTO public.assignment_questions (
   snapshot_version, withhold_from_review, released_at, taught_item
 )
 SELECT pg_temp.demo_scale_uuid('scale:aq:' || aq.id || ':' || am.r),
-       am.new_id, aq.question_id, aq.order_index, aq.points, aq.snapshot, aq.snapshot_key,
+       am.new_id, qm.new_id, aq.order_index, aq.points,
+       CASE WHEN aq.snapshot IS NULL THEN NULL ELSE jsonb_build_object(
+         'id', qm.new_id,
+         'content', q.content,
+         'type', q.type,
+         'question_answers', COALESCE((
+           SELECT jsonb_agg(
+             jsonb_build_object(
+               'id', pg_temp.demo_scale_uuid('scale:opt:' || o.id || ':' || am.r),
+               'content', o.content,
+               'order_index', o.order_index,
+               'match_group', o.match_group,
+               'match_side', o.match_side
+             ) ORDER BY o.order_index, o.id
+           )
+           FROM base_question_options o
+           WHERE o.question_id = aq.question_id
+         ), '[]'::jsonb)
+       ) END,
+       CASE WHEN aq.snapshot_key IS NULL THEN NULL ELSE jsonb_build_object(
+         'explanation', q.explanation,
+         'modelAnswer', q.model_answer,
+         'correctOptionIds', COALESCE((
+           SELECT jsonb_agg(pg_temp.demo_scale_uuid('scale:opt:' || o.id || ':' || am.r))
+           FROM base_question_options o
+           WHERE o.question_id = aq.question_id AND o.is_correct
+         ), '[]'::jsonb)
+       ) END,
        aq.snapshot_version, aq.withhold_from_review, aq.released_at, aq.taught_item
-FROM base_assignment_questions aq JOIN map_assignment am ON am.old_id = aq.assignment_id;
+FROM base_assignment_questions aq
+JOIN map_assignment am ON am.old_id = aq.assignment_id
+JOIN map_question qm ON qm.old_id = aq.question_id AND qm.r = am.r
+JOIN base_questions q ON q.id = aq.question_id;
+UPDATE public.teacher_assignments a
+SET question_count = src.question_count, total_points = src.total_points
+FROM base_assignments src
+JOIN map_assignment am ON am.old_id = src.id
+WHERE a.id = am.new_id;
 INSERT INTO public.assignment_targets (id, assignment_id, group_id, student_id, assigned_at)
 SELECT pg_temp.demo_scale_uuid('scale:target:' || at.id || ':' || am.r),
-       am.new_id, at.group_id, at.student_id, at.assigned_at
-FROM base_assignment_targets at JOIN map_assignment am ON am.old_id = at.assignment_id;
+       am.new_id, mg.new_id, at.student_id, at.assigned_at
+FROM base_assignment_targets at
+JOIN map_assignment am ON am.old_id = at.assignment_id
+LEFT JOIN map_group mg ON mg.old_id = at.group_id AND mg.r = am.r;
 INSERT INTO public.question_reports (
   id, question_id, organization_id, reported_by, teacher_id,
   reporter_last_read_at, teacher_last_read_at, created_at, updated_at,
@@ -249,10 +319,11 @@ SELECT mr.new_id, qm.new_id, r.organization_id, r.reported_by, r.teacher_id,
        r.reporter_last_read_at, r.teacher_last_read_at,
        r.created_at + (mr.r || ' minutes')::interval,
        r.updated_at + (mr.r || ' minutes')::interval,
-       r.group_id, r.status, r.resolved_at, r.resolved_by
+       gm.new_id, r.status, r.resolved_at, r.resolved_by
 FROM base_reports r
 JOIN map_report mr ON mr.old_id = r.id
-JOIN map_question qm ON qm.old_id = r.question_id AND qm.r = mr.r;
+LEFT JOIN map_question qm ON qm.old_id = r.question_id AND qm.r = mr.r
+LEFT JOIN map_group gm ON gm.old_id = r.group_id AND gm.r = mr.r;
 INSERT INTO public.question_report_messages (id, report_id, sender_id, body, created_at)
 SELECT pg_temp.demo_scale_uuid('scale:rm:' || rm.id || ':' || mr.r),
        mr.new_id, rm.sender_id, rm.body, rm.created_at + (mr.r || ' minutes')::interval
@@ -347,11 +418,9 @@ async function main(): Promise<void> {
       SELECT count(*)::int AS count FROM public.groups
       WHERE organization_id = ${orgId} AND name LIKE '% · %'
     `;
-    if ((existing[0]?.count ?? 0) > 0) {
-      console.error(
-        `demo-scale: tenant ${orgId} already has scaled groups; reset it with ` +
-          `bun scripts/demo-seed.ts --locale ${locale} --yes before scaling again`,
-      );
+    const refusal = scaledRefusal(existing[0]?.count ?? 0, locale, orgId);
+    if (refusal) {
+      console.error(refusal);
       await finish(sql, 1);
     }
 
@@ -387,4 +456,4 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+if (import.meta.main) await main();
