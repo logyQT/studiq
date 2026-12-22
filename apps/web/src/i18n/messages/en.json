@@ -4079,7 +4079,7 @@
   "BrandingPreview": {
     "preview_mode": "Preview mode",
     "unsaved_changes": "Unsaved theme changes",
-    "discard": "Discard changes",
+    "discard": "Discard preview changes",
     "back_to_settings": "Back to branding settings"
   }
 }

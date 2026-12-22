@@ -4079,7 +4079,7 @@
   "BrandingPreview": {
     "preview_mode": "Tryb podglądu",
     "unsaved_changes": "Niezapisane zmiany motywu",
-    "discard": "Odrzuć zmiany",
+    "discard": "Odrzuć zmiany podglądu",
     "back_to_settings": "Wróć do ustawień brandingu"
   }
 }
