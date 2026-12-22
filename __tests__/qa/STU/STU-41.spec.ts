@@ -269,10 +269,10 @@ test.describe('@case:STU-41 @area:STU @prio:P2 unread reports counter', () => {
     await expect(main.getByText(COPY.pageDescription, { exact: true })).toBeVisible();
 
     const firstRow = main.locator('[data-slot="table-row"]').filter({
-      has: main.locator(`a[href="/app/reports/${firstReport.id}"]`),
+      has: page.locator(`a[href="/app/reports/${firstReport.id}"]`),
     });
     const secondRow = main.locator('[data-slot="table-row"]').filter({
-      has: main.locator(`a[href="/app/reports/${secondReport.id}"]`),
+      has: page.locator(`a[href="/app/reports/${secondReport.id}"]`),
     });
     await expect(firstRow).toContainText(FIRST_QUESTION);
     await expect(secondRow).toContainText(SECOND_QUESTION);

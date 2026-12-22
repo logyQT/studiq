@@ -446,7 +446,7 @@ test.describe('@case:MGR-REP-01 @area:MGR @prio:P2 reports in the organization',
     await expect(rows).toHaveCount(2);
 
     const questionRow = rows.filter({
-      has: main.locator(`a[href="/manage/reports/${tenant.questionReportId}"]`),
+      has: page.locator(`a[href="/manage/reports/${tenant.questionReportId}"]`),
     });
     await expect(questionRow).toBeVisible();
     await expect(questionRow).toContainText(tenant.question.content);
@@ -457,7 +457,7 @@ test.describe('@case:MGR-REP-01 @area:MGR @prio:P2 reports in the organization',
     await expect(questionRow.getByRole('link', { name: COPY.showConversation })).toBeVisible();
 
     const groupRow = rows.filter({
-      has: main.locator(`a[href="/manage/reports/${tenant.groupReportId}"]`),
+      has: page.locator(`a[href="/manage/reports/${tenant.groupReportId}"]`),
     });
     await expect(groupRow).toBeVisible();
     // Expected result: a report „do grupy” is labelled „Grupa: <nazwa>”.

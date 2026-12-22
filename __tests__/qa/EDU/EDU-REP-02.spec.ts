@@ -252,7 +252,7 @@ test.describe('@case:EDU-REP-02 @area:EDU @prio:P2 reply to a question report', 
 
     // The report row carries the question, the reporter, the date and the unread mark.
     const reportRow = main.locator('[data-slot="table-row"]').filter({
-      has: main.locator(`a[href="/edu/reports/${report.id}"]`),
+      has: page.locator(`a[href="/edu/reports/${report.id}"]`),
     });
     await expect(reportRow, 'the educator sees the student report').toBeVisible();
     await expect(reportRow).toContainText(QUESTION_CONTENT);

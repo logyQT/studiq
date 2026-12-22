@@ -281,7 +281,7 @@ test.describe('@case:STU-40 @area:STU @prio:P2 student report thread replies', (
     await expect(main.getByText(COPY.description, { exact: true })).toBeVisible();
 
     const reportRow = main.locator('[data-slot="table-row"]').filter({
-      has: main.locator(`a[href="/app/reports/${report.id}"]`),
+      has: page.locator(`a[href="/app/reports/${report.id}"]`),
     });
     await expect(reportRow, 'the answered report is listed for its reporter').toBeVisible();
     await expect(reportRow).toContainText(QUESTION_CONTENT);

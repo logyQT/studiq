@@ -220,6 +220,7 @@ export function ReportThreadScreen({ reportId, basePath }: { reportId: string; b
           />
           <IconButton
             size="icon"
+            variant="default"
             label={t('send_reply')}
             onClick={handleSend}
             disabled={!reply.trim() || send.isPending}
