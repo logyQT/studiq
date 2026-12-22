@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Archivo, Geist, Geist_Mono } from 'next/font/google';
+import { Geist, Geist_Mono } from 'next/font/google';
 import { cookies } from 'next/headers';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
@@ -38,17 +38,6 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin', 'latin-ext'],
-});
-
-/*
- * Marketing headings set width rather than fake it with tracking, and
- * next/font ships only the axes a call asks for.
- */
-const archivo = Archivo({
-  variable: '--font-archivo-display',
-  subsets: ['latin', 'latin-ext'],
-  display: 'swap',
-  axes: ['wdth'],
 });
 
 /**
@@ -166,7 +155,7 @@ export default async function RootLayout({
   return (
     <html
       lang={locale}
-      className={`bg-background ${archivo.variable}`}
+      className="bg-background"
       data-route-surface={surface}
       data-brand-org={surface === 'app' && branding?.palette ? branding.orgId : undefined}
       suppressHydrationWarning

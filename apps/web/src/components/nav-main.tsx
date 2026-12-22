@@ -40,6 +40,7 @@ export function NavMain({
             >
               <Link
                 href={item.route}
+                prefetch={false}
                 data-nav-id={item.id}
                 onMouseEnter={() => prefetch(item.route)}
                 onFocus={() => prefetch(item.route)}
