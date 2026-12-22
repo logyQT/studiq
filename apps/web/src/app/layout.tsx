@@ -14,6 +14,7 @@ import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
 import { readActiveBranding, readRequestSurface } from '@/lib/branding-server';
+import { readAppBootstrap } from '@/lib/app-bootstrap';
 import { loadMessages } from '@/i18n/load-messages';
 import { INSTALLED_LAUNCH_REDIRECT } from '@/lib/installed-app';
 import { resolveLocale } from '@/lib/locale';
@@ -143,7 +144,11 @@ export default async function RootLayout({
   const surface = await readRequestSurface();
   // Branding and enforced scheme belong to the product app only. Public pages
   // keep the fixed StudiQ paper scheme even when an org is active in the session.
-  const branding = surface === 'app' ? await readActiveBranding() : null;
+  // The app bootstrap runs beside the branding read so both finish in one pass.
+  const [branding, bootstrap] =
+    surface === 'app'
+      ? await Promise.all([readActiveBranding(), readAppBootstrap()])
+      : [null, null];
   const paletteCss =
     surface === 'app' && branding?.palette && branding.orgId
       ? buildRootPaletteCss(branding.palette, branding.orgId)
@@ -188,8 +193,11 @@ export default async function RootLayout({
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
         {staging && <StagingBanner initiallyDismissed={stagingBannerDismissed} />}
         <IntlMessagesProvider locale={locale} messages={messages}>
-          <QueryProvider>
-            <AuthProvider>
+          <QueryProvider
+            initialOrgs={bootstrap?.orgs ?? null}
+            initialProfile={bootstrap?.profile ?? null}
+          >
+            <AuthProvider initialAuth={bootstrap?.auth ?? null}>
               <BrandingProvider initial={surface === 'app' ? branding : null}>
                 <ThemeProvider>
                   <LocaleAnnouncerProvider>

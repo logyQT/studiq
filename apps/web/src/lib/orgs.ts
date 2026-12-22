@@ -11,7 +11,7 @@ import {
 export interface OrgMembership {
   id: string;
   name: string;
-  slug: string;
+  slug?: string;
   orgRoleName: string;
   /** Localised role label from `org_roles.display_name`, when the API sends it. */
   orgRoleDisplayName?: string;
