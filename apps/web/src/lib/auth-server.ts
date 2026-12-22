@@ -100,12 +100,10 @@ function readStoredUser(session: Session): User | null {
  */
 function verifiedUser(
   claims: Record<string, unknown>,
+  id: string,
   stored: User | null,
   rowAccountType: AccountType | null,
 ): User | null {
-  const id = claims.sub;
-  if (typeof id !== 'string' || id.length === 0) return null;
-
   const storedMatch = stored?.id === id ? stored : null;
   const claimAppMetadata = isRecord(claims.app_metadata) ? claims.app_metadata : {};
   const appMetadata = rowAccountType
@@ -122,7 +120,7 @@ function verifiedUser(
     app_metadata: appMetadata,
     user_metadata: userMetadata,
     is_anonymous: typeof claims.is_anonymous === 'boolean' ? claims.is_anonymous : false,
-    created_at: storedMatch?.created_at ?? '',
+    created_at: storedMatch ? storedMatch.created_at : '',
   };
 }
 
@@ -154,7 +152,7 @@ export async function readVerifiedAuth(supabase: SupabaseClient): Promise<Verifi
   }
 
   const row = await readProfileRow(supabase, subject);
-  const user = verifiedUser(claims, stored, row.accountType);
+  const user = verifiedUser(claims, subject, stored, row.accountType);
   if (!user) {
     return { user: stored, session, claimedAccountType: null, claims, fullName: row.fullName };
   }

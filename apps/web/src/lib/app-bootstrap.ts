@@ -60,7 +60,7 @@ export const readAppBootstrap = cache(async (): Promise<AppBootstrap> => {
     const profile = { fullName: auth.fullName };
 
     const jar = await cookies();
-    const rawCookieOrgId = jar.get(ACTIVE_ORG_COOKIE)?.value ?? null;
+    const rawCookieOrgId = jar.get(ACTIVE_ORG_COOKIE)?.value;
     const cookieOrgId = rawCookieOrgId ? normalizeOrgId(rawCookieOrgId) : null;
 
     let activeOrgId: string | null = null;

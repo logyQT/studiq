@@ -85,24 +85,31 @@ interface QueryOptions {
 }
 
 let mock: MockSupabaseClient;
+const queryCalls: Array<{ table: string; eq: Array<[string, unknown]> }> = [];
 
-function query(result: { data: unknown; error?: unknown }) {
+function query(table: string, result: { data: unknown; error?: unknown }) {
+  const eq: Array<[string, unknown]> = [];
   const builder = {
     select: vi.fn(() => builder),
-    eq: vi.fn(() => builder),
+    eq: vi.fn((column: string, value: unknown) => {
+      eq.push([column, value]);
+      return builder;
+    }),
     maybeSingle: vi.fn(() => Promise.resolve({ data: result.data, error: result.error ?? null })),
   };
+  queryCalls.push({ table, eq });
   return builder;
 }
 
 function setUp(options: QueryOptions = {}) {
   mock = mockSupabaseClient();
+  queryCalls.length = 0;
   const profileResult = options.profile ?? {
     data: { account_type: 'educator', full_name: 'Anne Teacher' },
   };
   const membershipResult = options.membership ?? { data: { org_role_id: 'role-1' } };
   mock.from.mockImplementation((table: string) =>
-    table === 'profiles' ? query(profileResult) : query(membershipResult),
+    table === 'profiles' ? query(table, profileResult) : query(table, membershipResult),
   );
   mock.auth.getClaims.mockResolvedValue({ data: { claims: CLAIMS }, error: null });
   mock.auth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
@@ -136,6 +143,11 @@ describe('readAppBootstrap', () => {
     expect(mock.auth.getUser).not.toHaveBeenCalled();
     expect(mock.from).toHaveBeenCalledWith('profiles');
     expect(mock.from).toHaveBeenCalledWith('org_members');
+    expect(queryCalls.find((call) => call.table === 'profiles')?.eq).toEqual([['id', USER_ID]]);
+    expect(queryCalls.find((call) => call.table === 'org_members')?.eq).toEqual([
+      ['organization_id', ORG_ID],
+      ['user_id', USER_ID],
+    ]);
 
     const [ctx, personalRequested] = listOrgs.mock.calls[0] ?? [];
     expect(personalRequested).toBe(false);
@@ -233,5 +245,25 @@ describe('readAppBootstrap', () => {
     expect(result.auth?.user.id).toBe(USER_ID);
     expect(result.orgs).toBeNull();
     expect(result.profile).toEqual({ fullName: 'Anne Teacher' });
+  });
+
+  it('returns an empty seed when the verified claims carry no subject', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { ...CLAIMS, sub: '' } },
+      error: null,
+    });
+
+    const result = await readAppBootstrap();
+
+    expect(result).toEqual({ auth: null, orgs: null, profile: null });
+    expect(listOrgs).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty seed when the bootstrap throws', async () => {
+    listOrgs.mockRejectedValue(new Error('bootstrap failed'));
+
+    const result = await readAppBootstrap();
+
+    expect(result).toEqual({ auth: null, orgs: null, profile: null });
   });
 });
