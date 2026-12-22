@@ -1025,6 +1025,18 @@ describe('language switcher copy (#634)', () => {
   });
 });
 
+describe('branding preview controls', () => {
+  it('names the top-bar discard action differently from the settings form button', () => {
+    for (const [locale, messages] of Object.entries(locales)) {
+      expect(messages.BrandingPreview.discard, locale).toBeTruthy();
+      expect(messages.ManageSettingsPage.discard_changes, locale).toBeTruthy();
+      expect(messages.BrandingPreview.discard, locale).not.toBe(
+        messages.ManageSettingsPage.discard_changes,
+      );
+    }
+  });
+});
+
 /** #1323 — the count of references the caller cannot see reads right at one and at many. */
 describe('QuestionUsage.hidden', () => {
   it.each([

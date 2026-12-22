@@ -2,6 +2,7 @@ import { AccountType, type RequestContext } from '@studiq/authz';
 import type { ServiceResult } from '@studiq/server/lib/service-result';
 import { FlashcardPracticeService } from '@studiq/server/services/flashcard-practice.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { asJson } from '#test/helpers/json';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
 vi.mock('@studiq/server/lib/authz', () => ({
@@ -229,6 +230,7 @@ describe('FlashcardPracticeService leech ladder', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    mock.rpc.mockResolvedValue({ data: [], error: null });
     upserts = [];
     suspensionUpserts = [];
     reviewStateUpdates = [];
@@ -363,8 +365,52 @@ describe('FlashcardPracticeService leech ladder', () => {
     expect(mock.rpc).not.toHaveBeenCalled();
   });
 
+  function wireBatchWrite(existing: StateRow | null) {
+    const reviewState = builder({ data: existing ? [existing] : [], error: null });
+    reviewState.select = vi.fn((columns: string) =>
+      columns === '*' ? reviewState : builder({ data: [], error: null }),
+    );
+    reviewState.eq = vi.fn(() => reviewState);
+    reviewState.in = vi.fn().mockResolvedValue({ data: existing ? [existing] : [], error: null });
+
+    const settingsBuilder = builder({ data: settings, error: null });
+    const savedResults: Array<Record<string, unknown>> = [];
+    mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return builder({ data: [{ id: 'fc-1' }], error: null });
+      if (table === 'flashcard_review_state') return reviewState;
+      if (table === 'user_study_settings') return settingsBuilder;
+      return builder();
+    });
+    mock.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+      if (name === 'get_review_load_counts') {
+        return Promise.resolve({ data: [], error: null });
+      }
+      if (name === 'save_practice_batch') {
+        const states = asJson<
+          Array<{
+            flashcard_id: string;
+            is_leech: boolean;
+            leech_stage: number;
+            leech_rest_until: string | null;
+          }>
+        >(args.p_states ?? []);
+        const results = states.map((state) => ({
+          flashcardId: state.flashcard_id,
+          isLeech: state.is_leech,
+          leechStage: state.leech_stage,
+          leechRestUntil: state.leech_rest_until,
+          suspended: state.leech_stage === 3,
+        }));
+        savedResults.push(...results);
+        return Promise.resolve({ data: { results }, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+    return { savedResults };
+  }
+
   it('reports the stage this write produced in the batch result', async () => {
-    wireReviewWrite(stateRow({ sm2_lapse_count: 7 }));
+    wireBatchWrite(stateRow({ sm2_lapse_count: 7 }));
 
     const [first] = batchResults(
       await service.batch(
@@ -383,7 +429,7 @@ describe('FlashcardPracticeService leech ladder', () => {
   });
 
   it('returns the suspension flag when this write lands on stage 3', async () => {
-    wireReviewWrite(stateRow({ sm2_lapse_count: 9, is_leech: true, leech_stage: 2 }));
+    wireBatchWrite(stateRow({ sm2_lapse_count: 9, is_leech: true, leech_stage: 2 }));
 
     const [first] = batchResults(
       await service.batch(
@@ -420,39 +466,34 @@ describe('FlashcardPracticeService leech ladder', () => {
 
   it('returns the suspension and rest fields and filters state=suspended', async () => {
     const restUntil = '2027-01-01T00:00:00.000Z';
-    const cards = builder({
-      data: [{ id: 'fc-1', front: 'front', back: 'back', created_at: '2026-01-01' }],
+    mock.rpc.mockResolvedValue({
+      data: {
+        items: [
+          {
+            id: 'fc-1',
+            front: 'front',
+            back: 'back',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            state: 'leech',
+            totalAttempts: 0,
+            correctRate: 0,
+            lastPracticedAt: null,
+            easinessFactor: 2.5,
+            intervalValue: 10,
+            intervalUnit: 'days',
+            nextReviewAt: '2026-11-01T00:00:00.000Z',
+            repetitions: 3,
+            isLeech: true,
+            suspended: true,
+            leechStage: 2,
+            leechRestUntil: restUntil,
+            learningStep: 0,
+            mistakeCount: 0,
+          },
+        ],
+        hasMore: false,
+      },
       error: null,
-    });
-    const states = builder({
-      data: [
-        {
-          flashcard_id: 'fc-1',
-          learning_state: 'review',
-          is_leech: true,
-          leech_stage: 2,
-          leech_rest_until: restUntil,
-          easiness_factor: 2.5,
-          interval_days: 10,
-          interval_unit: 'days',
-          next_review_at: '2026-11-01T00:00:00.000Z',
-          repetitions: 3,
-          learning_step: 0,
-        },
-      ],
-      error: null,
-    });
-    const suspensions = builder({ data: [{ flashcard_id: 'fc-1' }], error: null });
-    const practice = builder({ data: [], error: null });
-    const decks = builder({ data: [], error: null });
-
-    mock.from.mockImplementation((table: string) => {
-      if (table === 'flashcards') return cards;
-      if (table === 'flashcard_review_state') return states;
-      if (table === 'suspended_cards') return suspensions;
-      if (table === 'flashcard_practice') return practice;
-      if (table === 'suspended_decks') return decks;
-      return builder();
     });
 
     const suspended = statsItems(await service.getAllCardStats(ctx, { state: 'suspended' }));
@@ -464,6 +505,10 @@ describe('FlashcardPracticeService leech ladder', () => {
       leechStage: 2,
       leechRestUntil: restUntil,
     });
+    expect(mock.rpc).toHaveBeenCalledWith(
+      'get_card_stats_page',
+      expect.objectContaining({ p_state: 'suspended' }),
+    );
 
     // `state` stays `leech`, so the leech filter still finds the resting card.
     const leeched = statsItems(await service.getAllCardStats(ctx, { state: 'leech' }));

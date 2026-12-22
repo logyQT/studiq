@@ -5,11 +5,6 @@ import { APP_ERRORS } from '@studiq/server/lib/errors';
 import { type UpdatePasswordInput, updatePasswordSchema } from '@studiq/server/models/auth.model';
 import {
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   Form,
   FormControl,
   FormField,
@@ -24,6 +19,7 @@ import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { ApiError, apiPost } from '@/lib/api';
+import { PasswordRecoveryCard } from '@/components/auth/password-recovery-card';
 import { translateErrorCode } from '@/lib/error-messages';
 import { cn } from '@/lib/utils';
 
@@ -62,73 +58,65 @@ export default function PasswordUpdatePage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <Card className="w-full max-w-md shadow-lg border-sidebar-border bg-sidebar">
-        <CardHeader className="space-y-1">
-          <CardTitle className="text-2xl text-center">{t('title')}</CardTitle>
-          <CardDescription className="text-center">{t('description')}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field, fieldState }) => (
-                  <FormItem>
-                    <FormLabel>{t('new_password_label')}</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                        <Input
-                          type="password"
-                          placeholder="••••••••"
-                          className={cn(
-                            'pl-9',
-                            fieldState.error && 'border-destructive focus-visible:ring-destructive',
-                          )}
-                          disabled={isLoading}
-                          {...field}
-                        />
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="confirmPassword"
-                render={({ field, fieldState }) => (
-                  <FormItem>
-                    <FormLabel>{t('confirm_password_label')}</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                        <Input
-                          type="password"
-                          placeholder="••••••••"
-                          className={cn(
-                            'pl-9',
-                            fieldState.error && 'border-destructive focus-visible:ring-destructive',
-                          )}
-                          disabled={isLoading}
-                          {...field}
-                        />
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <Button type="submit" className="w-full flex items-center gap-2" disabled={isLoading}>
-                {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                {t('submit_button')}
-              </Button>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-    </div>
+    <PasswordRecoveryCard title={t('title')} description={t('description')}>
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          <FormField
+            control={form.control}
+            name="password"
+            render={({ field, fieldState }) => (
+              <FormItem>
+                <FormLabel>{t('new_password_label')}</FormLabel>
+                <FormControl>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      type="password"
+                      placeholder="••••••••"
+                      className={cn(
+                        'pl-9',
+                        fieldState.error && 'border-destructive focus-visible:ring-destructive',
+                      )}
+                      disabled={isLoading}
+                      {...field}
+                    />
+                  </div>
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="confirmPassword"
+            render={({ field, fieldState }) => (
+              <FormItem>
+                <FormLabel>{t('confirm_password_label')}</FormLabel>
+                <FormControl>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      type="password"
+                      placeholder="••••••••"
+                      className={cn(
+                        'pl-9',
+                        fieldState.error && 'border-destructive focus-visible:ring-destructive',
+                      )}
+                      disabled={isLoading}
+                      {...field}
+                    />
+                  </div>
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <Button type="submit" className="w-full flex items-center gap-2" disabled={isLoading}>
+            {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t('submit_button')}
+          </Button>
+        </form>
+      </Form>
+    </PasswordRecoveryCard>
   );
 }

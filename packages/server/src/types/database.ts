@@ -1447,7 +1447,10 @@ export type Database = {
       };
       organizations: {
         Row: {
+          brand_accent_color: string | null;
+          brand_background_color: string | null;
           brand_color: string | null;
+          brand_scheme: string;
           created_at: string | null;
           id: string;
           logo_url: string | null;
@@ -1456,7 +1459,10 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          brand_accent_color?: string | null;
+          brand_background_color?: string | null;
           brand_color?: string | null;
+          brand_scheme?: string;
           created_at?: string | null;
           id?: string;
           logo_url?: string | null;
@@ -1464,7 +1470,10 @@ export type Database = {
           plan?: string;
         };
         Update: {
+          brand_accent_color?: string | null;
+          brand_background_color?: string | null;
           brand_color?: string | null;
+          brand_scheme?: string;
           created_at?: string | null;
           id?: string;
           logo_url?: string | null;
@@ -3208,6 +3217,17 @@ export type Database = {
           visibility: Database['public']['Enums']['visibility_type'];
         }[];
       };
+      get_card_stats_page: {
+        Args: {
+          p_after_id?: string;
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_state?: string;
+        };
+        Returns: Json;
+      };
       get_due_breakdown: {
         Args: {
           p_created_by?: string;
@@ -3233,6 +3253,34 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_flashcard_practice_aggregate: {
+        Args: { p_flashcard_id: string };
+        Returns: Json;
+      };
+      get_practice_cards_page: {
+        Args: {
+          p_after_id?: string;
+          p_deck_ids?: string[];
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_topic_ids?: string[];
+        };
+        Returns: Json;
+      };
+      get_practice_matching_flashcard_ids: {
+        Args: {
+          p_after_id?: string;
+          p_deck_ids?: string[];
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_topic_ids?: string[];
+        };
+        Returns: string[];
+      };
       get_practice_state_breakdown: {
         Args: {
           p_created_by?: string;
@@ -3240,6 +3288,10 @@ export type Database = {
           p_personal_only?: boolean;
           p_user_id: string;
         };
+        Returns: Json;
+      };
+      get_practice_stats_summary: {
+        Args: { p_personal_only?: boolean };
         Returns: Json;
       };
       get_review_forecast: {
@@ -3255,6 +3307,10 @@ export type Database = {
           due: number;
           overdue: number;
         }[];
+      };
+      get_review_load_counts: {
+        Args: { p_bases?: string[]; p_fuzz?: number };
+        Returns: Json;
       };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
@@ -3437,6 +3493,16 @@ export type Database = {
         Returns: {
           user_id: string;
         }[];
+      };
+      save_practice_batch: {
+        Args: {
+          p_filter_type?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_practice: Json;
+          p_states: Json;
+        };
+        Returns: Json;
       };
       search_decks: {
         Args: {

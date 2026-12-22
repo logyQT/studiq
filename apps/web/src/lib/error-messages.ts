@@ -34,3 +34,9 @@ export function saveFailureMessage(error: unknown, failed: string, tErr: ErrorTr
   if (isNetworkError(error) || !(error instanceof ApiError) || error.code === '') return failed;
   return `${failed} ${translateErrorCode(tErr, error.code)}`;
 }
+
+/** A failure line followed by the reason of the API, a transport failure included. */
+export function failureWithReason(error: unknown, failed: string, tErr: ErrorTranslator): string {
+  if (!(error instanceof ApiError) || error.code === '') return failed;
+  return `${failed} ${translateErrorCode(tErr, error.code)}`;
+}

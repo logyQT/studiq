@@ -164,4 +164,241 @@ describe('AI chat tool labels', () => {
       ),
     ).toBe('Move 2 cards to deck deck-2');
   });
+
+  it('labels every question write tool in both locales', () => {
+    const labels: Array<[string, string, string, string, string]> = [
+      [
+        'create_question_bank',
+        '📚 Creating the question bank...',
+        '📚 Tworzę bank pytań...',
+        '❌ The question bank could not be created',
+        '❌ Nie udało się utworzyć banku pytań',
+      ],
+      [
+        'update_question_bank',
+        '📚 Updating the question bank...',
+        '📚 Aktualizuję bank pytań...',
+        '❌ The question bank could not be updated',
+        '❌ Nie udało się zaktualizować banku pytań',
+      ],
+      [
+        'delete_question_bank',
+        '🗑️ Deleting the question bank...',
+        '🗑️ Usuwam bank pytań...',
+        '❌ The question bank could not be deleted',
+        '❌ Nie udało się usunąć banku pytań',
+      ],
+      [
+        'add_questions',
+        '❓ Adding questions...',
+        '❓ Dodaję pytania...',
+        '❌ The questions could not be added',
+        '❌ Nie udało się dodać pytań',
+      ],
+      [
+        'update_question',
+        '❓ Updating the question...',
+        '❓ Aktualizuję pytanie...',
+        '❌ The question could not be updated',
+        '❌ Nie udało się zaktualizować pytania',
+      ],
+      [
+        'move_question',
+        '❓ Moving the question...',
+        '❓ Przenoszę pytanie...',
+        '❌ The question could not be moved',
+        '❌ Nie udało się przenieść pytania',
+      ],
+      [
+        'delete_questions',
+        '🗑️ Deleting questions...',
+        '🗑️ Usuwam pytania...',
+        '❌ The questions could not be deleted',
+        '❌ Nie udało się usunąć pytań',
+      ],
+    ];
+
+    for (const [tool, enUse, plUse, enError, plError] of labels) {
+      expect(toolLabel(tool, enTranslator), tool).toBe(enUse);
+      expect(toolLabel(tool, plTranslator), tool).toBe(plUse);
+      expect(toolErrorLabel(tool, enTranslator), tool).toBe(enError);
+      expect(toolErrorLabel(tool, plTranslator), tool).toBe(plError);
+    }
+  });
+
+  it('labels question write results in both locales', () => {
+    expect(
+      toolResultLabel('create_question_bank', { bank: { name: 'Biology' } }, enTranslator),
+    ).toBe('📚 Created question bank: Biology');
+    expect(toolResultLabel('create_question_bank', { bank: null }, enTranslator)).toBe(
+      '📚 Created the question bank',
+    );
+    expect(
+      toolResultLabel('update_question_bank', { bank: { name: 'Biology' } }, plTranslator),
+    ).toBe('📚 Zaktualizowano bank pytań: Biology');
+    expect(toolResultLabel('update_question_bank', {}, plTranslator)).toBe(
+      '📚 Zaktualizowano bank pytań',
+    );
+    expect(toolResultLabel('delete_question_bank', {}, enTranslator)).toBe(
+      '🗑️ Deleted the question bank',
+    );
+    expect(toolResultLabel('add_questions', { added: 1 }, enTranslator)).toBe(
+      '❓ Added 1 question',
+    );
+    expect(toolResultLabel('add_questions', { added: 2 }, plTranslator)).toBe(
+      '❓ Dodano 2 pytania',
+    );
+    expect(toolResultLabel('add_questions', { added: 5 }, plTranslator)).toBe('❓ Dodano 5 pytań');
+    expect(toolResultLabel('update_question', {}, enTranslator)).toBe('❓ Updated the question');
+    expect(toolResultLabel('move_question', {}, plTranslator)).toBe(
+      '❓ Przeniesiono pytanie do banku docelowego',
+    );
+    expect(toolResultLabel('delete_questions', { deleted: 1 }, enTranslator)).toBe(
+      '🗑️ Deleted 1 question',
+    );
+    expect(toolResultLabel('delete_questions', { deleted: 2 }, plTranslator)).toBe(
+      '🗑️ Usunięto 2 pytania',
+    );
+  });
+
+  it('builds bounded question approval summaries without answer flags', () => {
+    expect(toolApprovalSummary('create_question_bank', { name: 'Biology' }, enTranslator)).toBe(
+      'Create question bank "Biology"',
+    );
+    expect(toolApprovalSummary('create_question_bank', { name: 'Biology' }, plTranslator)).toBe(
+      'Utwórz bank pytań „Biology”',
+    );
+    expect(
+      toolApprovalSummary(
+        'update_question_bank',
+        { bankId: 'bank-1', name: 'Biology', description: 'Cells and plants' },
+        enTranslator,
+      ),
+    ).toBe('Update question bank bank-1: name "Biology"; description "Cells and plants"');
+    expect(
+      toolApprovalSummary(
+        'update_question_bank',
+        { bankId: 'bank-1', name: 'Biology', description: 'Cells and plants' },
+        plTranslator,
+      ),
+    ).toBe('Zaktualizuj bank pytań bank-1: nazwa „Biology”; opis „Cells and plants”');
+    expect(toolApprovalSummary('delete_question_bank', { bankId: 'bank-1' }, enTranslator)).toBe(
+      'Delete question bank bank-1 and its questions',
+    );
+    expect(toolApprovalSummary('delete_question_bank', { bankId: 'bank-1' }, plTranslator)).toBe(
+      'Usuń bank pytań bank-1 i jego pytania',
+    );
+    expect(
+      toolApprovalSummary(
+        'move_question',
+        { questionId: 'q-1', targetBankId: 'bank-2' },
+        enTranslator,
+      ),
+    ).toBe('Move question q-1 to bank bank-2');
+    expect(
+      toolApprovalSummary(
+        'move_question',
+        { questionId: 'q-1', targetBankId: 'bank-2' },
+        plTranslator,
+      ),
+    ).toBe('Przenieś pytanie q-1 do banku bank-2');
+    expect(
+      toolApprovalSummary('delete_questions', { questionIds: ['q-1', 'q-2'] }, enTranslator),
+    ).toBe('Delete 2 questions');
+    expect(
+      toolApprovalSummary('delete_questions', { questionIds: ['q-1', 'q-2'] }, plTranslator),
+    ).toBe('Usuń 2 pytania');
+
+    const questions = Array.from({ length: 5 }, (_, index) => ({
+      type: 'mcq',
+      content: `Question ${index + 1}`,
+      answers: [{ content: 'Secret', isCorrect: true }],
+    }));
+    const addEn = toolApprovalSummary(
+      'add_questions',
+      { bankId: 'bank-1', questions },
+      enTranslator,
+    );
+    expect(addEn).toBe(
+      'Add 5 questions to bank bank-1: "Question 1"; "Question 2"; "Question 3"; +2 more',
+    );
+    expect(addEn).not.toContain('Secret');
+    expect(addEn).not.toContain('true');
+    const addPl = toolApprovalSummary(
+      'add_questions',
+      { bankId: 'bank-1', questions },
+      plTranslator,
+    );
+    expect(addPl).toBe(
+      'Dodaj 5 pytań do banku bank-1: „Question 1”; „Question 2”; „Question 3”; +2 więcej',
+    );
+    expect(addPl).not.toContain('Secret');
+
+    const updateInput = {
+      questionId: 'q-1',
+      type: 'mcq',
+      content: 'New content',
+      answers: [
+        { content: 'Secret', isCorrect: true },
+        { content: 'Other', isCorrect: false },
+      ],
+    };
+    const updateEn = toolApprovalSummary('update_question', updateInput, enTranslator);
+    expect(updateEn).toBe('Update question q-1: type "mcq"; content "New content"; 2 answers');
+    expect(updateEn).not.toContain('Secret');
+    expect(updateEn).not.toContain('true');
+    expect(toolApprovalSummary('update_question', updateInput, plTranslator)).toBe(
+      'Zaktualizuj pytanie q-1: typ „mcq”; treść „New content”; 2 odpowiedzi',
+    );
+  });
+
+  it('bounds question previews and renders empty or non-string values as empty text', () => {
+    const long = 'x'.repeat(200);
+    const updateSummary = toolApprovalSummary(
+      'update_question',
+      { questionId: 'q-1', content: long },
+      enTranslator,
+    );
+    expect(updateSummary).toContain(`content "${'x'.repeat(80)}…"`);
+    expect(updateSummary).not.toContain('x'.repeat(81));
+    const addSummary = toolApprovalSummary(
+      'add_questions',
+      { bankId: 'bank-1', questions: [{ content: long }] },
+      enTranslator,
+    );
+    expect(addSummary).toContain(`"${'x'.repeat(80)}…"`);
+    expect(addSummary).not.toContain('x'.repeat(81));
+
+    expect(toolApprovalSummary('create_question_bank', { name: 42 }, enTranslator)).toBe(
+      'Create question bank ""',
+    );
+    expect(
+      toolApprovalSummary(
+        'update_question_bank',
+        { bankId: 'bank-1', name: '', description: 7 },
+        enTranslator,
+      ),
+    ).toBe('Update question bank bank-1');
+    expect(
+      toolApprovalSummary(
+        'update_question',
+        { questionId: 'q-1', type: 42, content: null, answers: 'not an array' },
+        enTranslator,
+      ),
+    ).toBe('Update question q-1');
+    expect(
+      toolApprovalSummary(
+        'add_questions',
+        { bankId: 'bank-1', questions: [{ content: null }] },
+        enTranslator,
+      ),
+    ).toBe('Add 1 question to bank bank-1: ""');
+    expect(
+      toolApprovalSummary(
+        'add_questions',
+        { bankId: 'bank-1', questions: 'not an array' },
+        enTranslator,
+      ),
+    ).toBe('Add 0 questions to bank bank-1');
+  });
 });
