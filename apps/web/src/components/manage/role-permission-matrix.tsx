@@ -81,6 +81,7 @@ export function PermissionRow({
   permissionKey,
   scope,
   callerScopes,
+  readOnly,
   t,
   onGrant,
   onScope,
@@ -89,6 +90,7 @@ export function PermissionRow({
   scope: CatalogScope | null;
   /** The raw authority map, or `undefined` while `/me/permissions` is unresolved. */
   callerScopes: CallerScopeMap | undefined;
+  readOnly: boolean;
   t: RolesTranslator;
   onGrant: (granted: boolean) => void;
   onScope: (scope: CatalogScope) => void;
@@ -102,7 +104,10 @@ export function PermissionRow({
   const deniedTitle = t('perms_scope_denied');
 
   return (
-    <div className="flex items-center justify-between gap-4 text-sm" data-perm-row={permissionKey}>
+    <div
+      className="flex flex-col gap-1.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      data-perm-row={permissionKey}
+    >
       <label
         className="flex flex-1 items-center gap-2 font-medium"
         title={authorityDenied ? deniedTitle : undefined}
@@ -111,17 +116,18 @@ export function PermissionRow({
           type="checkbox"
           name={permissionKey}
           checked={granted}
-          disabled={toggleDisabled}
+          disabled={readOnly || toggleDisabled}
           onChange={(e) => onGrant(e.target.checked)}
           data-perm-toggle="true"
           className="size-4"
         />
         <span>{actionLabel(permissionKey, t)}</span>
       </label>
-      <div className="flex gap-4">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 pl-6 sm:pl-0">
         {PERMISSIONS[permissionKey].allowedScopes.map((candidate) => {
           const allowedByCaller = grantable === null || grantable.includes(candidate);
-          const radioDisabled = locked || !granted || !canEditCurrent || !allowedByCaller;
+          const radioDisabled =
+            readOnly || locked || !granted || !canEditCurrent || !allowedByCaller;
           // The row's denial already answers a stored grant the caller does not
           // cover; a narrower authority only adds the candidate it cannot reach.
           const radioDenied = authorityDenied || (!locked && granted && !allowedByCaller);

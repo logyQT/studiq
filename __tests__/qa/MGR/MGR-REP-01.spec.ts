@@ -60,6 +60,7 @@ const COPY = {
   title: 'Zgłoszenia',
   description: 'Zgłoszenia dotyczące pytań i grup w Twojej organizacji.',
   open: 'Otwarte',
+  showConversation: 'Pokaż rozmowę',
   replyPlaceholder: 'Napisz odpowiedź...',
   sendReply: 'Wyślij odpowiedź',
 } as const;
@@ -441,22 +442,28 @@ test.describe('@case:MGR-REP-01 @area:MGR @prio:P2 reports in the organization',
     await expect(main.getByText(COPY.description, { exact: true })).toBeVisible();
 
     // Exactly the organization's two reports are listed — no other org's row.
-    const cards = main.locator('a[href^="/manage/reports/"]');
-    await expect(cards).toHaveCount(2);
+    const rows = main.locator('tbody [data-slot="table-row"]');
+    await expect(rows).toHaveCount(2);
 
-    const questionCard = main.locator(`a[href="/manage/reports/${tenant.questionReportId}"]`);
-    await expect(questionCard).toBeVisible();
-    await expect(questionCard).toContainText(tenant.question.content);
-    await expect(questionCard.getByText(COPY.open, { exact: true })).toBeVisible();
+    const questionRow = rows.filter({
+      has: page.locator(`a[href="/manage/reports/${tenant.questionReportId}"]`),
+    });
+    await expect(questionRow).toBeVisible();
+    await expect(questionRow).toContainText(tenant.question.content);
+    await expect(questionRow.getByText(COPY.open, { exact: true })).toBeVisible();
     // The counterpart of a question thread is its reporter (the student), because
     // the manager is looking at a thread they do not participate in.
-    await expect(questionCard).toContainText(tenant.student.name);
+    await expect(questionRow).toContainText(tenant.student.name);
+    await expect(questionRow.getByRole('link', { name: COPY.showConversation })).toBeVisible();
 
-    const groupCard = main.locator(`a[href="/manage/reports/${tenant.groupReportId}"]`);
-    await expect(groupCard).toBeVisible();
+    const groupRow = rows.filter({
+      has: page.locator(`a[href="/manage/reports/${tenant.groupReportId}"]`),
+    });
+    await expect(groupRow).toBeVisible();
     // Expected result: a report „do grupy” is labelled „Grupa: <nazwa>”.
-    await expect(groupCard.getByText(`Grupa: ${tenant.group.name}`, { exact: true })).toBeVisible();
-    await expect(groupCard.getByText(COPY.open, { exact: true })).toBeVisible();
+    await expect(groupRow.getByText(`Grupa: ${tenant.group.name}`, { exact: true })).toBeVisible();
+    await expect(groupRow.getByText(COPY.open, { exact: true })).toBeVisible();
+    await expect(groupRow.getByRole('link', { name: COPY.showConversation })).toBeVisible();
 
     // The control org's report is not on the page.
     await expect(main.locator(`a[href="/manage/reports/${tenant.otherReportId}"]`)).toHaveCount(0);

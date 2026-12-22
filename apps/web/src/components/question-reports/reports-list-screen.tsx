@@ -1,32 +1,83 @@
 'use client';
 
-import { Badge, Button, Card, Skeleton, UserAvatar } from '@studiq/ui';
-import { MessageSquareWarning } from 'lucide-react';
+import {
+  Button,
+  Card,
+  IconButton,
+  Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  UserAvatar,
+} from '@studiq/ui';
+import { ArrowUpRight, MessageSquare, MessageSquareWarning } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { ReportStatusBadge } from '@/components/question-reports/report-status-badge';
 import { ReportsToolbar } from '@/components/question-reports/reports-toolbar';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { EmptyState, NoResultsState } from '@/components/shared/empty-state';
+import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
+import type { ReportRow } from '@/components/question-reports/report-types';
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { formatDate } from '@/lib/datetime';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { questionReportKeys } from '@/lib/query-keys';
+import { reportTargetHref } from '@/lib/report-target-link';
 
-interface ReportRow {
-  id: string;
-  status: 'open' | 'resolved';
-  updated_at: string;
-  isUnread: boolean;
-  reported_by: string;
-  teacher_id: string;
-  question: { id: string; content: string } | null;
-  group: { id: string; name: string } | null;
-  reporter: { id: string; full_name: string | null; email: string } | null;
-  teacher: { id: string; full_name: string | null; email: string } | null;
+const STATUS_FILTERS = ['all', 'open', 'resolved'] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number];
+
+const SORT_OPTIONS = ['updated_at:desc', 'created_at:desc', 'created_at:asc'] as const;
+type SortOption = (typeof SORT_OPTIONS)[number];
+
+function parseStatusFilter(value: unknown): StatusFilter {
+  return STATUS_FILTERS.find((status) => status === value) ?? 'open';
+}
+
+function parseSortOption(value: unknown): SortOption {
+  return SORT_OPTIONS.find((sort) => sort === value) ?? 'updated_at:desc';
+}
+
+const COLUMN_COUNT = 5;
+
+function SkeletonRows({ count }: { count: number }) {
+  return (
+    <>
+      {Array.from({ length: count }).map((_, i) => (
+        <TableRow key={i} aria-hidden="true">
+          <TableCell className="pl-4">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-8 w-8 rounded-full shrink-0" />
+              <Skeleton className="h-4 w-28" />
+            </div>
+          </TableCell>
+          <TableCell>
+            <Skeleton className="h-4 w-full max-w-md" />
+          </TableCell>
+          <TableCell>
+            <Skeleton className="h-5 w-16 rounded-full" />
+          </TableCell>
+          <TableCell>
+            <Skeleton className="h-4 w-20" />
+          </TableCell>
+          <TableCell className="pr-4">
+            <div className="flex justify-end gap-1">
+              <Skeleton className="size-8 rounded-md" />
+              <Skeleton className="size-8 rounded-md" />
+            </div>
+          </TableCell>
+        </TableRow>
+      ))}
+    </>
+  );
 }
 
 export function ReportsListScreen({ basePath }: { basePath: string }) {
@@ -36,8 +87,16 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
 
   const [searchInput, setSearchInput] = useState('');
   const debouncedSearch = useDebounce(searchInput, 300);
-  const [status, setStatus] = usePersistedState('question_reports_status', 'all');
-  const [sort, setSort] = usePersistedState('question_reports_sort', 'updated_at:desc');
+  const [status, setStatus] = usePersistedState<StatusFilter>(
+    'question_reports_status_v2',
+    'open',
+    parseStatusFilter,
+  );
+  const [sort, setSort] = usePersistedState<SortOption>(
+    'question_reports_sort',
+    'updated_at:desc',
+    parseSortOption,
+  );
   const [sortBy, sortOrder] = sort.split(':');
 
   const query = debouncedSearch.trim();
@@ -67,16 +126,17 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
 
   // One rule for every list (#666): a search or status filter that hid every row names
   // itself and offers a reset. The rows answer the debounced search, so the empty view is
-  // judged by it, not by the text still in the box.
+  // judged by it, not by the text still in the box. `open` is the default view, so only
+  // `resolved` counts as an active filter.
   const emptyView = resolveListEmptyView({
     visibleCount: reports.length,
     query,
-    activeFilters: status === 'all' ? 0 : 1,
+    activeFilters: status === 'resolved' ? 1 : 0,
   });
 
   function clearFilters() {
     setSearchInput('');
-    setStatus('all');
+    setStatus('open');
   }
 
   return (
@@ -85,104 +145,167 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
         searchInput={searchInput}
         onSearchChange={setSearchInput}
         status={status}
-        onStatusChange={setStatus}
+        onStatusChange={(value) => setStatus(parseStatusFilter(value))}
         sort={sort}
-        onSortChange={(nextSortBy, nextSortOrder) => setSort(`${nextSortBy}:${nextSortOrder}`)}
+        onSortChange={(nextSortBy, nextSortOrder) =>
+          setSort(parseSortOption(`${nextSortBy}:${nextSortOrder}`))
+        }
         t={t}
       />
 
-      {isError ? (
-        <Card className="p-12 flex flex-col items-center gap-3 text-center">
-          <MessageSquareWarning className="h-8 w-8 text-muted-foreground" />
-          <p className="font-medium">{t('load_error')}</p>
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            {t('retry')}
-          </Button>
-        </Card>
-      ) : isLoading ? (
-        <div className="space-y-2">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Card key={i} className="p-4 flex flex-row items-center gap-3">
-              <Skeleton className="h-9 w-9 rounded-full shrink-0" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-4 w-1/3" />
-                <Skeleton className="h-3 w-2/3" />
-              </div>
-            </Card>
-          ))}
-        </div>
-      ) : emptyView.kind === 'no-results' ? (
-        <NoResultsState
-          query={emptyView.query}
-          subject={t('no_results_subject')}
-          onClear={clearFilters}
-        />
-      ) : emptyView.kind === 'collection-empty' ? (
-        <EmptyState
-          icon={MessageSquareWarning}
-          title={t('empty_title')}
-          description={t('empty_description')}
-        />
-      ) : (
-        <div className="space-y-2">
-          {reports.map((report) => {
-            const isReporter = report.reported_by === user?.id;
-            const counterpart = isReporter ? report.teacher : report.reporter;
-
-            return (
-              <Link key={report.id} href={`${basePath}/reports/${report.id}`}>
-                <Card className="p-4 flex flex-row items-center gap-3 hover:bg-accent/50 transition-colors">
-                  <UserAvatar name={counterpart?.full_name} email={counterpart?.email} size={36} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-medium text-sm truncate">
-                        {counterpart?.full_name || counterpart?.email}
-                      </span>
-                      {report.isUnread && (
-                        <>
-                          <span aria-hidden className="h-2 w-2 rounded-full bg-red-500 shrink-0" />
-                          <span className="sr-only">{t('unread')}</span>
-                        </>
-                      )}
-                      <Badge
-                        variant={report.status === 'open' ? 'secondary' : 'outline'}
-                        className="ml-auto shrink-0"
-                      >
-                        {t(report.status === 'open' ? 'status_open' : 'status_resolved')}
-                      </Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground truncate">
-                      {report.question?.content ??
-                        (report.group ? t('report_target_group', { name: report.group.name }) : '')}
-                    </p>
+      <Card className="p-0 gap-0">
+        <Table
+          aria-label={t('table_label')}
+          className="min-w-[640px]"
+          containerClassName={FOCUS_RING}
+          containerProps={{ tabIndex: 0, role: 'region', 'aria-label': t('table_label') }}
+        >
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col" className="w-[22%] min-w-40 pl-4">
+                {t('col_reporter')}
+              </TableHead>
+              <TableHead scope="col" className="min-w-64">
+                {t('col_problem')}
+              </TableHead>
+              <TableHead scope="col" className="w-28">
+                {t('col_status')}
+              </TableHead>
+              <TableHead scope="col" className="w-32">
+                {t('col_date')}
+              </TableHead>
+              <TableHead scope="col" className="w-24 pr-4 text-right">
+                {t('col_actions')}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isError ? (
+              <TableRow>
+                <TableCell colSpan={COLUMN_COUNT} className="py-12 text-center whitespace-normal">
+                  <div role="alert" className="flex flex-col items-center gap-3">
+                    <MessageSquareWarning
+                      className="h-8 w-8 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <p className="font-medium">{t('load_error')}</p>
+                    <Button variant="outline" size="sm" onClick={() => refetch()}>
+                      {t('retry')}
+                    </Button>
                   </div>
-                  <span className="text-xs text-muted-foreground shrink-0">
-                    <time dateTime={report.updated_at}>
-                      {formatDate(report.updated_at, locale)}
-                    </time>
-                    <span className="sr-only"> · {t('last_activity')}</span>
-                  </span>
-                </Card>
-              </Link>
-            );
-          })}
+                </TableCell>
+              </TableRow>
+            ) : isLoading ? (
+              <SkeletonRows count={6} />
+            ) : emptyView.kind === 'no-results' ? (
+              <TableRow>
+                <TableCell colSpan={COLUMN_COUNT} className="p-0 whitespace-normal">
+                  <NoResultsState
+                    query={emptyView.query}
+                    subject={t('no_results_subject')}
+                    onClear={clearFilters}
+                    compact
+                  />
+                </TableCell>
+              </TableRow>
+            ) : emptyView.kind === 'collection-empty' ? (
+              <TableRow>
+                <TableCell colSpan={COLUMN_COUNT} className="p-0 whitespace-normal">
+                  <EmptyState
+                    icon={MessageSquareWarning}
+                    title={t('empty_title')}
+                    description={t('empty_description')}
+                    compact
+                  />
+                </TableCell>
+              </TableRow>
+            ) : (
+              <>
+                {reports.map((report) => {
+                  const isReporter = report.reported_by === user?.id;
+                  const counterpart = isReporter ? report.teacher : report.reporter;
+                  const targetHref = reportTargetHref(basePath, report);
 
-          <div ref={loadMoreRef} aria-hidden className="h-px" />
-          {isFetchingNextPage && (
-            <div className="space-y-2">
-              {Array.from({ length: 2 }).map((_, i) => (
-                <Card key={i} className="p-4 flex flex-row items-center gap-3">
-                  <Skeleton className="h-9 w-9 rounded-full shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-4 w-1/3" />
-                    <Skeleton className="h-3 w-2/3" />
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                  return (
+                    <TableRow
+                      key={report.id}
+                      className={report.isUnread ? 'bg-muted/30' : undefined}
+                    >
+                      <TableCell className="pl-4 max-w-64">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <UserAvatar
+                            name={counterpart?.full_name}
+                            email={counterpart?.email}
+                            size={32}
+                          />
+                          <span className="font-medium text-sm truncate">
+                            {counterpart?.full_name || counterpart?.email}
+                          </span>
+                          {report.isUnread && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full bg-red-500 shrink-0"
+                              />
+                              <span className="sr-only">{t('unread')}</span>
+                            </>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-normal min-w-64 max-w-md">
+                        <p className="line-clamp-2 wrap-anywhere text-sm text-muted-foreground">
+                          {report.question?.content ??
+                            (report.group
+                              ? t('report_target_group', { name: report.group.name })
+                              : '')}
+                        </p>
+                      </TableCell>
+                      <TableCell className="w-28">
+                        <ReportStatusBadge status={report.status} />
+                      </TableCell>
+                      <TableCell className="w-32">
+                        <span className="text-xs text-muted-foreground">
+                          <time dateTime={report.updated_at}>
+                            {formatDate(report.updated_at, locale)}
+                          </time>
+                          <span className="sr-only"> · {t('last_activity')}</span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="w-24 pr-4 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          {targetHref ? (
+                            <IconButton asChild size="icon-sm" label={t('open_reported_object')}>
+                              <Link href={targetHref}>
+                                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                              </Link>
+                            </IconButton>
+                          ) : (
+                            <IconButton
+                              size="icon-sm"
+                              label={t('reported_object_unavailable')}
+                              disabled
+                            >
+                              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                            </IconButton>
+                          )}
+                          <IconButton asChild size="icon-sm" label={t('show_conversation')}>
+                            <Link href={`${basePath}/reports/${report.id}`}>
+                              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                            </Link>
+                          </IconButton>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+                {isFetchingNextPage && <SkeletonRows count={2} />}
+              </>
+            )}
+          </TableBody>
+        </Table>
+      </Card>
+
+      <div ref={loadMoreRef} aria-hidden="true" className="h-px" />
     </div>
   );
 }

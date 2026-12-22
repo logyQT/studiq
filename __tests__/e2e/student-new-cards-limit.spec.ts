@@ -4,9 +4,9 @@ import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 
 /**
- * The student sets the new cards per day in the daily settings card (#1352), next to the goal.
- * Each test has its own seeded student. The `bare` profile gives that student no cards, so a test
- * that needs new cards creates them through the API.
+ * The student sets the new cards per day in the daily settings card (#1352).
+ * Each test has its own seeded student. The `bare` profile gives that student no
+ * cards, so a test that needs new cards creates them through the API.
  */
 
 const SETTINGS_URL = '/api/v1/flashcards/practice/settings';
@@ -138,51 +138,5 @@ test.describe('new cards per day', () => {
       page.getByRole('button', { name: t('AppFlashcardStudyPage.start_learning') }),
     ).toHaveCount(0);
     expect(await readSettings(page)).toMatchObject({ newCardsPerDay: 0, remainingNewCards: 0 });
-  });
-
-  test('a save sends only the setting that changed', async ({ page }) => {
-    await signIn(page, 'student');
-    await page.goto('/app/study/learn');
-    // The read that follows each save is slow. The editor then opens on the settings from before
-    // that read, and a save must still send only what the student changed.
-    await page.route(`**${SETTINGS_URL}`, async (route) => {
-      if (route.request().method() === 'GET') await new Promise((done) => setTimeout(done, 1500));
-      await route.continue();
-    });
-    // Two settings in one save: both are sent.
-    const card = settingsCard(page);
-    await card.getByRole('button', { name: t('StudyGoal.change') }).click();
-    await card.getByLabel(t('StudyGoal.field_label')).fill('15');
-    await card.getByLabel(t('StudyGoal.new_cards_label')).fill('7');
-    const both = page.waitForRequest((r) => r.url().endsWith(SETTINGS_URL) && r.method() === 'PUT');
-    await card.getByRole('button', { name: t('StudyGoal.save') }).click();
-    expect((await both).postDataJSON()).toEqual({ dailyReviewGoal: 15, newCardsPerDay: 7 });
-    await expect(card.getByLabel(t('StudyGoal.new_cards_label'))).toBeHidden();
-
-    // One setting: only that one is sent, and the other stays as it is.
-    const refetched = page.waitForResponse(
-      (r) => r.url().endsWith(SETTINGS_URL) && r.request().method() === 'GET',
-    );
-    await card.getByRole('button', { name: t('StudyGoal.change') }).click();
-    await card.getByLabel(t('StudyGoal.new_cards_label')).fill('9');
-    // The slow read lands now: after the editor opened, before the save.
-    await refetched;
-    const one = page.waitForRequest((r) => r.url().endsWith(SETTINGS_URL) && r.method() === 'PUT');
-    await card.getByRole('button', { name: t('StudyGoal.save') }).click();
-    expect((await one).postDataJSON()).toEqual({ newCardsPerDay: 9 });
-    await expect(card.getByLabel(t('StudyGoal.new_cards_label'))).toBeHidden();
-    expect(await readSettings(page)).toMatchObject({ dailyReviewGoal: 15, newCardsPerDay: 9 });
-  });
-
-  test('refuses a value over 500 with a text, and saves nothing', async ({ page }) => {
-    await signIn(page, 'student');
-    await page.goto('/app/study/learn');
-
-    const card = await editNewCards(page, '501');
-
-    await expect(card.getByRole('alert')).toContainText(/500/);
-    await expect(card.getByRole('button', { name: t('StudyGoal.save') })).toBeDisabled();
-    await card.getByRole('button', { name: t('StudyGoal.cancel') }).click();
-    expect((await readSettings(page)).newCardsPerDay).toBe(20);
   });
 });

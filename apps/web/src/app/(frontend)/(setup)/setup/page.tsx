@@ -81,7 +81,7 @@ function SetupShell() {
       : null);
 
   return (
-    <div className="min-h-svh bg-paper-grain text-foreground">
+    <div className="min-h-svh bg-app-surface text-foreground">
       <div className="grid min-h-svh lg:grid-cols-[380px_1fr]">
         <SetupRail
           status={status}
@@ -227,7 +227,7 @@ function SetupLoading() {
 
 function SetupShellSkeleton() {
   return (
-    <div className="min-h-svh bg-paper-grain">
+    <div className="min-h-svh bg-app-surface">
       <div className="grid min-h-svh lg:grid-cols-[380px_1fr]">
         <div className="border-b-2 border-primary bg-muted p-4 lg:border-b-0 lg:border-r-2 lg:p-7">
           <div className="h-6 w-28 animate-pulse rounded bg-secondary" />

@@ -1,35 +1,41 @@
 'use client';
 
-import { useEntitlement } from '@/hooks/use-entitlement';
-import { useOrgs } from '@/hooks/use-orgs';
+import type { BrandScheme, PaletteTokens } from '@studiq/palette';
+import { createContext, useContext } from 'react';
 
 export interface Branding {
-  /** Org logo URL, or null when branding is disabled / unset. */
+  /** Org logo URL, or null when branding is off / unset. */
   logoUrl: string | null;
-  /** Org brand color (`#rrggbb`), or null when branding is disabled / unset. */
-  brandColor: string | null;
-  /** True when the org's plan entitles it to custom branding AND a value exists. */
+  /** Primary seed (`#rrggbb`), or null when unset. */
+  primaryColor: string | null;
+  /** Background seed (`#rrggbb`), or null for the default surface tint. */
+  backgroundColor: string | null;
+  /** Accent seed (`#rrggbb`), or null when derived from primary. */
+  accentColor: string | null;
+  /** Scheme enforced by the active org, or `user` when the member chooses. */
+  scheme: BrandScheme;
+  /** Generated token maps, or null when the org has no seeds. */
+  palette: PaletteTokens | null;
+  /** True when the active org is entitled to branding. */
   isEnabled: boolean;
+  /** The org the snapshot belongs to, or null. */
+  orgId: string | null;
 }
 
-const DEFAULT_BRANDING: Branding = { logoUrl: null, brandColor: null, isEnabled: false };
+const DEFAULT_BRANDING: Branding = {
+  logoUrl: null,
+  primaryColor: null,
+  backgroundColor: null,
+  accentColor: null,
+  scheme: 'user',
+  palette: null,
+  isEnabled: false,
+  orgId: null,
+};
 
-/**
- * Org branding (issue #108), gated by the `branding` entitlement.
- *
- * Returns nulls whenever the entitlement is off, so a stale logo_url/brand_color
- * sitting in the organizations row can never leak into the UI for a plan that
- * no longer pays for it — the gate lives here rather than at each call site.
- */
+export const BrandingContext = createContext<Branding | null>(null);
+
+/** Reads the server snapshot or the live client update from `BrandingProvider`. */
 export function useBranding(): Branding {
-  const entitled = useEntitlement()('branding');
-  const { activeOrg } = useOrgs();
-
-  if (!entitled || !activeOrg) return DEFAULT_BRANDING;
-
-  return {
-    logoUrl: activeOrg.logo_url ?? null,
-    brandColor: activeOrg.brand_color ?? null,
-    isEnabled: true,
-  };
+  return useContext(BrandingContext) ?? DEFAULT_BRANDING;
 }

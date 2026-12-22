@@ -430,7 +430,9 @@
     "bank_not_found": "Question bank not found",
     "bank_not_found_desc": "This question bank may have been deleted or you don't have access to it.",
     "group_not_found": "Group not found",
-    "group_not_found_desc": "This group may have been deleted or you don't have access to it."
+    "group_not_found_desc": "This group may have been deleted or you don't have access to it.",
+    "role_not_found": "Role not found",
+    "role_not_found_desc": "This role may have been deleted or you don't have access to it."
   },
   "PasswordResetPage": {
     "title": "Forgot your password?",
@@ -1670,6 +1672,8 @@
     "section_classes": "Groups",
     "section_organization": "Organisation",
     "perms_hint": "Tick the permissions this role should have and pick their scope. An unticked permission is not granted.",
+    "back_to_roles": "Back to roles",
+    "perms_read_only": "You can view this role's permissions but not change them.",
     "perms_authority_hint": "You can only grant permissions and scopes you hold yourself.",
     "perms_scope_denied": "You do not hold this permission at this scope.",
     "action_read": "Read",
@@ -1718,7 +1722,22 @@
     "save_failed": "Failed to save",
     "branding_locked_title": "Custom branding",
     "branding_locked_desc": "Custom branding is available on the Campus plan.",
-    "branding_locked_cta": "View plans"
+    "branding_locked_cta": "View plans",
+    "background_color_label": "Background colour",
+    "accent_color_label": "Accent colour",
+    "use_default_background": "Use default background",
+    "derive_accent": "Derive from primary",
+    "scheme_label": "Theme scheme",
+    "scheme_user": "Member choice",
+    "scheme_system": "Follow system",
+    "scheme_light": "Light",
+    "scheme_dark": "Dark",
+    "scheme_help": "Applied to members while this organization is active.",
+    "error_accent_too_close_to_primary": "Accent is too close to the primary colour.",
+    "error_accent_too_close_to_background": "Accent is too close to the background colour.",
+    "error_invalid_color": "Enter a colour as #RRGGBB.",
+    "use_default_primary": "Use StudiQ cobalt",
+    "discard_changes": "Discard changes"
   },
   "DeckProgressReset": {
     "action": "Reset progress…",
@@ -3287,6 +3306,15 @@
     "page_description_student": "Your question issue reports and teacher replies.",
     "page_description_teacher": "Issue reports from students about your questions.",
     "page_description_manager": "Reports about questions and groups in your organisation.",
+    "table_label": "Reports",
+    "col_reporter": "Reporter",
+    "col_problem": "Problem summary",
+    "col_status": "Status",
+    "col_date": "Date",
+    "col_actions": "Actions",
+    "open_reported_object": "Go to reported object",
+    "show_conversation": "Show conversation",
+    "reported_object_unavailable": "This object has no page in this view",
     "reply_placeholder": "Write a reply...",
     "report_target_group": "Group: {name}",
     "status_open": "Open",
@@ -4011,7 +4039,8 @@
     "dark": "Dark",
     "system_resolved": "System ({theme})",
     "resolved_light": "light",
-    "resolved_dark": "dark"
+    "resolved_dark": "dark",
+    "locked_by_org": "Theme is set by your organization"
   },
   "CollectionStats": {
     "title_deck": "Deck stats",
@@ -4071,5 +4100,11 @@
     "unshare_confirm_action": "Unshare",
     "saved_private_toast": "“{name}” is now private",
     "saved_shared_toast": "“{name}” shared with {count, plural, one {# group} other {# groups}}"
+  },
+  "BrandingPreview": {
+    "preview_mode": "Preview mode",
+    "unsaved_changes": "Unsaved theme changes",
+    "discard": "Discard preview changes",
+    "back_to_settings": "Back to branding settings"
   }
 }

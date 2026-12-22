@@ -28,6 +28,8 @@
       "@/*": ["./apps/web/src/*"],
       "@studiq/authz": ["./packages/authz/src/index.ts"],
       "@studiq/authz/*": ["./packages/authz/src/*"],
+      "@studiq/palette": ["./packages/palette/src/index.ts"],
+      "@studiq/palette/*": ["./packages/palette/src/*"],
       "@studiq/ui": ["./packages/ui/src/index.ts"],
       "@studiq/ui/*": ["./packages/ui/src/*"],
       "@studiq/server": ["./packages/server/src/index.ts"],

@@ -5,6 +5,7 @@ import type React from 'react';
 import { AppSidebar } from '@/components/app-sidebar';
 import { AppSearch } from '@/components/layout/app-search';
 import { AreaGate } from '@/components/layout/area-gate';
+import { BrandingPreviewBadge } from '@/components/layout/branding-preview-badge';
 import { DashboardBreadcrumbs } from '@/components/layout/DashboardBreadcrumbs';
 import { GlobalShortcuts, ShortcutsButton } from '@/components/layout/global-shortcuts';
 import { NotificationBell } from '@/components/layout/notification-bell';
@@ -36,11 +37,11 @@ export function AppShell({
     <BreadcrumbProvider>
       <SidebarProvider style={{ maxHeight: '100dvh' }}>
         <AppSidebar area={area} space={space} />
-        <SidebarInset className="bg-paper-grain">
+        <SidebarInset className="bg-app-surface">
           {/*
             Sticky and stacked for the status bar, not for scrolling: WebKit blurs the
             layer behind the status bar, and an in-flow header makes it sample
-            `bg-paper-grain` through the flat paint. A positioned, stacked header is
+            `bg-app-surface` through the flat paint. A positioned, stacked header is
             its own layer, which is why the marketing navbar never showed this.
           */}
           <header
@@ -54,6 +55,7 @@ export function AppShell({
                 <DashboardBreadcrumbs />
               </div>
               <div className="ml-auto flex items-center gap-1 px-4">
+                <BrandingPreviewBadge />
                 <ShortcutsButton />
                 <NotificationBell />
               </div>

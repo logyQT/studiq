@@ -602,7 +602,9 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
       .select('id')
       .in('id', [sealedQuestion, openQuestion, ...ids]);
     if (error) throw new Error(`question read: ${error.message}`);
-    return asJson<{ id: string }[]>(data).map((row) => row.id);
+    return asJson<{ id: string }[]>(data)
+      .map((row) => row.id)
+      .toSorted();
   };
 
   /** The topic links the signed-in student's own client can read among `ids`. */
@@ -857,10 +859,9 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
   it('keeps the same mastery once the window closes', async () => {
     await service.from('teacher_assignments').update({ deadline: PAST() }).eq('id', assignmentId);
 
-    expect(await visibleToStudent(), 'the closed window serves the item').toEqual([
-      sealedQuestion,
-      openQuestion,
-    ]);
+    expect(await visibleToStudent(), 'the closed window serves the item').toEqual(
+      [sealedQuestion, openQuestion].toSorted(),
+    );
     expect(await mastery(session, student.user.id)).toEqual(
       await mastery(service, student.user.id),
     );

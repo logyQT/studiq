@@ -105,7 +105,13 @@ export class OrganizationController {
     // closed rather than leaking a 422 for a payload the org was never
     // allowed to send.
     const rawBody = isRecord(body) ? body : {};
-    if ('logoUrl' in rawBody || 'brandColor' in rawBody) {
+    if (
+      'logoUrl' in rawBody ||
+      'brandColor' in rawBody ||
+      'brandBackgroundColor' in rawBody ||
+      'brandAccentColor' in rawBody ||
+      'brandScheme' in rawBody
+    ) {
       await requireEntitlement(ctx, 'branding');
     }
 
@@ -131,7 +137,7 @@ export class OrganizationController {
     const result = await this.service.update(parsedId.data.id, parsedData.data);
 
     if (isFailure(result)) {
-      return controllerResponse.error(result.error);
+      return controllerResponse.error(result.error, result.details);
     }
 
     return controllerResponse.success(result.data);

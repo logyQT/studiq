@@ -1,3 +1,4 @@
+import { BRAND_HEX_PATTERN, BRAND_SCHEMES } from '@studiq/palette';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
@@ -12,6 +13,12 @@ export const CreateOrganizationSchema = registry.register(
   }),
 );
 
+const brandSeedSchema = z
+  .string()
+  .regex(BRAND_HEX_PATTERN, { error: ValidationErrorCode.INVALID_INPUT })
+  .nullable()
+  .optional();
+
 export const UpdateOrganizationSchema = registry.register(
   'UpdateOrganizationRequest',
   z.object({
@@ -22,10 +29,10 @@ export const UpdateOrganizationSchema = registry.register(
       .max(64, { error: ValidationErrorCode.TOO_LONG })
       .optional(),
     logoUrl: z.url({ error: ValidationErrorCode.INVALID_INPUT }).optional(),
-    brandColor: z
-      .string()
-      .regex(/^#[0-9A-Fa-f]{6}$/, { error: ValidationErrorCode.INVALID_INPUT })
-      .optional(),
+    brandColor: brandSeedSchema,
+    brandBackgroundColor: brandSeedSchema,
+    brandAccentColor: brandSeedSchema,
+    brandScheme: z.enum(BRAND_SCHEMES, { error: ValidationErrorCode.INVALID_INPUT }).optional(),
   }),
 );
 
@@ -49,9 +56,20 @@ export const OrganizationResponseSchema = registry.register(
     logo_url: z.url({ error: ValidationErrorCode.INVALID_INPUT }).nullable().optional(),
     brand_color: z
       .string()
-      .regex(/^#[0-9A-Fa-f]{6}$/, { error: ValidationErrorCode.INVALID_INPUT })
+      .regex(BRAND_HEX_PATTERN, { error: ValidationErrorCode.INVALID_INPUT })
       .nullable()
       .optional(),
+    brand_background_color: z
+      .string()
+      .regex(BRAND_HEX_PATTERN, { error: ValidationErrorCode.INVALID_INPUT })
+      .nullable()
+      .optional(),
+    brand_accent_color: z
+      .string()
+      .regex(BRAND_HEX_PATTERN, { error: ValidationErrorCode.INVALID_INPUT })
+      .nullable()
+      .optional(),
+    brand_scheme: z.enum(BRAND_SCHEMES, { error: ValidationErrorCode.INVALID_INPUT }).optional(),
   }),
 );
 
