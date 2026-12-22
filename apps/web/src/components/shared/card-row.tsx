@@ -1,9 +1,10 @@
 'use client';
 
-import { Badge, Checkbox } from '@studiq/ui';
+import { Checkbox } from '@studiq/ui';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CardIcon, type CardGlyph } from '@/components/shared/card-icon';
+import { ResourceCountBadge } from '@/components/shared/resource-count-badge';
 
 interface CardRowProps {
   /** Stable id of the row; it names the icon's gradient element. */
@@ -57,14 +58,7 @@ export function CardRow({
         <h3 className="text-[15px] font-bold tracking-tight text-foreground truncate">{title}</h3>
         {(count || extras) && (
           <div className="flex items-center gap-1.5 text-muted-foreground/80">
-            {count && (
-              <Badge
-                variant="secondary"
-                className="bg-secondary/40 text-secondary-foreground hover:bg-secondary/40 border-transparent text-[11px] font-medium leading-none px-1.5 py-0.5 shadow-none"
-              >
-                {count}
-              </Badge>
-            )}
+            {count && <ResourceCountBadge size="row">{count}</ResourceCountBadge>}
             {extras}
           </div>
         )}

@@ -8,7 +8,7 @@ import {
   CardActionMenu,
   type CardActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
-import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardFooter } from '@/components/shared/card-footer';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
 import {
@@ -91,6 +91,7 @@ export const QuestionBankCard = memo(
         <CardRow
           id={bank.id}
           title={bank.name}
+          count={t('n_questions', { count: bank.question_count })}
           glyph="bank"
           isSelecting={isSelecting}
           isSelected={isSelected}
@@ -117,15 +118,16 @@ export const QuestionBankCard = memo(
             )}
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-            {sharedAvatars && <div className="min-w-0">{sharedAvatars}</div>}
-            <CardOpenButton
-              canUpdate={canUpdate}
-              manageLabel={t('common_manage')}
-              readLabel={t('view_bank')}
-              onOpen={() => router.push(`${basePath}/${bank.id}`)}
-            />
-          </div>
+          <CardFooter
+            count={t('n_questions', { count: bank.question_count })}
+            avatars={sharedAvatars}
+            open={{
+              canUpdate,
+              manageLabel: t('common_manage'),
+              readLabel: t('view_bank'),
+              onOpen: () => router.push(`${basePath}/${bank.id}`),
+            }}
+          />
         </CardPanel>
       </Card>
     );
