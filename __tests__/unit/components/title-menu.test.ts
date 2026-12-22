@@ -66,4 +66,18 @@ describe('CollectionTitleMenu', () => {
   it('accepts trigger classes for the toolbar placement', () => {
     expect(render('en', undefined, 'Decks', 'toolbar-trigger')).toContain('toolbar-trigger');
   });
+
+  it('matches the toolbar control surface in toolbar placement', () => {
+    const t = createTranslator({ locale: 'en', messages: en, namespace: 'Common' });
+    const markup = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'en', messages: en, timeZone: 'UTC' },
+        createElement(CollectionTitleMenu, { title: 'Decks', t, placement: 'toolbar' }),
+      ),
+    );
+
+    expect(markup).toContain('border-input');
+    expect(markup).toContain('bg-card');
+  });
 });

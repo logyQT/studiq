@@ -17,7 +17,6 @@ import {
   contentFormDialogProps,
   useCollectionScreen,
 } from '@/components/shared/collection-screen';
-import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { useContentFormError } from '@/hooks/use-content-form-error';
@@ -115,13 +114,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
       t={t}
       screen={screen}
       title={t('question_banks')}
-      titleAction={
-        <CollectionTitleMenu
-          title={t('question_banks')}
-          t={t}
-          onImport={canImport ? () => setImportOpen(true) : undefined}
-        />
-      }
+      onImport={canImport ? () => setImportOpen(true) : undefined}
       actions={
         <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_bank')}

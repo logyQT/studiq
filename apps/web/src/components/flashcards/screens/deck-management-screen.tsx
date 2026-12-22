@@ -15,7 +15,6 @@ import {
   contentFormDialogProps,
   useCollectionScreen,
 } from '@/components/shared/collection-screen';
-import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
@@ -154,28 +153,12 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
       t={t}
       screen={screen}
       title={t('title')}
-      titleAction={
-        <CollectionTitleMenu
-          title={t('title')}
-          t={t}
-          onImport={() => setImportOpen(true)}
-          className="sm:hidden"
-        />
-      }
-      headerActions={
-        <Button className="hidden justify-start sm:inline-flex" onClick={screen.openCreate}>
+      onImport={() => setImportOpen(true)}
+      actions={
+        <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_deck')}
         </Button>
       }
-      toolbarMenu={
-        <CollectionTitleMenu
-          title={t('title')}
-          t={t}
-          onImport={() => setImportOpen(true)}
-          className="h-9 w-9 border border-input bg-card text-muted-foreground shadow-xs hover:bg-card hover:text-foreground dark:bg-card dark:hover:bg-card"
-        />
-      }
-      growSearch
       filterExtra={{
         label: t('show_suspended'),
         checked: includeSuspended,

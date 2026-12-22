@@ -7,7 +7,6 @@ import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { QuizCard, type QuizRow } from '@/components/quizzes/quiz-card';
 import { CollectionScreen, useCollectionScreen } from '@/components/shared/collection-screen';
-import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { CollectionCardSkeleton, PageGrid } from '@/components/shared/page-grid';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
@@ -48,7 +47,6 @@ function QuizzesLibrary({ canTemplates }: { canTemplates: boolean }) {
       t={t}
       screen={screen}
       title={t('title')}
-      titleAction={<CollectionTitleMenu title={t('title')} t={t} />}
       actions={
         <Button asChild>
           <Link href="/edu/quizzes/new">

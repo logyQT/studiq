@@ -37,14 +37,28 @@ describe('collection header layout', () => {
     expect(grownToolbar).not.toContain('lg:max-w-md');
   });
 
-  it('uses the title-row action and toolbar menu on the deck screen', () => {
-    const source = readFileSync(
-      join(process.cwd(), 'apps/web/src/components/flashcards/screens/deck-management-screen.tsx'),
+  it('places the title menu in the mobile header and at the toolbar end on larger screens', () => {
+    const frame = readFileSync(
+      join(process.cwd(), 'apps/web/src/components/shared/collection-screen.tsx'),
       'utf8',
     );
+    expect(frame).toContain('className="sm:hidden"');
+    expect(frame).toContain('placement="toolbar"');
+    expect(frame).toContain('growSearch');
+  });
 
-    expect(source).toContain('headerActions={');
-    expect(source).toContain('toolbarMenu={');
-    expect(source).toContain('\n      growSearch');
+  it('keeps every collection screen on the shared title-row action layout', () => {
+    const screens = [
+      'apps/web/src/components/flashcards/screens/deck-management-screen.tsx',
+      'apps/web/src/components/flashcards/screens/topic-management-screen.tsx',
+      'apps/web/src/components/questions/screens/question-bank-management-screen.tsx',
+      'apps/web/src/app/(frontend)/edu/quizzes/quizzes-client.tsx',
+    ];
+    for (const file of screens) {
+      const source = readFileSync(join(process.cwd(), file), 'utf8');
+      expect(source).toContain('<CollectionScreen');
+      expect(source).toContain('actions={');
+      expect(source).not.toContain('CollectionTitleMenu');
+    }
   });
 });

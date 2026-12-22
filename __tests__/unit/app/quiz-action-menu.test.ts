@@ -343,10 +343,9 @@ describe.each([CARD, BUILDER])('%s', (file) => {
 describe('quiz list screen', () => {
   const text = read(LIST);
 
-  it('shows the collection page title with the shared title menu and no ad-hoc card grid', () => {
-    expect(text).toContain(
-      "      title={t('title')}\n      titleAction={<CollectionTitleMenu title={t('title')} t={t} />}",
-    );
+  it('uses the shared page header with no ad-hoc card grid', () => {
+    expect(text).toContain("title={t('title')}");
+    expect(text).not.toContain('titleAction');
     expect(text).not.toContain('md:grid-cols-2');
   });
 
