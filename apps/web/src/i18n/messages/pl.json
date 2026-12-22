@@ -257,7 +257,9 @@
     "bank_not_found": "Nie znaleziono banku pytań",
     "bank_not_found_desc": "Ten bank pytań mógł zostać usunięty lub nie masz do niego dostępu.",
     "group_not_found": "Nie znaleziono grupy",
-    "group_not_found_desc": "Ta grupa mogła zostać usunięta lub nie masz do niej dostępu."
+    "group_not_found_desc": "Ta grupa mogła zostać usunięta lub nie masz do niej dostępu.",
+    "role_not_found": "Nie znaleziono roli",
+    "role_not_found_desc": "Ta rola mogła zostać usunięta lub nie masz do niej dostępu."
   },
   "Navbar": {
     "logo": "StudiQ",
@@ -1670,6 +1672,8 @@
     "section_classes": "Grupy",
     "section_organization": "Organizacja",
     "perms_hint": "Zaznacz uprawnienia, które ma mieć ta rola, i wybierz ich zakres. Odznaczone uprawnienie nie jest przyznane.",
+    "back_to_roles": "Wróć do ról",
+    "perms_read_only": "Możesz przeglądać uprawnienia tej roli, ale nie możesz ich zmieniać.",
     "perms_authority_hint": "Możesz przyznawać tylko uprawnienia i zakresy, które sam posiadasz.",
     "perms_scope_denied": "Nie masz tego uprawnienia w tym zakresie.",
     "action_read": "Odczyt",

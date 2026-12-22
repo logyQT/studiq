@@ -369,8 +369,11 @@ test.describe('@case:EDU-DECK-07 @area:EDU @prio:P1 a group share is a view shar
     await page.goto('/manage/roles');
     await page.getByRole('button', { name: `Więcej akcji: ${ROLE_NAME}`, exact: true }).click();
     await page.getByRole('menuitem', { name: 'Uprawnienia', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByText(`Edytuj uprawnienia: ${ROLE_NAME}`)).toBeVisible();
+    // #1820: the matrix is the body of the role's own page.
+    const dialog = page.locator('main');
+    await expect(
+      dialog.getByRole('heading', { name: `Edytuj uprawnienia: ${ROLE_NAME}` }),
+    ).toBeVisible();
 
     for (const scope of ['own', 'group', 'organization'] as const) {
       await expect(
