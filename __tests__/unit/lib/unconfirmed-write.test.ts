@@ -1,0 +1,83 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/lib/api';
+import {
+  copyOnce,
+  findCreatedDeck,
+  isUnconfirmedWrite,
+  type UnconfirmedCopies,
+} from '@/lib/unconfirmed-write';
+
+const request = { targetDeckId: 'd-1', ids: ['a', 'b'] };
+const lost = () => Promise.reject(new ApiError('NETWORK_ERROR', 0));
+const refused = () => Promise.reject(new ApiError('FORBIDDEN', 403));
+const threeCards = () => Promise.resolve(3);
+const deck = (over: object) => ({
+  id: 'new',
+  name: 'Verbs',
+  created_by: 'me',
+  flashcard_count: 0,
+  ...over,
+});
+
+describe('isUnconfirmedWrite', () => {
+  it('is unknown after a lost connection, a server failure or an unreadable answer', () => {
+    expect(isUnconfirmedWrite(new ApiError('NETWORK_ERROR', 0))).toBe(true);
+    expect(isUnconfirmedWrite(new ApiError('INTERNAL_SERVER', 503))).toBe(true);
+    expect(isUnconfirmedWrite(new SyntaxError('Unexpected token'))).toBe(true);
+  });
+
+  it('is a result when the API refuses', () => {
+    expect(isUnconfirmedWrite(new ApiError('FORBIDDEN', 403))).toBe(false);
+  });
+});
+
+describe('findCreatedDeck', () => {
+  const attempt = { name: ' Verbs ', knownIds: new Set(['old']) };
+
+  it('finds the new empty deck of the caller with that name', () => {
+    expect(findCreatedDeck([deck({})], attempt, 'me')?.id).toBe('new');
+  });
+
+  it.each([
+    ['was already there', { id: 'old' }],
+    ['belongs to another user', { created_by: 'other' }],
+    ['holds cards, as the source deck does', { flashcard_count: 1 }],
+    ['has another name', { name: 'Nouns' }],
+  ])('skips a deck that %s', (_case, over) => {
+    expect(findCreatedDeck([deck(over)], attempt, 'me')).toBeUndefined();
+  });
+});
+
+describe('copyOnce', () => {
+  it('sends nothing on a retry when the lost copy had landed', async () => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+    let cards = 3;
+    const count = () => Promise.resolve(cards);
+    await expect(copyOnce(unconfirmed, request, count, lost)).rejects.toThrow('NETWORK_ERROR');
+    cards = 5;
+    const again = vi.fn();
+
+    await expect(copyOnce(unconfirmed, request, count, again)).resolves.toEqual({
+      alreadyCopied: true,
+    });
+    expect(again).not.toHaveBeenCalled();
+    expect(unconfirmed.size).toBe(0);
+  });
+
+  it('sends again when the target deck did not grow', async () => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+    await expect(copyOnce(unconfirmed, request, threeCards, lost)).rejects.toThrow('NETWORK_ERROR');
+
+    await expect(
+      copyOnce(unconfirmed, request, threeCards, () => Promise.resolve('ok')),
+    ).resolves.toEqual({ alreadyCopied: false, result: 'ok' });
+    expect(unconfirmed.size).toBe(0);
+  });
+
+  it('remembers nothing after a refusal, so a later copy is sent', async () => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+
+    await expect(copyOnce(unconfirmed, request, threeCards, refused)).rejects.toThrow('FORBIDDEN');
+    expect(unconfirmed.size).toBe(0);
+  });
+});

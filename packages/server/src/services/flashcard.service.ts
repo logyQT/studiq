@@ -423,9 +423,8 @@ export class FlashcardService {
     const newTopicAssignments = sourceTopicIds
       .filter((topicId) => readable.data.has(topicId))
       .map((topicId) => ({ flashcard_id: newFlashcard.id, topic_id: topicId }));
-    if (newTopicAssignments.length > 0) {
-      await supabase.from('flashcard_topic_assignments').insert(newTopicAssignments);
-    }
+    const linkFailed = await this.linkCopies(supabase, [newFlashcard.id], newTopicAssignments);
+    if (linkFailed) return linkFailed;
 
     const { data: resultFlashcard } = await supabase
       .from('flashcards')
@@ -435,6 +434,22 @@ export class FlashcardService {
 
     if (!resultFlashcard) return failure('NOT_FOUND');
     return success(resultFlashcard);
+  }
+
+  /**
+   * The topic links of fresh copies. A copy is all-or-nothing (#1991): when the links
+   * cannot be written, the copies go too, so a retry does not add a second set.
+   */
+  private async linkCopies(
+    supabase: SupabaseClient<Database>,
+    copyIds: string[],
+    links: Array<{ flashcard_id: string; topic_id: string }>,
+  ): Promise<ServiceResult<never> | null> {
+    if (links.length === 0) return null;
+    const { error } = await supabase.from('flashcard_topic_assignments').insert(links);
+    if (!error) return null;
+    await supabase.from('flashcards').delete().in('id', copyIds);
+    return toDbFailure(error);
   }
 
   async batchDelete(data: BatchDeleteInput, ctx: RequestContext): Promise<ServiceResult<unknown>> {
@@ -570,9 +585,12 @@ export class FlashcardService {
         }))
         .filter((a): a is { flashcard_id: string; topic_id: string } => !!a.flashcard_id);
 
-      if (newAssignments.length > 0) {
-        await supabase.from('flashcard_topic_assignments').insert(newAssignments);
-      }
+      const linkFailed = await this.linkCopies(
+        supabase,
+        inserted.map((copy) => copy.id),
+        newAssignments,
+      );
+      if (linkFailed) return linkFailed;
     }
 
     // deck_id is already set on each new flashcard in the insert above

@@ -34,6 +34,8 @@ import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
 import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
+import { useDeckOptions } from '@/hooks/use-deck-options';
+import { useCardTransfer } from '@/hooks/use-card-transfer';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useMarkSharedDeck } from '@/hooks/use-class-steps';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
@@ -42,7 +44,7 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
-import { failureWithReason, saveFailureMessage } from '@/lib/error-messages';
+import { saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
 import { observeBackToTop, resolveScrollContainer } from '@/lib/scroll-container';
@@ -172,15 +174,7 @@ export function DeckDetailScreen({
   useBreadcrumbLabel(deckId, currentDeck?.name);
   useMarkSharedDeck(currentDeck?.groupIds);
 
-  const { data: allDecksData } = useApiQuery<{
-    items: Deck[];
-    nextCursor: string | null;
-    hasMore: boolean;
-  }>({
-    queryKey: flashcardKeys.decks.options(activeOrg?.id),
-    url: '/api/v1/flashcards/decks?limit=200',
-    enabled: !orgsPending,
-  });
+  const { data: allDecksData, refetch: refetchAllDecks } = useDeckOptions();
 
   const { data: groupsData } = useApiQuery<Array<{ id: string; name: string }>>({
     queryKey: groupKeys.list(activeOrg?.id),
@@ -386,36 +380,54 @@ export function DeckDetailScreen({
     setD((prev) => ({ ...prev, deleteId: null }));
   }
 
+  const transfer = useCardTransfer(refetchAllDecks, t('target_deck_gone'));
+
   async function handleMove() {
-    if (!d.activeFlashcardId || !d.moveTargetDeckId) return;
-    try {
-      await batchMoveCards.mutateAsync({
-        ids: [d.activeFlashcardId],
-        sourceDeckId: deckId,
-        targetDeckId: d.moveTargetDeckId,
-      });
-      setD((prev) => ({ ...prev, moveOpen: false, moveTargetDeckId: null }));
-      toast.success(t('flashcard_moved'));
-    } catch (error) {
-      toast.error(failureWithReason(error, t('move_failed'), tErr));
-    }
+    const { activeFlashcardId, moveTargetDeckId } = d;
+    if (!activeFlashcardId || !moveTargetDeckId) return;
+    await transfer.run(
+      {
+        id: moveTargetDeckId,
+        failed: t('move_failed'),
+        onGone: () => setD((prev) => ({ ...prev, moveTargetDeckId: null })),
+      },
+      async () => {
+        await batchMoveCards.mutateAsync({
+          ids: [activeFlashcardId],
+          sourceDeckId: deckId,
+          targetDeckId: moveTargetDeckId,
+        });
+        setD((prev) => ({ ...prev, moveOpen: false, moveTargetDeckId: null }));
+        toast.success(t('flashcard_moved'));
+      },
+    );
   }
 
   async function handleCopy() {
-    if (!d.activeFlashcardId || !d.copyTargetDeckId) return;
-    try {
-      const copy = await apiPost<{ id: string }>(`${apiBase}/${d.activeFlashcardId}/copy`, {
-        targetDeckId: d.copyTargetDeckId,
-      });
-      setD((prev) => ({
-        ...prev,
-        copyOpen: false,
-        copyResult: { id: copy.id, deckId: d.copyTargetDeckId! },
-      }));
-      toast.success(t('flashcard_copied'));
-    } catch (error) {
-      toast.error(failureWithReason(error, t('copy_failed'), tErr));
-    }
+    const { activeFlashcardId, copyTargetDeckId } = d;
+    if (!activeFlashcardId || !copyTargetDeckId) return;
+    await transfer.run(
+      {
+        id: copyTargetDeckId,
+        failed: t('copy_failed'),
+        onGone: () => setD((prev) => ({ ...prev, copyTargetDeckId: null })),
+      },
+      async () => {
+        const outcome = await transfer.copy(copyTargetDeckId, [activeFlashcardId], () =>
+          apiPost<{ id: string }>(`${apiBase}/${activeFlashcardId}/copy`, {
+            targetDeckId: copyTargetDeckId,
+          }),
+        );
+        setD((prev) => ({
+          ...prev,
+          copyOpen: false,
+          copyResult: outcome.alreadyCopied
+            ? null
+            : { id: outcome.result.id, deckId: copyTargetDeckId },
+        }));
+        toast.success(t(outcome.alreadyCopied ? 'already_copied' : 'flashcard_copied'));
+      },
+    );
   }
 
   async function handleDeckUpdate(data: ContentFormValues) {
@@ -486,28 +498,42 @@ export function DeckDetailScreen({
     const ids = d.selectedIds;
     const targetDeckId = d.bulkMoveTargetDeckId;
     if (ids.length === 0 || !targetDeckId) return;
-    try {
-      await batchMoveCards.mutateAsync({ ids, sourceDeckId: deckId, targetDeckId });
-      selection.handleClearSelection();
-      setD((prev) => ({ ...prev, bulkMoveOpen: false, bulkMoveTargetDeckId: null }));
-      toast.success(t('bulk_moved', { count: ids.length }));
-    } catch (error) {
-      toast.error(failureWithReason(error, t('move_failed'), tErr));
-    }
+    await transfer.run(
+      {
+        id: targetDeckId,
+        failed: t('move_failed'),
+        onGone: () => setD((prev) => ({ ...prev, bulkMoveTargetDeckId: null })),
+      },
+      async () => {
+        await batchMoveCards.mutateAsync({ ids, sourceDeckId: deckId, targetDeckId });
+        selection.handleClearSelection();
+        setD((prev) => ({ ...prev, bulkMoveOpen: false, bulkMoveTargetDeckId: null }));
+        toast.success(t('bulk_moved', { count: ids.length }));
+      },
+    );
   }
 
   async function handleBulkCopy() {
     const ids = d.selectedIds;
     const targetDeckId = d.bulkCopyTargetDeckId;
     if (ids.length === 0 || !targetDeckId) return;
-    try {
-      await batchCopyCards.mutateAsync({ ids, targetDeckId });
-      selection.handleClearSelection();
-      setD((prev) => ({ ...prev, bulkCopyOpen: false, bulkCopyTargetDeckId: null }));
-      toast.success(t('bulk_copied', { count: ids.length }));
-    } catch (error) {
-      toast.error(failureWithReason(error, t('copy_failed'), tErr));
-    }
+    await transfer.run(
+      {
+        id: targetDeckId,
+        failed: t('copy_failed'),
+        onGone: () => setD((prev) => ({ ...prev, bulkCopyTargetDeckId: null })),
+      },
+      async () => {
+        const outcome = await transfer.copy(targetDeckId, ids, () =>
+          batchCopyCards.mutateAsync({ ids, targetDeckId }),
+        );
+        selection.handleClearSelection();
+        setD((prev) => ({ ...prev, bulkCopyOpen: false, bulkCopyTargetDeckId: null }));
+        toast.success(
+          outcome.alreadyCopied ? t('already_copied') : t('bulk_copied', { count: ids.length }),
+        );
+      },
+    );
   }
 
   const h: DialogsHandlers = {
