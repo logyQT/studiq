@@ -1,5 +1,6 @@
 import { Footer } from '@/components/layout/Footer';
 import { Navbar } from '@/components/layout/Navbar';
+import { archivo } from '@/lib/fonts';
 
 interface MarketingShellProps {
   children: React.ReactNode;
@@ -12,7 +13,7 @@ interface MarketingShellProps {
  */
 export function MarketingShell({ children }: MarketingShellProps) {
   return (
-    <div className="relative flex min-h-screen flex-col bg-paper-grain">
+    <div className={`relative flex min-h-screen flex-col bg-paper-grain ${archivo.variable}`}>
       <Navbar />
       <main className="flex-1">{children}</main>
       <Footer />

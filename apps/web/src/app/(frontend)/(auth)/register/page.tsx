@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { FreeIncluded } from '@/app/(frontend)/(auth)/register/free-included';
 import { RegisterForm } from '@/app/(frontend)/(auth)/register/register-form-client';
+import { archivo } from '@/lib/fonts';
 
 // The banner reflects deployment env, including the DISABLE_REGISTRATION kill
 // switch, so it must not be frozen into a static build.
@@ -29,7 +30,7 @@ export default function RegisterPage() {
      * only saturated band. Below `lg` the two halves stack, panel first, so the
      * benefit list is scanned before the form asks for anything.
      */
-    <main className="grid min-h-svh lg:grid-cols-2">
+    <main className={`grid min-h-svh lg:grid-cols-2 ${archivo.variable}`}>
       <FreeIncluded />
 
       {/*
