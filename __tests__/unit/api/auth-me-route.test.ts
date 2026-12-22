@@ -7,15 +7,52 @@ vi.mock('@supabase/ssr', () => ({ createServerClient }));
 
 import { GET } from '@/app/(backend)/api/v1/auth/me/route';
 
-const USER = { id: 'user-1', app_metadata: { account_type: 'educator' } };
-const SESSION = { access_token: 'token', user: USER };
+const USER = {
+  id: 'user-1',
+  aud: 'authenticated',
+  role: 'authenticated',
+  email: 'teacher@example.com',
+  phone: '',
+  app_metadata: { account_type: 'educator', provider: 'email' },
+  user_metadata: { name: 'Teacher' },
+  created_at: '2026-01-01T00:00:00.000Z',
+  is_anonymous: false,
+};
+const SESSION = {
+  access_token: 'access-token',
+  refresh_token: 'refresh-token',
+  token_type: 'bearer',
+  expires_in: 3600,
+  expires_at: 1_800_000_000,
+  user: USER,
+};
+const CLAIMS = {
+  sub: USER.id,
+  aud: 'authenticated',
+  role: 'authenticated',
+  email: USER.email,
+  phone: '',
+  app_metadata: { account_type: 'educator', provider: 'email' },
+  user_metadata: { name: 'Teacher' },
+  is_anonymous: false,
+};
 
-function clientWith(getClaims: () => Promise<unknown>) {
+interface ClientOptions {
+  session?: unknown;
+  getClaims?: () => Promise<unknown>;
+  getUser?: () => Promise<unknown>;
+}
+
+function clientWith({
+  session = SESSION,
+  getClaims = vi.fn(() => Promise.resolve({ data: { claims: CLAIMS }, error: null })),
+  getUser = vi.fn(() => Promise.resolve({ data: { user: USER }, error: null })),
+}: ClientOptions = {}) {
   return {
     auth: {
-      getUser: vi.fn().mockResolvedValue({ data: { user: USER } }),
+      getSession: vi.fn(() => Promise.resolve({ data: { session }, error: null })),
       getClaims,
-      getSession: vi.fn().mockResolvedValue({ data: { session: SESSION } }),
+      getUser,
     },
   };
 }
@@ -25,19 +62,102 @@ describe('GET /api/v1/auth/me', () => {
     vi.clearAllMocks();
   });
 
-  // ADR-0016 §4.3: a failed token read is a null claim the shell can repair,
-  // never a 500 on an authenticated page load.
-  it('answers a null claim and the user row when the token read rejects', async () => {
-    createServerClient.mockReturnValue(
-      clientWith(() => Promise.reject(new Error('token read failed'))),
-    );
+  it('answers the user, session and verified persona without calling getUser', async () => {
+    const client = clientWith();
+    createServerClient.mockReturnValue(client);
 
     const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       success: true,
-      data: { user: USER, session: SESSION, claimedAccountType: null },
+      data: { user: USER, session: SESSION, claimedAccountType: 'educator' },
+    });
+    expect(client.auth.getClaims).toHaveBeenCalledWith(SESSION.access_token);
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('answers the anonymous envelope without a session', async () => {
+    const client = clientWith({ session: null });
+    createServerClient.mockReturnValue(client);
+
+    const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
+    });
+    expect(client.auth.getClaims).not.toHaveBeenCalled();
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  // ADR-0016 §4.3: a failed token read is no answer, never a 500.
+  it('answers anonymous when the token read rejects', async () => {
+    const client = clientWith({
+      getClaims: vi.fn(() => Promise.reject(new Error('token read failed'))),
+    });
+    createServerClient.mockReturnValue(client);
+
+    const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
+    });
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('answers anonymous when claims verification returns an error', async () => {
+    const client = clientWith({
+      getClaims: vi.fn(() =>
+        Promise.resolve({ data: { claims: CLAIMS }, error: { message: 'invalid JWT' } }),
+      ),
+    });
+    createServerClient.mockReturnValue(client);
+
+    const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
+    });
+    expect(client.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('answers anonymous when the verified subject disagrees with the stored session user', async () => {
+    const client = clientWith({
+      getClaims: vi.fn(() =>
+        Promise.resolve({ data: { claims: { ...CLAIMS, sub: 'someone-else' } }, error: null }),
+      ),
+    });
+    createServerClient.mockReturnValue(client);
+
+    const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
+    });
+  });
+
+  it('answers anonymous when the verified claims carry no subject', async () => {
+    const client = clientWith({
+      getClaims: vi.fn(() =>
+        Promise.resolve({ data: { claims: { email: USER.email } }, error: null }),
+      ),
+    });
+    createServerClient.mockReturnValue(client);
+
+    const response = await GET(new NextRequest('http://localhost/api/v1/auth/me'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
     });
   });
 });

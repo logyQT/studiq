@@ -6,9 +6,9 @@ import { GET as meGet } from '@/app/(backend)/api/v1/auth/me/route';
 
 /**
  * ADR-0016 §4.3: `GET /api/v1/auth/me` reports the persona the verified access
- * token carries beside the user row. The row is fresh even when the cookie is
- * not, so the two answers must be read from their own sources — a stale cookie
- * reports the row's persona and a `null` claim, never the row's persona twice.
+ * token carries beside the user. The route verifies the token claims locally
+ * (no `/auth/v1/user` round trip), so a stale cookie reports the token's null
+ * claim while a token minted after the persona write carries `educator`.
  */
 const suiteId = crypto.randomUUID().slice(0, 8);
 const service = createTypedServiceClient();
@@ -18,7 +18,13 @@ const PASSWORD = 'Seed4Test!';
 interface MeBody {
   success: boolean;
   data: {
-    user: { app_metadata: Record<string, unknown> } | null;
+    user: {
+      id?: string;
+      email?: string;
+      created_at?: string;
+      app_metadata: Record<string, unknown>;
+      user_metadata?: Record<string, unknown>;
+    } | null;
     session: unknown;
     claimedAccountType: unknown;
   };
@@ -87,6 +93,22 @@ function getMe(cookies?: Record<string, string>) {
   return meGet(createNextRequest('http://localhost/api/v1/auth/me', undefined, cookies));
 }
 
+/** Replace the stored access token with an unreadable value, keeping the cookie shape. */
+function withAccessToken(cookies: Record<string, string>, accessToken: string) {
+  const entry = Object.entries(cookies).find(([name]) => /^sb-.+-auth-token$/.test(name));
+  if (!entry) throw new Error('no session cookie');
+  const [name, value] = entry;
+  const stored: unknown = JSON.parse(
+    Buffer.from(value.replace(/^base64-/, ''), 'base64url').toString('utf8'),
+  );
+  if (typeof stored !== 'object' || stored === null) throw new Error('session cookie is not JSON');
+  const tampered = { ...stored, access_token: accessToken };
+  return {
+    ...cookies,
+    [name]: `base64-${Buffer.from(JSON.stringify(tampered)).toString('base64url')}`,
+  };
+}
+
 afterAll(async () => {
   await Promise.all(
     createdUserIds.map((id) => service.auth.admin.deleteUser(id).catch(() => undefined)),
@@ -105,7 +127,7 @@ describe('GET /api/v1/auth/me', () => {
     });
   });
 
-  it('reports the row and a null claim for a cookie older than the persona write', async () => {
+  it('reports the stale token user and a null claim for a cookie older than the persona write', async () => {
     const user = await createUntypedUser('stale');
     const cookies = await signInCookies(user);
     await typeAccount(user.id, 'educator');
@@ -114,7 +136,11 @@ describe('GET /api/v1/auth/me', () => {
     const body = await json<MeBody>(response);
 
     expect(response.status).toBe(200);
-    expect(body.data.user?.app_metadata.account_type).toBe('educator');
+    expect(body.data.user?.id).toBe(user.id);
+    expect(body.data.user?.email).toBe(user.email);
+    expect(body.data.user?.created_at).toBeTruthy();
+    expect(body.data.user?.user_metadata?.name).toBe('Me stale');
+    expect(body.data.user?.app_metadata.account_type).toBeUndefined();
     expect(body.data.claimedAccountType).toBeNull();
     expect(body.data.session).toBeTruthy();
   });
@@ -130,5 +156,19 @@ describe('GET /api/v1/auth/me', () => {
     expect(response.status).toBe(200);
     expect(body.data.user?.app_metadata.account_type).toBe('educator');
     expect(body.data.claimedAccountType).toBe('educator');
+  });
+
+  it('answers the anonymous envelope with 200 for an unreadable access token', async () => {
+    const user = await createUntypedUser('invalid');
+    const cookies = await signInCookies(user);
+
+    const response = await getMe(withAccessToken(cookies, 'not-a-jwt'));
+    const body = await json<MeBody>(response);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      success: true,
+      data: { user: null, session: null, claimedAccountType: null },
+    });
   });
 });

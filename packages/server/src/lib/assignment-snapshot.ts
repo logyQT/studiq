@@ -314,6 +314,41 @@ export async function readServedQuestionIds(
 }
 
 /**
+ * The items one practice attempt renders plus every question id it was served.
+ *
+ * Both come from one read of `quiz_attempt_questions`: the rendered rows carry the embedded
+ * question, while the served set keeps a row whose `questions` embed is hidden by RLS (a held
+ * item), so a held notice still reports it instead of silently dropping it (R4, #1209).
+ */
+export interface PracticeAttemptQuestions {
+  questions: QuestionSnapshot[];
+  servedQuestionIds: Set<string>;
+}
+
+/** One practice attempt's live items and the served ids, in its own order, from one query. */
+export async function readPracticeAttemptQuestions(
+  supabase: SupabaseClient<Database>,
+  attemptId: string,
+): Promise<ServiceResult<PracticeAttemptQuestions>> {
+  const { data, error } = await supabase
+    .from('quiz_attempt_questions')
+    .select(`order_index, question_id, questions(${QUESTION_PAYLOAD_SELECT})`)
+    .eq('attempt_id', attemptId)
+    .order('order_index', { ascending: true });
+
+  if (error) return toDbFailure(error);
+
+  const rows = dbRows(data);
+  return success({
+    questions: rows.flatMap((row) => {
+      const question = dbNested(row.questions);
+      return question ? [question] : [];
+    }),
+    servedQuestionIds: new Set(rows.flatMap((row) => (row.question_id ? [row.question_id] : []))),
+  });
+}
+
+/**
  * The question payload of one attempt, in its own order: an assignment reads its frozen snapshots,
  * practice the live item. A published link without a snapshot is a corrupt state and is skipped.
  */
@@ -341,18 +376,7 @@ export async function readAttemptQuestions(
     );
   }
 
-  const { data, error } = await supabase
-    .from('quiz_attempt_questions')
-    .select(`order_index, question_id, questions(${QUESTION_PAYLOAD_SELECT})`)
-    .eq('attempt_id', attempt.id)
-    .order('order_index', { ascending: true });
-
-  if (error) return toDbFailure(error);
-
-  return success(
-    dbRows(data).flatMap((row) => {
-      const question = dbNested(row.questions);
-      return question ? [question] : [];
-    }),
-  );
+  const practice = await readPracticeAttemptQuestions(supabase, attempt.id);
+  if (!practice.success) return practice;
+  return success(practice.data.questions);
 }

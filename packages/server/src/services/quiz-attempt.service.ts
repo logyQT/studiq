@@ -4,8 +4,9 @@ import {
   readAssignmentSnapshotKeys,
   readAssignmentSnapshots,
   readAttemptQuestions,
+  readPracticeAttemptQuestions,
   readReviewItems,
-  readServedQuestionIds,
+  type QuestionSnapshot,
 } from '@studiq/server/lib/assignment-snapshot';
 import { ensureClosed, isAssessmentClosed } from '@studiq/server/lib/assessment-close';
 import {
@@ -185,6 +186,21 @@ async function readAnswerImages(
     if (row.question_id) (images[row.question_id] ??= []).push(row.image_url);
   }
   return success(images);
+}
+
+type StudentAnswerRow = Database['public']['Tables']['student_answers']['Row'];
+
+/** The attempt's stored answers, readable independently of the attempt's questions. */
+async function readStudentAnswers(
+  supabase: SupabaseClient<Database>,
+  attemptId: string,
+): Promise<ServiceResult<StudentAnswerRow[]>> {
+  const { data, error } = await supabase
+    .from('student_answers')
+    .select('*')
+    .eq('attempt_id', attemptId);
+  if (error) return toDbFailure(error);
+  return success(dbRows(data));
 }
 
 export class QuizAttemptService {
@@ -471,17 +487,24 @@ export class QuizAttemptService {
     // Drafts are served as `answers` below; the raw column is never serialised.
     const { draft_answers: draftAnswers, ...attemptFields } = attempt;
 
-    // The attempt's own questions: frozen snapshot for an assignment, the live item for practice.
-    const questionRowsResult = await readAttemptQuestions(supabase, attempt);
-    if (isFailure(questionRowsResult)) return questionRowsResult;
-    const questionRows = questionRowsResult.data;
-
-    const { data: answers, error: answersError } = await supabase
-      .from('student_answers')
-      .select('*')
-      .eq('attempt_id', attemptId);
-
-    if (answersError) return toDbFailure(answersError);
+    // The attempt's own questions and stored answers are independent reads after the attempt
+    // row: an assignment reads its frozen snapshot, a practice attempt the live item plus the
+    // served ids from the same query. Both start before either is awaited.
+    const practiceRead = attempt.assignment_id
+      ? null
+      : readPracticeAttemptQuestions(supabase, attemptId);
+    const readQuestions = (): Promise<ServiceResult<QuestionSnapshot[]>> => {
+      if (attempt.assignment_id) return readAttemptQuestions(supabase, attempt);
+      return practiceRead!.then((result) =>
+        result.success ? success(result.data.questions) : result,
+      );
+    };
+    const readAnswers = () => readStudentAnswers(supabase, attemptId);
+    const [questionRead, answerRead] = await Promise.all([readQuestions(), readAnswers()]);
+    if (isFailure(questionRead)) return questionRead;
+    if (isFailure(answerRead)) return answerRead;
+    const questionRows = questionRead.data;
+    const answers = answerRead.data;
 
     // A finished attempt renders the key (service role): the published key of the items the review
     // may show — a held-back item is absent here too (R10) — for an assignment, the live item for
@@ -541,12 +564,13 @@ export class QuizAttemptService {
     // nothing is held and the seal queries are skipped. A deleted item also lowers the visible
     // count; the seal then finds it unheld, which is slower but still correct.
     if (!attempt.assignment_id) {
-      const served = await readServedQuestionIds(supabase, attempt.id);
-      if (isFailure(served)) return served;
-      if (served.data.size !== questionRows.length) {
+      const practice = await practiceRead!;
+      if (isFailure(practice)) return practice;
+      const served = practice.data.servedQuestionIds;
+      if (served.size !== questionRows.length) {
         const seal = await sealFor(ctx);
         if (isFailure(seal)) return seal;
-        const held = heldNoticeForIds(seal.data, served.data);
+        const held = heldNoticeForIds(seal.data, served);
         if (held.heldCount > 0) {
           heldFields = held;
           // The completed review's denominator counts the held items too, so it reads the served
