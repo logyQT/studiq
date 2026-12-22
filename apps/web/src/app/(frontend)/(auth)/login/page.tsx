@@ -76,7 +76,7 @@ export default function LoginPage() {
   return (
     /*
      * One column on paper: `/register` is the split page, this is the quiet one.
-     * `bg-paper-grain` carries its own `.dark &` block, so the class paints the
+     * `bg-paper-grain` uses the fixed public `--paper-ramp`, so the class paints the
      * landing's two light pools and the grain in both themes — here, unlike
      * `/register`'s column, the light pools belong on the page.
      *

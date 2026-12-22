@@ -56,6 +56,27 @@ describe('UpdateOrganizationSchema', () => {
     }
   });
 
+  it('accepts nullable palette seeds and the scheme enum', () => {
+    const result = UpdateOrganizationSchema.safeParse({
+      brandColor: null,
+      brandBackgroundColor: '#102030',
+      brandAccentColor: null,
+      brandScheme: 'system',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a brandScheme outside the allowed values', () => {
+    const result = UpdateOrganizationSchema.safeParse({ brandScheme: 'auto' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a malformed background or accent colour', () => {
+    for (const body of [{ brandBackgroundColor: '#12345' }, { brandAccentColor: 'lime' }]) {
+      expect(UpdateOrganizationSchema.safeParse(body).success).toBe(false);
+    }
+  });
+
   it('rejects a malformed logoUrl', () => {
     const result = UpdateOrganizationSchema.safeParse({ logoUrl: 'not-a-url' });
     expect(result.success).toBe(false);

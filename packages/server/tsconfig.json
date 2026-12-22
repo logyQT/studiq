@@ -6,6 +6,8 @@
     "paths": {
       "@studiq/authz": ["../../packages/authz/src/index.ts"],
       "@studiq/authz/*": ["../../packages/authz/src/*"],
+      "@studiq/palette": ["../../packages/palette/src/index.ts"],
+      "@studiq/palette/*": ["../../packages/palette/src/*"],
       "@studiq/server": ["./src/index.ts"],
       "@studiq/server/*": ["./src/*"]
     }

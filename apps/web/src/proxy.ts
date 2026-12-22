@@ -5,6 +5,7 @@ import { roleGuard } from '@studiq/server/guards/role.guard';
 import { decideSession, updateSession } from '@studiq/server/lib/supabase/session';
 import { type NextRequest, NextResponse } from 'next/server';
 import { toSafeInternalPath } from '@/lib/safe-redirect';
+import { APP_SURFACE_HEADER, resolveRequestSurface } from '@/lib/surface';
 
 /** The single first-run route: where an authenticated untyped session lands. */
 const SETUP_PATH = '/setup';
@@ -36,6 +37,10 @@ export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith('/api/')) {
     return NextResponse.next();
   }
+
+  // The root layout reads this server-side to decide whether org branding and
+  // an enforced scheme apply. The proxy overwrites any client-supplied value.
+  request.headers.set(APP_SURFACE_HEADER, resolveRequestSurface(request.nextUrl.pathname));
 
   // A navigation's RSC fetch is decided from the cookie; only a document load or
   // a token at expiry pays the Supabase round trip (#1890).

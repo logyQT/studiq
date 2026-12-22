@@ -33,8 +33,9 @@ export default function RegisterPage() {
       <FreeIncluded />
 
       {/*
-       * The shell's paper surface in both themes: `bg-paper-grain` carries its own
-       * `.dark &` block, so one class paints the correct stack for each.
+       * The shell's fixed public paper surface in both themes: `bg-paper-grain`
+       * reads the non-branded `--paper-ramp`, so one class paints the correct
+       * stack for each.
        */}
       <div className="flex flex-col p-content lg:p-12 bg-paper-grain">
         <div className="mx-auto my-auto w-full max-w-md">

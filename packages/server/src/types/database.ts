@@ -1447,7 +1447,10 @@ export type Database = {
       };
       organizations: {
         Row: {
+          brand_accent_color: string | null;
+          brand_background_color: string | null;
           brand_color: string | null;
+          brand_scheme: string;
           created_at: string | null;
           id: string;
           logo_url: string | null;
@@ -1456,7 +1459,10 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          brand_accent_color?: string | null;
+          brand_background_color?: string | null;
           brand_color?: string | null;
+          brand_scheme?: string;
           created_at?: string | null;
           id?: string;
           logo_url?: string | null;
@@ -1464,7 +1470,10 @@ export type Database = {
           plan?: string;
         };
         Update: {
+          brand_accent_color?: string | null;
+          brand_background_color?: string | null;
           brand_color?: string | null;
+          brand_scheme?: string;
           created_at?: string | null;
           id?: string;
           logo_url?: string | null;
