@@ -25,6 +25,7 @@ import { AuthField } from '@/components/shared/auth-field';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { ApiError, apiPost } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
+import { archivo } from '@/lib/fonts';
 import { toSafeInternalPath } from '@/lib/safe-redirect';
 import { cn } from '@/lib/utils';
 
@@ -85,7 +86,7 @@ export default function LoginPage() {
      * Its `mb-8` is that block's floor on a short viewport, where the auto margins
      * resolve to zero.
      */
-    <main className="flex min-h-svh flex-col bg-paper-grain p-content">
+    <main className={`flex min-h-svh flex-col bg-paper-grain p-content ${archivo.variable}`}>
       {/* No `useBranding`: this page has no active org, so the wordmark is the product's. */}
       <Link
         href="/"
