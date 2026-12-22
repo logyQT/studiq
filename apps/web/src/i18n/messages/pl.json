@@ -3947,7 +3947,6 @@
     "feedback_incorrect": "Niepoprawnie",
     "feedback_self_check": "Do samodzielnej oceny",
     "correct_answer_is": "Poprawna odpowiedź: {answer}",
-    "correct_spelling": "Poprawna pisownia: {answer}",
     "model_answer_is": "Odpowiedź wzorcowa: {answer}",
     "answer_placeholder": "Wpisz swoją odpowiedź…",
     "type_mcq": "Wielokrotny wybór",
@@ -3982,6 +3981,17 @@
     "explanation": "Wyjaśnienie",
     "model_answer": "Odpowiedź wzorcowa",
     "model_answer_not_captured": "Brak zapisanej odpowiedzi wzorcowej dla tego pytania."
+  },
+  "SpellingFeedback": {
+    "verdict_correct": "Poprawna odpowiedź",
+    "verdict_diacritics": "Sprawdź znaki diakrytyczne",
+    "verdict_spacing": "Sprawdź odstępy",
+    "verdict_word_order": "Sprawdź kolejność słów",
+    "verdict_almost": "Prawie dobrze",
+    "verdict_close": "Blisko",
+    "verdict_not_close": "Daleko od poprawnej pisowni",
+    "yours": "Twoja odpowiedź",
+    "correct": "Poprawna odpowiedź"
   },
   "AnswerImageUpload": {
     "uploading": "Przesyłanie...",

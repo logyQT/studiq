@@ -36,6 +36,11 @@ import pl from '@/i18n/messages/pl.json';
  * the data under test, not UI copy.
  */
 const copy = createTranslator({ locale: 'pl', messages: pl, namespace: 'AppQuizReviewPage' });
+const feedbackCopy = createTranslator({
+  locale: 'pl',
+  messages: pl,
+  namespace: 'SpellingFeedback',
+});
 const landingCopy = createTranslator({ locale: 'pl', messages: pl, namespace: 'LandingPage' });
 
 const provider = (child: ReactElement) =>
@@ -154,7 +159,7 @@ describe('QuizQuestionReview', () => {
     expect(html).toContain(copy('badge_incorrect'));
   });
 
-  it('shows the typed spelling and every accepted spelling on a spelling review', () => {
+  it('shows one spelling feedback card with the diff for a spelling review', () => {
     const html = review(
       {
         ...question,
@@ -167,9 +172,30 @@ describe('QuizQuestionReview', () => {
       { selected_answer_id: null, text_answer: 'hous', is_correct: false },
     );
 
-    expect(html).toContain('hous');
-    expect(html).toContain('house / home');
-    expect(html).toContain(copy('badge_incorrect'));
+    expect(html).toContain(feedbackCopy('verdict_almost'));
+    expect(html).toContain(feedbackCopy('yours'));
+    expect(html).toContain(feedbackCopy('correct'));
+    expect(html).toContain(
+      '<span class="rounded-[3px] border-b-[1.5px] border-solid border-green-800 bg-green-500/10 px-0.5 text-green-800 dark:border-green-400 dark:bg-green-500/15 dark:text-green-300">e</span>',
+    );
+    expect(html).not.toContain(copy('correct_spelling'));
+    expect(html).not.toContain('Levenshtein');
+  });
+
+  it('shows the clean confirmation row when a spelling answer matches', () => {
+    const html = review(
+      {
+        ...question,
+        type: 'spelling',
+        question_answers: [{ id: 'a', content: 'house', is_correct: true }],
+      },
+      { selected_answer_id: null, text_answer: 'house', is_correct: true },
+    );
+
+    expect(html).toContain(feedbackCopy('verdict_correct'));
+    expect(html).toContain('house');
+    expect(html).not.toContain(feedbackCopy('yours'));
+    expect(html).not.toContain('Levenshtein');
   });
 
   it('shows a typed answer for an open question instead of an answer key', () => {
