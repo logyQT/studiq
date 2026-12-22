@@ -110,8 +110,9 @@ function verifiedUser(
     ? { ...claimAppMetadata, account_type: rowAccountType }
     : claimAppMetadata;
   const userMetadata = isRecord(claims.user_metadata) ? claims.user_metadata : {};
+  const storedFields = storedMatch ? storedMatch : {};
   return {
-    ...(storedMatch ?? {}),
+    ...storedFields,
     id,
     aud: typeof claims.aud === 'string' ? claims.aud : '',
     role: typeof claims.role === 'string' ? claims.role : '',

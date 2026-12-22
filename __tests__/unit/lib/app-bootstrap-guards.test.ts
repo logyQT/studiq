@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ readVerifiedAuth: vi.fn() }));
+const mocks = vi.hoisted(() => ({ readVerifiedAuth: vi.fn(), listOrgs: vi.fn() }));
 
 vi.mock('@/lib/auth-server', () => ({ readVerifiedAuth: mocks.readVerifiedAuth }));
 vi.mock('@studiq/server/lib/supabase/server', () => ({ createClient: vi.fn() }));
 vi.mock('next/headers', () => ({ cookies: () => Promise.resolve({ get: () => undefined }) }));
-vi.mock('@studiq/server/services/org.service', () => ({ orgService: { listOrgs: vi.fn() } }));
+vi.mock('@studiq/server/services/org.service', () => ({
+  orgService: { listOrgs: mocks.listOrgs },
+}));
 
 import { readAppBootstrap } from '@/lib/app-bootstrap';
 
@@ -15,6 +17,10 @@ const CLAIMS = { sub: 'user-1', app_metadata: { account_type: 'student' } };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.listOrgs.mockResolvedValue({
+    success: true,
+    data: { activeScope: 'org', orgs: [] },
+  });
 });
 
 describe('readAppBootstrap guards', () => {
