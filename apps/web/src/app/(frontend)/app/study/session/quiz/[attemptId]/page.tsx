@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { QuestionMap } from '@/components/quiz/question-map';
 import { questionCellState } from '@/components/quiz/question-map-helpers';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
+import { SpellingFeedback } from '@/components/quiz/spelling-feedback';
 import { BackLink } from '@/components/shared/back-link';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
@@ -161,19 +162,16 @@ export default function QuizTakingPage() {
         .filter((option) => currentFeedback?.correctOptionIds.includes(option.id))
         .map((option) => option.content)
     : [];
+  const isSpellingFeedback = currentQuestion?.type === 'spelling' && currentFeedback !== undefined;
   const feedbackAnswerLine =
-    currentQuestion && currentFeedback
-      ? currentQuestion.type === 'spelling'
-        ? currentFeedback.acceptedAnswers.length > 0
-          ? t('correct_spelling', { answer: currentFeedback.acceptedAnswers.join(' / ') })
+    currentQuestion && currentFeedback && !isSpellingFeedback
+      ? currentQuestion.type === 'open'
+        ? currentFeedback.modelAnswer
+          ? t('model_answer_is', { answer: currentFeedback.modelAnswer })
           : null
-        : currentQuestion.type === 'open'
-          ? currentFeedback.modelAnswer
-            ? t('model_answer_is', { answer: currentFeedback.modelAnswer })
-            : null
-          : !currentFeedback.correct && correctLabels.length > 0
-            ? t('correct_answer_is', { answer: correctLabels.join(', ') })
-            : null
+        : !currentFeedback.correct && correctLabels.length > 0
+          ? t('correct_answer_is', { answer: correctLabels.join(', ') })
+          : null
       : null;
 
   function isAnswered(index: number): boolean {
@@ -272,22 +270,35 @@ export default function QuizTakingPage() {
           feedback={
             currentFeedback && (
               <output
-                className={`block rounded-lg border p-3 text-sm ${
-                  currentFeedback.correct === true
-                    ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40'
-                    : currentFeedback.correct === false
-                      ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
-                      : 'bg-muted'
-                }`}
+                className={
+                  isSpellingFeedback
+                    ? 'block text-sm'
+                    : `block rounded-lg border p-3 text-sm ${
+                        currentFeedback.correct === true
+                          ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40'
+                          : currentFeedback.correct === false
+                            ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
+                            : 'bg-muted'
+                      }`
+                }
               >
-                <p className="font-medium">
-                  {currentFeedback.correct === true
-                    ? t('feedback_correct')
-                    : currentFeedback.correct === false
-                      ? t('feedback_incorrect')
-                      : t('feedback_self_check')}
-                </p>
-                {feedbackAnswerLine && <p className="mt-1">{feedbackAnswerLine}</p>}
+                {isSpellingFeedback ? (
+                  <SpellingFeedback
+                    attempt={answers[currentQuestion.id] ?? ''}
+                    accepted={currentFeedback.acceptedAnswers}
+                  />
+                ) : (
+                  <>
+                    <p className="font-medium">
+                      {currentFeedback.correct === true
+                        ? t('feedback_correct')
+                        : currentFeedback.correct === false
+                          ? t('feedback_incorrect')
+                          : t('feedback_self_check')}
+                    </p>
+                    {feedbackAnswerLine && <p className="mt-1">{feedbackAnswerLine}</p>}
+                  </>
+                )}
                 {currentFeedback.explanation && (
                   <p className="mt-2 text-muted-foreground">{currentFeedback.explanation}</p>
                 )}

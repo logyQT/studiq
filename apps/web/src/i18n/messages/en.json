@@ -3932,7 +3932,6 @@
     "feedback_incorrect": "Incorrect",
     "feedback_self_check": "Self-check",
     "correct_answer_is": "Correct answer: {answer}",
-    "correct_spelling": "Correct spelling: {answer}",
     "model_answer_is": "Model answer: {answer}",
     "answer_placeholder": "Type your answer…",
     "type_mcq": "Multiple choice",
@@ -3967,6 +3966,17 @@
     "explanation": "Explanation",
     "model_answer": "Model answer",
     "model_answer_not_captured": "No model answer was captured for this question."
+  },
+  "SpellingFeedback": {
+    "verdict_correct": "Correct",
+    "verdict_diacritics": "Check accents",
+    "verdict_spacing": "Check spacing",
+    "verdict_word_order": "Check word order",
+    "verdict_almost": "Almost there",
+    "verdict_close": "Close match",
+    "verdict_not_close": "Not close",
+    "yours": "Yours",
+    "correct": "Correct"
   },
   "AnswerImageUpload": {
     "uploading": "Uploading...",
