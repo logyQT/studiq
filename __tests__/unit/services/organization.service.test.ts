@@ -262,6 +262,18 @@ describe('OrganizationService', () => {
         logo_url: 'https://x/logo.png',
         brand_color: '#112233',
       });
+      expect(current.eq).toHaveBeenCalledWith('id', 'org-1');
+    });
+
+    it('returns NOT_FOUND when a seed update targets a missing organization', async () => {
+      const current = chain(null);
+      mock.from.mockReturnValueOnce(current);
+
+      const result = await service.update('org-1', { brandColor: '#112233' });
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(current.eq).toHaveBeenCalledWith('id', 'org-1');
     });
 
     it('validates merged seeds and writes the palette fields', async () => {
@@ -290,6 +302,7 @@ describe('OrganizationService', () => {
         brand_accent_color: '#EEDD22',
         brand_scheme: 'dark',
       });
+      expect(current.eq).toHaveBeenCalledWith('id', 'org-1');
     });
 
     it('refuses seeds whose derived accent is too close to the primary', async () => {

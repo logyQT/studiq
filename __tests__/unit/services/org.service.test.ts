@@ -108,6 +108,9 @@ describe('OrgService', () => {
           name: 'Branded Org',
           logo_url: 'https://cdn.example.com/logo.png',
           brand_color: '#FF6600',
+          brand_background_color: '#FAF5EB',
+          brand_accent_color: '#C1EC16',
+          brand_scheme: 'dark',
         },
       ];
       mock.from.mockReturnValueOnce(qb(memberships));
@@ -116,8 +119,13 @@ describe('OrgService', () => {
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result).orgs[0]?.logo_url).toBe('https://cdn.example.com/logo.png');
-      expect(expectSuccess(result).orgs[0]?.brand_color).toBe('#FF6600');
+      expect(expectSuccess(result).orgs[0]).toMatchObject({
+        logo_url: 'https://cdn.example.com/logo.png',
+        brand_color: '#FF6600',
+        brand_background_color: '#FAF5EB',
+        brand_accent_color: '#C1EC16',
+        brand_scheme: 'dark',
+      });
     });
 
     it('defaults branding fields to null when the org has none set', async () => {
@@ -128,15 +136,81 @@ describe('OrgService', () => {
           org_roles: [{ name: 'admin', display_name: 'Admin' }],
         },
       ];
-      const orgs = [{ id: 'org-1', name: 'Plain Org', logo_url: null, brand_color: null }];
+      const orgs = [
+        {
+          id: 'org-1',
+          name: 'Plain Org',
+          logo_url: null,
+          brand_color: null,
+          brand_background_color: null,
+          brand_accent_color: null,
+          brand_scheme: null,
+        },
+      ];
       mock.from.mockReturnValueOnce(qb(memberships));
       mock.from.mockReturnValueOnce(qb(orgs));
 
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result).orgs[0]?.logo_url).toBeNull();
-      expect(expectSuccess(result).orgs[0]?.brand_color).toBeNull();
+      expect(expectSuccess(result).orgs[0]).toMatchObject({
+        logo_url: null,
+        brand_color: null,
+        brand_background_color: null,
+        brand_accent_color: null,
+        brand_scheme: 'user',
+      });
+    });
+
+    it('normalizes blank legacy branding values to defaults', async () => {
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            organization_id: 'org-1',
+            org_role_id: 'r-1',
+            org_roles: [{ name: 'admin', display_name: 'Admin' }],
+          },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            id: 'org-1',
+            name: 'Blank Branding Org',
+            brand_background_color: '',
+            brand_accent_color: '',
+            brand_scheme: '',
+          },
+        ]),
+      );
+
+      const row = expectSuccess(await service.listOrgs(ctx)).orgs[0];
+
+      expect(row?.brand_background_color).toBeNull();
+      expect(row?.brand_accent_color).toBeNull();
+      expect(row?.brand_scheme).toBe('user');
+    });
+
+    it('orders memberships deterministically for the first-org branding fallback', async () => {
+      const membershipQuery = qb([
+        {
+          organization_id: 'org-1',
+          org_role_id: 'r-1',
+          org_roles: [{ name: 'admin', display_name: 'Admin' }],
+        },
+      ]);
+      mock.from.mockReturnValueOnce(membershipQuery);
+      mock.from.mockReturnValueOnce(qb([{ id: 'org-1', name: 'Branded Org' }]));
+
+      expectSuccess(await service.listOrgs(ctx));
+
+      expect(membershipQuery.order).toHaveBeenNthCalledWith(1, 'joined_at', {
+        ascending: true,
+        nullsFirst: false,
+      });
+      expect(membershipQuery.order).toHaveBeenNthCalledWith(2, 'organization_id', {
+        ascending: true,
+      });
     });
 
     it('marks a membership billable only when its role carries org.billing.manage', async () => {

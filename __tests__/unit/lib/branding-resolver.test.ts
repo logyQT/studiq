@@ -44,6 +44,11 @@ function resolved(entitlements: EntitlementKey[]): ResolvedEntitlements {
 }
 
 let mock: MockSupabaseClient;
+const queryCalls = {
+  membershipFilters: [] as Array<[string, string]>,
+  membershipOrders: [] as Array<[string, unknown]>,
+  orgFilters: [] as Array<[string, string]>,
+};
 
 /** Chainable query builder whose terminal answers the supplied result. */
 function query(result: { data: unknown; error?: unknown }) {
@@ -83,10 +88,14 @@ function stubReads(opts: {
       const builder = query({ data: null, error: opts.membershipError ?? null });
       builder.select = vi.fn(() => builder);
       builder.eq = vi.fn((column: string, value: string) => {
+        queryCalls.membershipFilters.push([column, value]);
         if (column === 'organization_id') cookieOrg = value;
         return builder;
       });
-      builder.order = vi.fn(() => builder);
+      builder.order = vi.fn((column: string, options: unknown) => {
+        queryCalls.membershipOrders.push([column, options]);
+        return builder;
+      });
       builder.limit = vi.fn(() => builder);
       builder.maybeSingle = vi.fn(() => {
         if (cookieOrg !== null) {
@@ -104,7 +113,12 @@ function stubReads(opts: {
       return builder;
     }
     if (table === 'organizations') {
-      return query({ data: opts.org ?? null, error: null });
+      const builder = query({ data: opts.org ?? null, error: null });
+      builder.eq = vi.fn((column: string, value: string) => {
+        queryCalls.orgFilters.push([column, value]);
+        return builder;
+      });
+      return builder;
     }
     throw new Error(`unexpected table: ${table}`);
   });
@@ -122,6 +136,9 @@ const ORG_ROW = {
 beforeEach(() => {
   vi.clearAllMocks();
   cookiesState.values.clear();
+  queryCalls.membershipFilters.length = 0;
+  queryCalls.membershipOrders.length = 0;
+  queryCalls.orgFilters.length = 0;
   mock = mockSupabaseClient();
   vi.spyOn(entitlementResolver, 'resolveEntitlements').mockResolvedValue(resolved(['branding']));
 });
@@ -154,6 +171,9 @@ describe('resolveActiveBranding', () => {
       scheme: 'light',
     });
     expect(snapshot?.palette?.light.primary).toMatch(/^oklch\(/);
+    expect(queryCalls.membershipFilters).toContainEqual(['organization_id', ORG_ID]);
+    expect(queryCalls.membershipFilters).toContainEqual(['user_id', USER_ID]);
+    expect(queryCalls.orgFilters).toContainEqual(['id', ORG_ID]);
   });
 
   it('refuses a forged or foreign org cookie instead of painting another tenant', async () => {
@@ -209,6 +229,11 @@ describe('resolveActiveBranding', () => {
 
     expect(snapshot?.orgId).toBe(ORG_ID);
     expect(mock.from).toHaveBeenCalledWith('org_members');
+    expect(queryCalls.membershipFilters).toContainEqual(['user_id', USER_ID]);
+    expect(queryCalls.membershipOrders).toEqual([
+      ['joined_at', { ascending: true, nullsFirst: false }],
+      ['organization_id', { ascending: true }],
+    ]);
   });
 
   it('returns null instead of throwing when the membership read fails', async () => {

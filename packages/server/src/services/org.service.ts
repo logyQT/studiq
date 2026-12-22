@@ -97,9 +97,9 @@ export class OrgService {
           isActive: sameOrgId(m.organization_id, ctx.activeOrgId),
           logo_url: org?.logo_url ?? null,
           brand_color: org?.brand_color ?? null,
-          brand_background_color: org?.brand_background_color ?? null,
-          brand_accent_color: org?.brand_accent_color ?? null,
-          brand_scheme: org?.brand_scheme ?? 'user',
+          brand_background_color: org?.brand_background_color || null,
+          brand_accent_color: org?.brand_accent_color || null,
+          brand_scheme: org?.brand_scheme || 'user',
           canBill: dbRows(orgRole?.org_role_permissions).some(
             (row) => row.permission_key === Permission.ORG_BILLING_MANAGE,
           ),
