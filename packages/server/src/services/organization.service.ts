@@ -1,4 +1,5 @@
 import { Permission, scopeCovers, type RequestContext } from '@studiq/authz';
+import { generatePalette, type BrandScheme } from '@studiq/palette';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -11,6 +12,7 @@ import type {
   UpdateOrganizationInput,
 } from '@studiq/server/models/organization.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { ZodIssue } from 'zod';
 import type { Database } from '../types/database';
 
 export class OrganizationService {
@@ -323,13 +325,55 @@ export class OrganizationService {
   async update(id: string, data: UpdateOrganizationInput) {
     const supabase = await this.clientFactory();
 
-    const updateData: Partial<CreateOrganizationInput> & {
+    const hasSeedField =
+      data.brandColor !== undefined ||
+      data.brandBackgroundColor !== undefined ||
+      data.brandAccentColor !== undefined;
+    if (hasSeedField) {
+      // The seeds are validated together, so a partial update merges over the
+      // stored row before the generator runs.
+      const { data: current, error: currentError } = await supabase
+        .from('organizations')
+        .select('brand_color, brand_background_color, brand_accent_color')
+        .eq('id', id)
+        .maybeSingle();
+      if (currentError) return toDbFailure(currentError);
+      if (!current) return failure('NOT_FOUND');
+
+      const result = generatePalette({
+        primary: data.brandColor !== undefined ? data.brandColor : current.brand_color,
+        background:
+          data.brandBackgroundColor !== undefined
+            ? data.brandBackgroundColor
+            : current.brand_background_color,
+        accent:
+          data.brandAccentColor !== undefined ? data.brandAccentColor : current.brand_accent_color,
+      });
+      if (!result.ok) {
+        const issues: ZodIssue[] = result.errors.map((error) => ({
+          code: 'custom',
+          path: [error.field],
+          message: error.code,
+        }));
+        return failure('UNPROCESSABLE_ENTITY', issues);
+      }
+    }
+
+    const updateData: {
+      name?: string;
       logo_url?: string;
-      brand_color?: string;
+      brand_color?: string | null;
+      brand_background_color?: string | null;
+      brand_accent_color?: string | null;
+      brand_scheme?: BrandScheme;
     } = {};
     if (data.name !== undefined) updateData.name = data.name;
     if (data.logoUrl !== undefined) updateData.logo_url = data.logoUrl;
     if (data.brandColor !== undefined) updateData.brand_color = data.brandColor;
+    if (data.brandBackgroundColor !== undefined)
+      updateData.brand_background_color = data.brandBackgroundColor;
+    if (data.brandAccentColor !== undefined) updateData.brand_accent_color = data.brandAccentColor;
+    if (data.brandScheme !== undefined) updateData.brand_scheme = data.brandScheme;
 
     const { data: organization, error } = await supabase
       .from('organizations')

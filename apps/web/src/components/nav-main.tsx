@@ -36,7 +36,7 @@ export function NavMain({
               asChild
               isActive={item.id === activeId}
               tooltip={t(item.titleKey)}
-              className="data-[active=true]:bg-[var(--brand-accent-sidebar)]"
+              className="data-[active=true]:bg-sidebar-accent"
             >
               <Link
                 href={item.route}

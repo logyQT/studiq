@@ -18,7 +18,6 @@ vi.mock('sonner', () => ({
     return null;
   },
 }));
-vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }));
 
 function closeLabel(locale: 'en' | 'pl'): string | undefined {
   renderToStaticMarkup(

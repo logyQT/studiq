@@ -132,6 +132,7 @@
     }
   },
   "Errors": {
+    "NETWORK_ERROR": "Cannot reach the server. Check your connection and try again.",
     "ERROR_INTERNAL_SERVER": "An unexpected server error occurred. Please try again later.",
     "ERROR_INVALID_INPUT": "The provided data is invalid.",
     "ERROR_VALIDATION_FAILED": "Data validation failed. Please check the form.",
@@ -471,7 +472,7 @@
   },
   "Breadcrumbs": {
     "difficulty": "Difficulty",
-    "print_assignment": "Print assignment",
+    "print_quiz": "Print quiz",
     "take_assignment": "Taking the assignment",
     "assignment_review": "Assignment summary",
     "live_faq": "FAQ",
@@ -1471,6 +1472,8 @@
     "status_published": "published",
     "status_closed": "closed",
     "impact_quizzes": "This question will be removed from {count, plural, one {# quiz} other {# quizzes}} ({names}). You cannot create assignments from {count, plural, one {this quiz} other {these quizzes}} until you edit {count, plural, one {it} other {them}}.",
+    "bulk_impact_quizzes": "The selected questions will be removed from these quizzes: {names}. You cannot create assignments from them until you edit them.",
+    "bulk_impact_hidden": "quizzes owned by other teachers",
     "impact_assignments": "Published assignments keep their copy."
   },
   "InvitationRenewal": {
@@ -1719,7 +1722,22 @@
     "save_failed": "Failed to save",
     "branding_locked_title": "Custom branding",
     "branding_locked_desc": "Custom branding is available on the Campus plan.",
-    "branding_locked_cta": "View plans"
+    "branding_locked_cta": "View plans",
+    "background_color_label": "Background colour",
+    "accent_color_label": "Accent colour",
+    "use_default_background": "Use default background",
+    "derive_accent": "Derive from primary",
+    "scheme_label": "Theme scheme",
+    "scheme_user": "Member choice",
+    "scheme_system": "Follow system",
+    "scheme_light": "Light",
+    "scheme_dark": "Dark",
+    "scheme_help": "Applied to members while this organization is active.",
+    "error_accent_too_close_to_primary": "Accent is too close to the primary colour.",
+    "error_accent_too_close_to_background": "Accent is too close to the background colour.",
+    "error_invalid_color": "Enter a colour as #RRGGBB.",
+    "use_default_primary": "Use StudiQ cobalt",
+    "discard_changes": "Discard changes"
   },
   "DeckProgressReset": {
     "action": "Reset progress…",
@@ -3185,6 +3203,28 @@
     "forbidden": "You are not allowed to add questions to this bank."
   },
   "QuestionBankDetail": {
+    "bulk_select_page": "Select all questions on this page",
+    "bulk_select_row": "Select the question: {question}",
+    "select_all": "Select all",
+    "deselect_all": "Deselect all",
+    "bulk_copy": "Copy to bank…",
+    "bulk_topics": "Set topics",
+    "bulk_apply": "Apply",
+    "bulk_delete_title": "{count, plural, one {Delete # question?} other {Delete # questions?}}",
+    "bulk_delete_desc": "The questions are removed from this bank. A question that a published assessment uses stays readable in that assessment. Questions that you did not author are skipped.",
+    "bulk_topics_title": "{count, plural, one {Set topics on # question} other {Set topics on # questions}}",
+    "bulk_topics_desc": "Add or remove topics on the questions that you authored.",
+    "bulk_topics_add": "Add topics",
+    "bulk_topics_remove": "Remove topics",
+    "bulk_topics_none": "No topics available.",
+    "bulk_copy_title": "{count, plural, one {Copy # question to a bank} other {Copy # questions to a bank}}",
+    "bulk_copy_desc": "The copies are new questions that you author. The originals stay where they are. Questions whose answer key you cannot read are skipped.",
+    "bulk_copy_no_banks": "You have no other bank to copy to.",
+    "bulk_done_delete": "{count, plural, one {# question deleted} other {# questions deleted}}",
+    "bulk_done_topics": "{count, plural, one {Topics changed on # question} other {Topics changed on # questions}}",
+    "bulk_done_copy": "{count, plural, one {# question copied} other {# questions copied}}",
+    "bulk_skipped": "{count, plural, one {# question was skipped: you cannot change it or it is gone.} other {# questions were skipped: you cannot change them or they are gone.}}",
+    "bulk_failed": "The action failed. Nothing was changed.",
     "load_error": "Could not load the questions.",
     "bank_load_error": "Could not load the question bank.",
     "retry": "Try again",
@@ -3437,7 +3477,6 @@
     "delete_confirm_desc": "This action cannot be undone.",
     "delete_failed": "Delete failed",
     "results": "Results",
-    "print": "Print",
     "questions": "Questions",
     "total_points": "Total Points",
     "deadline": "Deadline",
@@ -3450,7 +3489,6 @@
     "target_students_placeholder": "Search students...",
     "no_targets": "Select at least one group or student to publish",
     "actions": "Actions",
-    "print_blank": "Print Blank Test",
     "view_results": "View Results",
     "browse_questions": "Browse Questions",
     "randomize": "Randomise",
@@ -3678,8 +3716,12 @@
     "title": "New Assignment",
     "subtitle": "Create a new assignment for your students"
   },
-  "EduAssignmentPrintPage": {
-    "print_hint": "This page is optimised for printing. Use Ctrl+P (Cmd+P) to save as PDF.",
+  "EduQuizPrintPage": {
+    "back_to_quiz": "Back to quiz",
+    "back_to_quizzes": "Back to quizzes",
+    "print_button": "Print",
+    "settings_title": "Print Settings",
+    "print_hint": "Use Print, Ctrl+P or Cmd+P to save the preview as a PDF.",
     "total": "Total: {points} points",
     "name": "Name:",
     "class": "Class:",
@@ -3687,7 +3729,18 @@
     "pts_single": "{count} pt",
     "pts_plural": "{count} pts",
     "answer_key": "Answer Key",
-    "open_question": "(open question)"
+    "open_question": "(open question)",
+    "answer_key_unavailable": "Answer unavailable",
+    "student_name": "Student Name Field",
+    "student_name_desc": "Show name line on printed tests",
+    "class_field": "Class Field",
+    "class_field_desc": "Show class line on printed tests",
+    "date_field": "Date Field",
+    "date_field_desc": "Show date line on printed tests",
+    "points_per_question": "Points Per Question",
+    "points_per_question_desc": "Show point values next to each question",
+    "answer_key_desc": "Include a separate answer key page",
+    "save_failed": "The app cannot save the settings on this device."
   },
   "EduAssignmentResultsPage": {
     "not_started": "Not started ({count})",
@@ -3768,24 +3821,6 @@
     "feedback_placeholder": "Optional",
     "saving": "Saving...",
     "save": "Save Grade"
-  },
-  "EduAssignmentSettingsPage": {
-    "title": "Print Settings",
-    "subtitle": "Configure default options for printed assignments",
-    "pdf_defaults": "PDF Defaults",
-    "student_name": "Student Name Field",
-    "student_name_desc": "Show name line on printed tests",
-    "class_field": "Class Field",
-    "class_field_desc": "Show class line on printed tests",
-    "date_field": "Date Field",
-    "date_field_desc": "Show date line on printed tests",
-    "points_per_question": "Points Per Question",
-    "points_per_question_desc": "Show point values next to each question",
-    "answer_key": "Answer Key",
-    "answer_key_desc": "Include a separate answer key page",
-    "save": "Save Settings",
-    "saved": "Settings saved",
-    "save_failed": "The app cannot save the settings on this device."
   },
   "AppAssignmentsPage": {
     "title": "My Assignments",
@@ -3916,7 +3951,6 @@
     "feedback_incorrect": "Incorrect",
     "feedback_self_check": "Self-check",
     "correct_answer_is": "Correct answer: {answer}",
-    "correct_spelling": "Correct spelling: {answer}",
     "model_answer_is": "Model answer: {answer}",
     "answer_placeholder": "Type your answer…",
     "type_mcq": "Multiple choice",
@@ -3952,6 +3986,17 @@
     "model_answer": "Model answer",
     "model_answer_not_captured": "No model answer was captured for this question."
   },
+  "SpellingFeedback": {
+    "verdict_correct": "Correct",
+    "verdict_diacritics": "Check accents",
+    "verdict_spacing": "Check spacing",
+    "verdict_word_order": "Check word order",
+    "verdict_almost": "Almost there",
+    "verdict_close": "Close match",
+    "verdict_not_close": "Not close",
+    "yours": "Yours",
+    "correct": "Correct"
+  },
   "AnswerImageUpload": {
     "uploading": "Uploading...",
     "upload_photo": "Upload Photo"
@@ -3983,7 +4028,8 @@
     "dark": "Dark",
     "system_resolved": "System ({theme})",
     "resolved_light": "light",
-    "resolved_dark": "dark"
+    "resolved_dark": "dark",
+    "locked_by_org": "Theme is set by your organization"
   },
   "CollectionStats": {
     "title_deck": "Deck stats",
@@ -4043,5 +4089,11 @@
     "unshare_confirm_action": "Unshare",
     "saved_private_toast": "“{name}” is now private",
     "saved_shared_toast": "“{name}” shared with {count, plural, one {# group} other {# groups}}"
+  },
+  "BrandingPreview": {
+    "preview_mode": "Preview mode",
+    "unsaved_changes": "Unsaved theme changes",
+    "discard": "Discard preview changes",
+    "back_to_settings": "Back to branding settings"
   }
 }
