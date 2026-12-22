@@ -27,10 +27,10 @@ import { t } from '#test/e2e/utils';
  *   never);
  * - a cached revisit paints no frame at all.
  *
- * The click waits for `networkidle` first: the instant frame comes from the RSC
- * prefetch of the link, which Next issues only because the route now has a
- * boundary. A click before that prefetch lands measures the server, not the
- * frame.
+ * The click waits for `networkidle` first. Sidebar links set `prefetch={false}`
+ * (#2048), so the click fetches the destination RSC on demand instead of
+ * reading it from the router cache; the wall-clock budget below still catches a
+ * missing boundary.
  */
 
 /**
@@ -92,31 +92,6 @@ async function readProbe(page: Page): Promise<FrameProbe> {
   );
   if (probe === null) throw new Error('the frame probe is not armed on this document');
   return probe;
-}
-
-/**
- * Waits for the RSC prefetch of the destination. Next issues it only because the
- * route now has a `loading.tsx` boundary (`scheduler.js` bails on a dynamic
- * route with no boundary in the tree), and the instant frame is the boundary it
- * already delivered. The stamps are epoch-based (`timeOrigin + now`), so a
- * driver that falls back to a document load still compares on one clock.
- */
-async function waitForPrefetch(page: Page, pathname: string): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page.evaluate((path) => {
-          return performance
-            .getEntriesByType('resource')
-            .some(
-              (entry) =>
-                new URL(entry.name).pathname === path &&
-                new URL(entry.name).searchParams.has('_rsc'),
-            );
-        }, pathname),
-      { message: `Next issued no RSC prefetch for ${pathname}`, timeout: 10_000 },
-    )
-    .toBe(true);
 }
 
 /** Polls the probe until it holds the stamp the test is about, then returns it. */
@@ -190,20 +165,13 @@ const ROUTES: RouteCase[] = [
 
 const MOBILE = 'mobile';
 
-async function openNavigation(
-  page: Page,
-  viewport: typeof MOBILE | number,
-  path: string,
-): Promise<void> {
+async function openNavigation(page: Page, viewport: typeof MOBILE | number): Promise<void> {
   if (viewport === MOBILE) {
     await page.locator('[data-slot="sidebar-trigger"]').tap();
     await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeVisible();
   }
-  // The sheet's links mount with the sheet, so their prefetch starts now, and on
-  // the desktop sidebar it starts when the page settles: tapping before it lands
-  // measures the server response instead of the frame (215 ms on a cold sheet,
-  // 40 ms once the prefetch is in the router cache).
-  await waitForPrefetch(page, path);
+  // Wait for the page settle and any entitlement reads the sidebar gates on
+  // before the press, so the tap and the frame it paints are what is measured.
   await page.waitForLoadState('networkidle');
 }
 
@@ -236,7 +204,7 @@ for (const width of [375, 1280] as const) {
         await page.goto(route.source);
         await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
 
-        await openNavigation(page, viewport, route.path);
+        await openNavigation(page, viewport);
         await armFrameProbe(page, route.content);
         await pressNavigation(page, route.navId, viewport);
 
@@ -276,7 +244,6 @@ test.describe('content gate deadline at 1280px', () => {
     await loginAs('student');
     await page.goto('/app/topics');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
-    await waitForPrefetch(page, '/app');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="app-overview"]');
@@ -327,7 +294,6 @@ test.describe('content gate deadline at 1280px', () => {
     await loginDemoManager(page);
     await page.goto('/manage/groups');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
-    await waitForPrefetch(page, '/manage/members');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="members-page"]');
