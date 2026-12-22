@@ -7,7 +7,8 @@ import {
   readAutoSelectStatus,
   syncAutoSelectUser,
 } from '@/lib/org-auto-select';
-import { type OrgsPayload, switchScope, withActiveOrg } from '@/lib/orgs';
+import { applySwitchAnswer, type OrgsPayload, switchScope, withActiveOrg } from '@/lib/orgs';
+import { brandingKeys } from '@/lib/query-keys';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -60,6 +61,34 @@ describe('withActiveOrg', () => {
 
   it('writes nothing when the entry has not loaded', () => {
     expect(withActiveOrg(undefined, 'org-2')).toBeUndefined();
+  });
+});
+
+describe('applySwitchAnswer', () => {
+  it('has the target branding cached when the active row flips', () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['orgs'], previous);
+    const writes: unknown[] = [];
+    vi.spyOn(queryClient, 'setQueryData').mockImplementation((key) => {
+      writes.push(key);
+      return undefined;
+    });
+
+    applySwitchAnswer(queryClient, 'org-2', null);
+
+    expect(writes).toEqual([brandingKeys.switched('org-2'), ['orgs']]);
+  });
+
+  it('keeps only the latest switch, and none for the personal scope', () => {
+    const queryClient = new QueryClient();
+
+    applySwitchAnswer(queryClient, 'org-1', null);
+    applySwitchAnswer(queryClient, 'org-2', null);
+    expect(queryClient.getQueryData(brandingKeys.switched('org-1'))).toBeUndefined();
+    expect(queryClient.getQueryData(brandingKeys.switched('org-2'))).toBeNull();
+
+    applySwitchAnswer(queryClient, null, null);
+    expect(queryClient.getQueryData(brandingKeys.switched('org-2'))).toBeUndefined();
   });
 });
 

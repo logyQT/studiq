@@ -354,12 +354,12 @@ describe('OrgService', () => {
 
   describe('verifyMembership', () => {
     it('returns membership when found', async () => {
-      mock.from.mockReturnValueOnce(qb({ organization_id: 'org-1' }));
+      mock.from.mockReturnValueOnce(qb({ organization_id: 'org-1', org_role_id: 'role-1' }));
 
       const result = await service.verifyMembership('user-1', 'org-1');
 
       expect(result.success).toBe(true);
-      expect(result.data).toEqual({ organization_id: 'org-1' });
+      expect(result.data).toEqual({ organization_id: 'org-1', org_role_id: 'role-1' });
     });
 
     it('returns NOT_FOUND when not a member', async () => {

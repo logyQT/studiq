@@ -1,11 +1,73 @@
-import { isAccountType, type RequestContext } from '@studiq/authz';
+import { type AccountType, isAccountType, type RequestContext } from '@studiq/authz';
 import { buildBrandingSnapshot, isBrandScheme, type BrandingSnapshot } from '@studiq/palette';
 import { ACTIVE_ORG_COOKIE, isPersonalScopeSelected } from '@studiq/server/lib/active-org-cookie';
 import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { isRecord } from '@studiq/server/lib/record';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import type { Database } from '../types/database';
+
+export interface BrandingMember {
+  userId: string;
+  accountType: AccountType;
+  orgId: string;
+  orgRoleId: string | null;
+  byokEnabled: boolean;
+}
+
+/**
+ * The branding one membership is entitled to. The caller has already proven the
+ * membership. Returns null without a role, without the `branding` entitlement,
+ * or when a read fails: branding is presentation and the design defaults apply.
+ */
+export async function resolveMemberBranding(
+  supabase: SupabaseClient<Database>,
+  { userId, accountType, orgId, orgRoleId, byokEnabled }: BrandingMember,
+): Promise<BrandingSnapshot | null> {
+  if (!orgRoleId) return null;
+  try {
+    const ctx: RequestContext = {
+      traceId: '',
+      userId,
+      accountType,
+      orgRoleId,
+      activeOrgId: orgId,
+      url: '',
+      method: 'GET',
+      groupIds: [],
+      groupRoles: {},
+      permissionScopes: {},
+      byokEnabled,
+    };
+
+    const resolved = await entitlementResolver.resolveEntitlements(ctx);
+    if (!resolved.entitlements.includes('branding')) return null;
+
+    const { data: org, error } = await supabase
+      .from('organizations')
+      .select('logo_url, brand_color, brand_background_color, brand_accent_color, brand_scheme')
+      .eq('id', orgId)
+      .maybeSingle();
+    if (error || !org) return null;
+
+    const scheme = isBrandScheme(org.brand_scheme) ? org.brand_scheme : 'user';
+    const result = buildBrandingSnapshot({
+      orgId,
+      logoUrl: org.logo_url,
+      seeds: {
+        primary: org.brand_color,
+        background: org.brand_background_color,
+        accent: org.brand_accent_color,
+      },
+      scheme,
+    });
+    return result.ok ? result.snapshot : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Resolve the active organization's branding for server rendering.
@@ -69,46 +131,13 @@ export async function resolveActiveBranding(): Promise<BrandingSnapshot | null> 
 
     if (!membership) return null;
 
-    const orgId = membership.organization_id;
-    const orgRoleId = membership.org_role_id;
-    if (!orgRoleId) return null;
-
-    const ctx: RequestContext = {
-      traceId: '',
+    return await resolveMemberBranding(supabase, {
       userId: rawUserId,
       accountType: rawAccountType,
-      orgRoleId,
-      activeOrgId: orgId,
-      url: '',
-      method: 'GET',
-      groupIds: [],
-      groupRoles: {},
-      permissionScopes: {},
+      orgId: membership.organization_id,
+      orgRoleId: membership.org_role_id,
       byokEnabled: metadata?.ai_byok === true,
-    };
-
-    const resolved = await entitlementResolver.resolveEntitlements(ctx);
-    if (!resolved.entitlements.includes('branding')) return null;
-
-    const { data: org, error } = await supabase
-      .from('organizations')
-      .select('logo_url, brand_color, brand_background_color, brand_accent_color, brand_scheme')
-      .eq('id', orgId)
-      .maybeSingle();
-    if (error || !org) return null;
-
-    const scheme = isBrandScheme(org.brand_scheme) ? org.brand_scheme : 'user';
-    const result = buildBrandingSnapshot({
-      orgId,
-      logoUrl: org.logo_url,
-      seeds: {
-        primary: org.brand_color,
-        background: org.brand_background_color,
-        accent: org.brand_accent_color,
-      },
-      scheme,
     });
-    return result.ok ? result.snapshot : null;
   } catch {
     return null;
   }

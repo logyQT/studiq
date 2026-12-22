@@ -285,7 +285,7 @@ describe('active_org_id membership gate (#186)', () => {
     const cookies = switchRes.headers.getSetCookie().join('\n');
 
     expect(switchRes.status).toBe(200);
-    expect(switchBody.data).toEqual({ scope: 'personal', orgId: null });
+    expect(switchBody.data).toEqual({ scope: 'personal', orgId: null, branding: null });
     expect(cookies).toContain('active_scope=personal');
     expect(cookies).toContain('active_org_id=;');
 

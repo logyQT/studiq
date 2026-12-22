@@ -4,7 +4,8 @@ import {
   ACTIVE_SCOPE_COOKIE,
   PERSONAL_SCOPE,
 } from '@studiq/server/lib/active-org-cookie';
-import { resolveActiveBranding } from '@studiq/server/lib/branding';
+import { resolveActiveBranding, resolveMemberBranding } from '@studiq/server/lib/branding';
+import { createClient } from '@studiq/server/lib/supabase/server';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockSupabaseClient, type MockSupabaseClient } from '#test/helpers/supabase-mock';
@@ -246,5 +247,41 @@ describe('resolveActiveBranding', () => {
     });
 
     await expect(resolveActiveBranding()).resolves.toBeNull();
+  });
+});
+
+describe('resolveMemberBranding', () => {
+  const member = {
+    userId: USER_ID,
+    accountType: AccountType.STUDENT,
+    orgId: ORG_ID,
+    orgRoleId: ROLE_ID,
+    byokEnabled: false,
+  };
+
+  it('resolves the given organization, whatever the cookie still names', async () => {
+    cookiesState.values.set(ACTIVE_ORG_COOKIE, 'previous-org');
+    stubReads({ memberships: {}, org: ORG_ROW });
+    const resolve = vi
+      .spyOn(entitlementResolver, 'resolveEntitlements')
+      .mockResolvedValue(resolved(['branding']));
+
+    const snapshot = await resolveMemberBranding(await createClient(), member);
+
+    expect(snapshot?.orgId).toBe(ORG_ID);
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({ activeOrgId: ORG_ID, orgRoleId: ROLE_ID }),
+    );
+  });
+
+  it('paints nothing for a membership without a role or without the entitlement', async () => {
+    stubReads({ memberships: {}, org: ORG_ROW });
+    await expect(
+      resolveMemberBranding(await createClient(), { ...member, orgRoleId: null }),
+    ).resolves.toBeNull();
+
+    vi.spyOn(entitlementResolver, 'resolveEntitlements').mockResolvedValue(resolved([]));
+    await expect(resolveMemberBranding(await createClient(), member)).resolves.toBeNull();
+    expect(mock.from).not.toHaveBeenCalledWith('organizations');
   });
 });
