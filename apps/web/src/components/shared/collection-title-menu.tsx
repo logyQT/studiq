@@ -13,13 +13,16 @@ interface CollectionTitleMenuProps {
   t: ReturnType<typeof useTranslations>;
   /** Present on collections whose import flow exists. */
   onImport?: () => void;
+  /** Extra trigger classes, for example matching the toolbar controls. */
+  className?: string;
 }
 
 /** The title-adjacent menu: collection stats placeholder, plus import when available. */
-export function CollectionTitleMenu({ title, t, onImport }: CollectionTitleMenuProps) {
+export function CollectionTitleMenu({ title, t, onImport, className }: CollectionTitleMenuProps) {
   return (
     <ActionMenu
       t={t}
+      className={className}
       srLabel={{ k: 'collection_actions_for', values: { name: title } }}
       actions={
         <>

@@ -31,7 +31,12 @@ vi.mock('@studiq/ui', async (importOriginal) => {
   };
 });
 
-function render(locale: 'en' | 'pl', onImport?: () => void, title = 'Talie fiszek'): string {
+function render(
+  locale: 'en' | 'pl',
+  onImport?: () => void,
+  title = 'Talie fiszek',
+  className?: string,
+): string {
   const t = createTranslator({
     locale,
     messages: messages[locale],
@@ -41,7 +46,7 @@ function render(locale: 'en' | 'pl', onImport?: () => void, title = 'Talie fisze
     createElement(
       NextIntlClientProvider,
       { locale, messages: messages[locale], timeZone: 'UTC' },
-      createElement(CollectionTitleMenu, { title, t, onImport }),
+      createElement(CollectionTitleMenu, { title, t, onImport, className }),
     ),
   );
 }
@@ -56,5 +61,9 @@ describe('CollectionTitleMenu', () => {
     expect(render('en')).not.toContain('>Import<');
     expect(render('en', () => {})).toContain('>Import<');
     expect(render('pl', () => {})).toContain('>Importuj<');
+  });
+
+  it('accepts trigger classes for the toolbar placement', () => {
+    expect(render('en', undefined, 'Decks', 'toolbar-trigger')).toContain('toolbar-trigger');
   });
 });

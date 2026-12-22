@@ -155,13 +155,27 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
       screen={screen}
       title={t('title')}
       titleAction={
-        <CollectionTitleMenu title={t('title')} t={t} onImport={() => setImportOpen(true)} />
+        <CollectionTitleMenu
+          title={t('title')}
+          t={t}
+          onImport={() => setImportOpen(true)}
+          className="sm:hidden"
+        />
       }
-      actions={
-        <Button className="justify-start" onClick={screen.openCreate}>
+      headerActions={
+        <Button className="hidden justify-start sm:inline-flex" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_deck')}
         </Button>
       }
+      toolbarMenu={
+        <CollectionTitleMenu
+          title={t('title')}
+          t={t}
+          onImport={() => setImportOpen(true)}
+          className="h-9 w-9 border border-input bg-card text-muted-foreground shadow-xs hover:bg-card hover:text-foreground dark:bg-card dark:hover:bg-card"
+        />
+      }
+      growSearch
       filterExtra={{
         label: t('show_suspended'),
         checked: includeSuspended,

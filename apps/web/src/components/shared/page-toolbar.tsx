@@ -15,14 +15,27 @@ interface PageToolbarProps {
   };
   children?: ReactNode;
   actions?: ReactNode;
+  /** Let the search field grow across the toolbar instead of capping at `max-w-md`. */
+  growSearch?: boolean;
   /** Keep the toolbar visible on small screens (inbox filters are the only navigation there). */
   alwaysVisible?: boolean;
 }
 
-export function PageToolbar({ search, children, actions, alwaysVisible }: PageToolbarProps) {
+export function PageToolbar({
+  search,
+  children,
+  actions,
+  growSearch = false,
+  alwaysVisible,
+}: PageToolbarProps) {
   return (
     <div className={cn('flex flex-wrap items-center gap-3', !alwaysVisible && 'max-sm:hidden')}>
-      <div className="relative flex-1 basis-full lg:basis-auto lg:max-w-md">
+      <div
+        className={cn(
+          'relative flex-1 basis-full',
+          growSearch ? 'min-w-0 lg:basis-0' : 'lg:basis-auto lg:max-w-md',
+        )}
+      >
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
           value={search.value}

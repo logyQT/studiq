@@ -511,8 +511,14 @@ interface CollectionScreenProps<T extends { id: string }> {
   screen: CollectionScreenState<T>;
   /** Page title shown above the toolbar. */
   title?: string;
-  /** Action menu rendered inline with the page title. */
+  /** Action menu rendered inline with the page title, or at the toolbar end when `toolbarMenu` replaces it. */
   titleAction?: ReactNode;
+  /** Primary actions at the end of the title row; replaces `actions` in the toolbar. */
+  headerActions?: ReactNode;
+  /** Control rendered at the end of the toolbar, e.g. a title menu shown there. */
+  toolbarMenu?: ReactNode;
+  /** Let the search field fill the toolbar. */
+  growSearch?: boolean;
   /** Toolbar buttons, e.g. create and import. */
   actions?: ReactNode;
   /** List-specific row inside the filter list, e.g. the deck "show suspended" toggle. */
@@ -557,6 +563,9 @@ export function CollectionScreen<T extends { id: string }>({
   screen,
   title,
   titleAction,
+  headerActions,
+  toolbarMenu,
+  growSearch = false,
   actions,
   filterExtra,
   searchPlaceholder,
@@ -605,7 +614,9 @@ export function CollectionScreen<T extends { id: string }>({
 
   return (
     <div className="space-y-6">
-      {title && <CollectionPageHeader title={title} action={titleAction} />}
+      {title && (
+        <CollectionPageHeader title={title} action={titleAction} trailing={headerActions} />
+      )}
 
       <ContentListToolbar
         searchInput={screen.searchInput}
@@ -622,7 +633,8 @@ export function CollectionScreen<T extends { id: string }>({
         sortOrder={screen.sortOrder}
         onSortChange={screen.setSort}
         sortOptions={sortOptions ?? contentSortOptions(t)}
-        actions={actions}
+        actions={toolbarMenu ?? actions}
+        growSearch={growSearch}
         t={t}
       />
 
