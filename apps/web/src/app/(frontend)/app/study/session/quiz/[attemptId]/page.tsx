@@ -272,7 +272,7 @@ export default function QuizTakingPage() {
               <output
                 className={
                   isSpellingFeedback
-                    ? 'block text-sm'
+                    ? 'block rounded-lg border border-border/70 bg-muted/20 p-3 text-sm'
                     : `block rounded-lg border p-3 text-sm ${
                         currentFeedback.correct === true
                           ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40'

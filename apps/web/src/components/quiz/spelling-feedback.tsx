@@ -21,18 +21,9 @@ const VERDICT_KEYS = {
 } as const satisfies Record<VerdictKey, string>;
 
 const TONE = {
-  correct: {
-    row: 'text-success',
-    dot: 'bg-success',
-  },
-  amber: {
-    row: 'text-warning',
-    dot: 'bg-warning',
-  },
-  not_close: {
-    row: 'text-muted-foreground',
-    dot: 'bg-muted-foreground',
-  },
+  correct: 'text-success',
+  amber: 'text-warning',
+  not_close: 'text-muted-foreground',
 } as const;
 
 const HIGHLIGHT = {
@@ -122,10 +113,14 @@ function renderOps(
   return { yours, correct };
 }
 
+export type SpellingAnswerLabel = 'yours' | 'selected' | 'student';
+
 export interface SpellingFeedbackProps {
   /** The typed answer; blank means there is no feedback card to render. */
   attempt: string | null | undefined;
   accepted: readonly string[];
+  /** Row label: learner-facing by default, teacher-facing on grading surfaces. */
+  answerLabel?: SpellingAnswerLabel;
   className?: string;
 }
 
@@ -134,22 +129,24 @@ export interface SpellingFeedbackProps {
  * the closest accepted spelling. Colored highlights are enabled only when the analysis says the
  * comparison is readable. It never changes grading.
  */
-export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedbackProps) {
+export function SpellingFeedback({
+  attempt,
+  accepted,
+  answerLabel = 'yours',
+  className,
+}: SpellingFeedbackProps) {
   const t = useTranslations('SpellingFeedback');
   const feedback = closestSpelling(attempt ?? '', accepted);
   if (!feedback) return null;
 
   const { analysis } = feedback;
   const tone = TONE[analysis.verdictTone];
-  const panel = cn('rounded-lg border border-border/70 bg-muted/20 p-3 text-sm', className);
+  const root = cn('text-sm', className);
 
   if (analysis.verdictKey === 'correct') {
     return (
-      <div className={panel}>
-        <div
-          className={cn('flex flex-wrap items-center gap-2 text-[13px] font-semibold', tone.row)}
-        >
-          <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden="true" />
+      <div className={root}>
+        <div className={cn('flex flex-wrap items-center gap-2 text-[13px] font-semibold', tone)}>
           <span>{t(VERDICT_KEYS.correct)}</span>
           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-success/40 bg-background text-[13px] font-bold text-success">
             ✓
@@ -176,14 +173,13 @@ export function SpellingFeedback({ attempt, accepted, className }: SpellingFeedb
   }
 
   return (
-    <div className={panel}>
-      <div className={cn('mb-2 flex items-center gap-[7px] text-[13px] font-semibold', tone.row)}>
-        <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden="true" />
+    <div className={root}>
+      <div className={cn('mb-2 text-[13px] font-semibold', tone)}>
         <span>{t(VERDICT_KEYS[analysis.verdictKey])}</span>
       </div>
       <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-2">
         <span className="text-right text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase select-none">
-          {t('yours')}
+          {t(answerLabel)}
         </span>
         <span className="text-lg leading-[1.6] tracking-[0.015em] break-words whitespace-pre-wrap text-muted-foreground">
           {yours}
