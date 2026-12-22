@@ -63,6 +63,19 @@ export function classifySetupError(error: unknown): SetupSubmitError {
  * left in place it reopens the join form on a spent token (#1877). A failed
  * packet keeps the handoff so the token and the reason stay visible.
  */
+export function clearsInviteHandoff(input: {
+  action: SetupAction;
+  intent: 'join' | null;
+  token: string | null;
+}): boolean {
+  return (
+    input.action === 'join' &&
+    input.intent === 'join' &&
+    typeof input.token === 'string' &&
+    input.token.length > 0
+  );
+}
+
 /**
  * Bounded reason for a failed join or create event (ADR-0016 §4.11). The
  * class-invitation refusal is not a wrong code and gets its own reason; a
@@ -81,19 +94,6 @@ export function setupFailureReason(error: SetupSubmitError): SetupEventFailureRe
   if (error.kind === 'class-invite') return 'class-invite';
   if (error.kind === 'org-full') return 'org-full';
   return 'invalid-code';
-}
-
-export function clearsInviteHandoff(input: {
-  action: SetupAction;
-  intent: 'join' | null;
-  token: string | null;
-}): boolean {
-  return (
-    input.action === 'join' &&
-    input.intent === 'join' &&
-    typeof input.token === 'string' &&
-    input.token.length > 0
-  );
 }
 
 /**

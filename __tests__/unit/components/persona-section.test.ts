@@ -254,7 +254,7 @@ describe('PersonaSection', () => {
     select('student');
     const markup = render();
 
-    expect(markup).not.toContain('Next, you will create a class');
+    expect(markup).not.toContain('Next, you will create');
   });
 
   it('names the removed plan when the choice is the manager persona', () => {
