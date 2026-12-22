@@ -100,8 +100,8 @@ own tenant and never the legacy accounts.
 - Krok 5 (asercja rozstrzygająca): gdy działają oba warunki, kopia nazywa
   wyszukiwanie — „Nie znaleziono zgłoszeń dla „zz””.
 - Krok 6: jedno „Wyczyść filtry” zeruje wyszukiwanie i filtr statusu (wraca
-  „Wszystkie”), wiersz wraca, a odświeżenie pokazuje ten sam stan — filtr statusu
-  jest zapisywany.
+  domyślny filtr „Otwarte”), wiersz wraca, a odświeżenie pokazuje ten sam stan — filtr
+  statusu jest zapisywany.
 - Krok 7 (kontrola): konto bez zgłoszeń zachowuje kopię zbioru — „Brak zgłoszeń”
   i „Tu pojawią się zgłoszenia nieprawidłowości pytań.” — i nie daje „Wyczyść
   filtry”.
