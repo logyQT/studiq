@@ -1,12 +1,14 @@
 'use client';
 
-import { Badge, Button, Card, Textarea, UserAvatar } from '@studiq/ui';
+import { Button, Card, IconButton, Textarea, UserAvatar } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, RotateCcw, Send } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import type { ReportCore } from '@/components/question-reports/report-types';
+import { ReportStatusBadge } from '@/components/question-reports/report-status-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
@@ -24,19 +26,11 @@ interface Message {
 }
 
 interface ReportDetail {
-  report: {
-    id: string;
-    reported_by: string;
-    teacher_id: string;
-    status: 'open' | 'resolved';
+  report: ReportCore & {
     resolved_at: string | null;
     resolved_by: string | null;
     canResolve: boolean;
     canReopen: boolean;
-    question: { id: string; content: string } | null;
-    group: { id: string; name: string } | null;
-    reporter: { id: string; full_name: string | null; email: string } | null;
-    teacher: { id: string; full_name: string | null; email: string } | null;
     resolver: { id: string; full_name: string | null; email: string } | null;
   };
   messages: Message[];
@@ -116,11 +110,11 @@ export function ReportThreadScreen({ reportId, basePath }: { reportId: string; b
   return (
     <div className="flex flex-col h-[calc(100vh-8rem)] max-w-2xl">
       <div className="flex items-center gap-3 pb-4 border-b">
-        <Button variant="ghost" size="icon" asChild>
-          <Link href={`${basePath}/reports`} aria-label={t('back_to_reports')}>
-            <ArrowLeft className="h-4 w-4" />
+        <IconButton asChild size="icon" label={t('back_to_reports')}>
+          <Link href={`${basePath}/reports`}>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           </Link>
-        </Button>
+        </IconButton>
         <UserAvatar name={counterpart?.full_name} email={counterpart?.email} size={36} />
         <div className="min-w-0">
           <p className="font-medium text-sm truncate">
@@ -131,12 +125,7 @@ export function ReportThreadScreen({ reportId, basePath }: { reportId: string; b
               (report.group ? t('report_target_group', { name: report.group.name }) : '')}
           </p>
         </div>
-        <Badge
-          variant={report.status === 'open' ? 'secondary' : 'outline'}
-          className="ml-auto shrink-0"
-        >
-          {t(report.status === 'open' ? 'status_open' : 'status_resolved')}
-        </Badge>
+        <ReportStatusBadge status={report.status} className="ml-auto shrink-0" />
         {report.status === 'open' && report.canResolve && (
           <Button
             variant="outline"
@@ -229,14 +218,14 @@ export function ReportThreadScreen({ reportId, basePath }: { reportId: string; b
               }
             }}
           />
-          <Button
+          <IconButton
             size="icon"
+            label={t('send_reply')}
             onClick={handleSend}
             disabled={!reply.trim() || send.isPending}
-            aria-label={t('send_reply')}
           >
-            <Send className="h-4 w-4" />
-          </Button>
+            <Send className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
         </div>
       </div>
     </div>

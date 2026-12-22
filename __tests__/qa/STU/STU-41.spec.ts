@@ -52,6 +52,7 @@ const REPORTS_URL = '/api/v1/question-reports';
 const COPY = {
   nav: 'Zgłoszenia',
   unread: 'Nieprzeczytane',
+  showConversation: 'Pokaż rozmowę',
   pageDescription: 'Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.',
   backToReports: 'Wróć do zgłoszeń',
 } as const;
@@ -267,15 +268,19 @@ test.describe('@case:STU-41 @area:STU @prio:P2 unread reports counter', () => {
     await expect(main.getByRole('heading', { name: COPY.nav, exact: true })).toBeVisible();
     await expect(main.getByText(COPY.pageDescription, { exact: true })).toBeVisible();
 
-    const firstRow = main.locator(`a[href="/app/reports/${firstReport.id}"]`);
-    const secondRow = main.locator(`a[href="/app/reports/${secondReport.id}"]`);
+    const firstRow = main.locator('[data-slot="table-row"]').filter({
+      has: main.locator(`a[href="/app/reports/${firstReport.id}"]`),
+    });
+    const secondRow = main.locator('[data-slot="table-row"]').filter({
+      has: main.locator(`a[href="/app/reports/${secondReport.id}"]`),
+    });
     await expect(firstRow).toContainText(FIRST_QUESTION);
     await expect(secondRow).toContainText(SECOND_QUESTION);
     await expect(firstRow.getByText(COPY.unread, { exact: true })).toBeVisible();
     await expect(secondRow.getByText(COPY.unread, { exact: true })).toBeVisible();
 
     // ── Step 2a: open the first thread — the counter drops 2 → 1 ────────────
-    await firstRow.click();
+    await firstRow.getByRole('link', { name: COPY.showConversation }).click();
     await expect(page).toHaveURL(new RegExp(`/app/reports/${firstReport.id}$`));
     const thread = content(page);
     await expect(thread.getByText(FIRST_REPORT, { exact: true })).toBeVisible();
@@ -297,7 +302,7 @@ test.describe('@case:STU-41 @area:STU @prio:P2 unread reports counter', () => {
     await expect(reportsBadge(page, '/app')).toHaveText('1');
 
     // ── Step 2b: open the second thread — the badge disappears ──────────────
-    await secondRow.click();
+    await secondRow.getByRole('link', { name: COPY.showConversation }).click();
     await expect(page).toHaveURL(new RegExp(`/app/reports/${secondReport.id}$`));
     await expect(content(page).getByText(SECOND_REPORT, { exact: true })).toBeVisible();
     await expect(content(page).getByText(SECOND_ANSWER, { exact: true })).toBeVisible();

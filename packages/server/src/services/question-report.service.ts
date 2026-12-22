@@ -37,7 +37,7 @@ type ReportRow = {
 };
 
 const REPORT_RELATIONS = `*,
-  question:question_id(id, content),
+  question:question_id(id, content, bank_id),
   group:group_id(id, name),
   reporter:reported_by(id, full_name, email),
   teacher:teacher_id(id, full_name, email),

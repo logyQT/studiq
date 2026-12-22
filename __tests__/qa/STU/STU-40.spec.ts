@@ -62,6 +62,7 @@ const COPY = {
   unread: 'Nieprzeczytane',
   replyPlaceholder: 'Napisz odpowiedź...',
   sendReply: 'Wyślij odpowiedź',
+  showConversation: 'Pokaż rozmowę',
 } as const;
 
 /** Case-scoped content, reused by name so a retry never duplicates the bank/question. */
@@ -279,7 +280,9 @@ test.describe('@case:STU-40 @area:STU @prio:P2 student report thread replies', (
     await expect(main.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
     await expect(main.getByText(COPY.description, { exact: true })).toBeVisible();
 
-    const reportRow = main.locator(`a[href="/app/reports/${report.id}"]`);
+    const reportRow = main.locator('[data-slot="table-row"]').filter({
+      has: main.locator(`a[href="/app/reports/${report.id}"]`),
+    });
     await expect(reportRow, 'the answered report is listed for its reporter').toBeVisible();
     await expect(reportRow).toContainText(QUESTION_CONTENT);
     await expect(reportRow).toContainText('QA teacher');
@@ -294,7 +297,7 @@ test.describe('@case:STU-40 @area:STU @prio:P2 student report thread replies', (
     const unread = await getData<{ count: number }>(page, `${REPORTS_URL}/unread-count`);
     expect(unread.count, 'the student has exactly the answered report unread').toBe(1);
 
-    await reportRow.click();
+    await reportRow.getByRole('link', { name: COPY.showConversation }).click();
     await expect(page).toHaveURL(new RegExp(`/app/reports/${report.id}$`));
     // Opening the thread marks it read (STU-41).
     await expect
