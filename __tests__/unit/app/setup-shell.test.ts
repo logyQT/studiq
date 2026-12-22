@@ -304,6 +304,22 @@ describe('useSetupFlow', () => {
     );
   });
 
+  it('emits neither join nor create failure on a failed skip', async () => {
+    api.post.mockImplementation((url: string) =>
+      url === '/api/v1/setup/finalize'
+        ? Promise.reject(new ApiError('INTERNAL_SERVER', 500))
+        : Promise.resolve({}),
+    );
+    render(createElement(Probe));
+
+    await captured?.skip();
+
+    const failures = emittedEvents().filter(
+      (body) => body.event === 'setup.join_failed' || body.event === 'setup.create_failed',
+    );
+    expect(failures).toHaveLength(0);
+  });
+
   it('emits setup.join_failed once with a bounded reason and no token', async () => {
     api.post.mockImplementation((url: string) =>
       url === '/api/v1/setup/finalize'
