@@ -40,7 +40,7 @@ graph TB
 - Client-side navigation
 - User interactions
 - Localization via `next-intl`
-- Theme handling via `next-themes`
+- Theme handling via the app `ThemeProvider` (single `theme` storage key, enforced organization scheme overlay, pre-paint `#theme-init` script)
 
 **Key components:**
 

@@ -98,9 +98,9 @@ const config: KnipConfig = {
     },
     'packages/ui': {
       // Policy: optional peerDependencies supplied by the consuming app.
-      // `next-themes` and `next-intl` are imported only by the vendored
-      // shadcn/ui components that `ignore` above keeps out of the graph.
-      ignoreDependencies: ['next-intl', 'next-themes'],
+      // `next-intl` is imported only by the vendored shadcn/ui components that
+      // `ignore` above keeps out of the graph.
+      ignoreDependencies: ['next-intl'],
     },
   },
 };

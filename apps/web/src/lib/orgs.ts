@@ -25,7 +25,14 @@ export interface OrgMembership {
   canBill: boolean;
   /** Org branding (issue #108) — only honored when the `branding` feature is on. */
   logo_url?: string | null;
+  /** Primary seed, or null when unset. */
   brand_color?: string | null;
+  /** Background seed, or null for the default surface tint. */
+  brand_background_color?: string | null;
+  /** Accent seed, or null to derive the accent from the primary hue. */
+  brand_accent_color?: string | null;
+  /** `user`, `system`, `light` or `dark`; enforced while this org is active. */
+  brand_scheme?: string | null;
 }
 
 export interface OrgsPayload {

@@ -1718,7 +1718,22 @@
     "save_failed": "Failed to save",
     "branding_locked_title": "Custom branding",
     "branding_locked_desc": "Custom branding is available on the Campus plan.",
-    "branding_locked_cta": "View plans"
+    "branding_locked_cta": "View plans",
+    "background_color_label": "Background colour",
+    "accent_color_label": "Accent colour",
+    "use_default_background": "Use default background",
+    "derive_accent": "Derive from primary",
+    "scheme_label": "Theme scheme",
+    "scheme_user": "Member choice",
+    "scheme_system": "Follow system",
+    "scheme_light": "Light",
+    "scheme_dark": "Dark",
+    "scheme_help": "Applied to members while this organization is active.",
+    "error_accent_too_close_to_primary": "Accent is too close to the primary colour.",
+    "error_accent_too_close_to_background": "Accent is too close to the background colour.",
+    "error_invalid_color": "Enter a colour as #RRGGBB.",
+    "use_default_primary": "Use StudiQ cobalt",
+    "discard_changes": "Discard changes"
   },
   "DeckProgressReset": {
     "action": "Reset progress…",
@@ -3941,7 +3956,6 @@
     "feedback_incorrect": "Incorrect",
     "feedback_self_check": "Self-check",
     "correct_answer_is": "Correct answer: {answer}",
-    "correct_spelling": "Correct spelling: {answer}",
     "model_answer_is": "Model answer: {answer}",
     "answer_placeholder": "Type your answer…",
     "type_mcq": "Multiple choice",
@@ -3977,6 +3991,17 @@
     "model_answer": "Model answer",
     "model_answer_not_captured": "No model answer was captured for this question."
   },
+  "SpellingFeedback": {
+    "verdict_correct": "Correct",
+    "verdict_diacritics": "Check accents",
+    "verdict_spacing": "Check spacing",
+    "verdict_word_order": "Check word order",
+    "verdict_almost": "Almost there",
+    "verdict_close": "Close match",
+    "verdict_not_close": "Not close",
+    "yours": "Yours",
+    "correct": "Correct"
+  },
   "AnswerImageUpload": {
     "uploading": "Uploading...",
     "upload_photo": "Upload Photo"
@@ -4008,7 +4033,8 @@
     "dark": "Dark",
     "system_resolved": "System ({theme})",
     "resolved_light": "light",
-    "resolved_dark": "dark"
+    "resolved_dark": "dark",
+    "locked_by_org": "Theme is set by your organization"
   },
   "CollectionStats": {
     "title_deck": "Deck stats",
@@ -4068,5 +4094,11 @@
     "unshare_confirm_action": "Unshare",
     "saved_private_toast": "“{name}” is now private",
     "saved_shared_toast": "“{name}” shared with {count, plural, one {# group} other {# groups}}"
+  },
+  "BrandingPreview": {
+    "preview_mode": "Preview mode",
+    "unsaved_changes": "Unsaved theme changes",
+    "discard": "Discard preview changes",
+    "back_to_settings": "Back to branding settings"
   }
 }

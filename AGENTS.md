@@ -35,6 +35,7 @@ studiq/
 │   ├── server/    # `@studiq/server` — shared backend: controllers, models, services, guards, config, lib
 │   ├── authz/     # `@studiq/authz` — RBAC primitives: AccountType, Permission, scopes, feature keys
 │   ├── ui/        # `@studiq/ui` — shared shadcn/ui components
+│   ├── palette/   # `@studiq/palette` — server/client brand palette generator and token maps
 │   └── tsconfig/  # Shared tsconfig base (`base.json`)
 ├── __tests__/     # Root-level tests: unit/, integration/, e2e/, helpers/, mocks/, setup.ts
 ├── supabase/      # migrations/, seeds/, templates/, config.toml
@@ -48,7 +49,7 @@ studiq/
 - Main app code: `apps/web/src/…` — shared backend code: `packages/server/src/…`
 - Review rules live in `rules/` (one YAML per shape), configured by `sgconfig.yml`, with `valid`/`invalid` samples in `__tests__/rules/`; `bun run review:static` runs both.
 - Each workspace has its **own** `tsconfig.json` and `package.json` scripts; typecheck each workspace with its own script (see Commands).
-- Cross-package imports always go through workspace names (`@studiq/server`, `@studiq/authz`, `@studiq/ui`) or the `@admin/*` alias — never deep relative paths.
+- Cross-package imports always go through workspace names (`@studiq/server`, `@studiq/authz`, `@studiq/ui`, `@studiq/palette`) or the `@admin/*` alias — never deep relative paths.
 
 ---
 
@@ -137,7 +138,7 @@ This is enforced by the QA pipeline: `qa-fix.py` re-checks assignees at dispatch
 | `bun run dup` | `jscpd` over `apps/web/src`, `packages` and `scripts` using `.jscpd.json` (config lives at the repo root; its `path`/`ignore` resolve relative to it). Full-tree console report — the scanning command behind the other two. **Not** part of `bun run lint`. |
 | `bun run dup:changed` | `jscpd --changed` — new clones in the working tree vs `HEAD` (baseline in Git-ignored `.tmp/jscpd-baseline.json`); the pre-commit hook. |
 | `bun run dup:base` | `jscpd --baseline-from-ref origin/main` — new clones vs the base branch; the pre-push hook and the PR gate. Duplication config/policy: [docs/ci.md](docs/ci.md#duplication). |
-| `bun run typecheck` | `bun check` for **`apps/web` only** (`typecheck:admin` → `apps/admin`, `typecheck:packages` → `packages/{server,authz,ui}`) |
+| `bun run typecheck` | `bun check` for **`apps/web` only** (`typecheck:admin` → `apps/admin`, `typecheck:packages` → `packages/{server,authz,ui,palette}`) |
 | `bun run typecheck:all` | `bun check` at the repo root (covers `scripts/`, which no workspace does) + `typecheck` + `typecheck:packages` — everything the hooks run. `apps/admin` is checked manually with `typecheck:admin`. |
 | `bun run format` | `bun fmt .` (whole repo — writes formatting for JS/TS/JSON/CSS **and** Markdown/YAML/TOML/HTML) |
 | `bun run format:check` | `bun fmt --check .` (whole repo, check only) |
@@ -518,7 +519,7 @@ import { before } from '#test/helpers/test-user'; // __tests__/helpers/test-user
 ```
 
 - `@/` → `src/` **of the app the file lives in**: `apps/web/src`, `apps/admin/src`. In root-level files (`scripts/`, root configs) and in Vitest, `@/` resolves to `apps/web/src`. It is **not** mapped inside `packages/*` — a package-local `@/` would resolve to the _consuming app's_ `src/` (wrong module, sometimes silently), so package code never uses `@/` (see Import Paths below).
-- `@studiq/server/*`, `@studiq/authz`, `@studiq/ui` → `packages/*/src/*` — wired in every app `tsconfig.json` and `vitest.config.ts`.
+- `@studiq/server/*`, `@studiq/authz`, `@studiq/ui`, `@studiq/palette` → `packages/*/src/*` — wired in every app `tsconfig.json` and `vitest.config.ts`.
 - `@admin/*` → `apps/admin/src/*` (admin app code; also usable from root-level tests).
 - `#test` → `__tests__/` — works in both Vitest **and** Playwright (declared in vite config + tsconfig `paths`). Use it for imports _between_ test files.
 
