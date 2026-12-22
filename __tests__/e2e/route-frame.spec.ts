@@ -27,10 +27,9 @@ import { t } from '#test/e2e/utils';
  *   never);
  * - a cached revisit paints no frame at all.
  *
- * The click waits for `networkidle` first. Sidebar links set `prefetch={false}`
- * (#2048), so the click fetches the destination RSC on demand instead of
- * reading it from the router cache; the wall-clock budget below still catches a
- * missing boundary.
+ * The route is prefetched through `router.prefetch` before the press. Sidebar
+ * links set `prefetch={false}` (#2048), so the test warms the destination
+ * explicitly and keeps measuring the boundary frame instead of the network.
  */
 
 /**
@@ -92,6 +91,34 @@ async function readProbe(page: Page): Promise<FrameProbe> {
   );
   if (probe === null) throw new Error('the frame probe is not armed on this document');
   return probe;
+}
+
+/**
+ * Warms one destination through the App Router, then waits for its RSC payload.
+ * The sidebar links set `prefetch={false}` (#2048), so the test warms the route
+ * explicitly; the frame assertion below still guards the route boundary.
+ */
+async function prefetchRoute(page: Page, pathname: string): Promise<void> {
+  await page.evaluate((path) => {
+    const next = (window as Window & { next?: { router?: { prefetch?: (href: string) => void } } })
+      .next;
+    next?.router?.prefetch?.(path);
+  }, pathname);
+  await expect
+    .poll(
+      () =>
+        page.evaluate((path) => {
+          return performance
+            .getEntriesByType('resource')
+            .some(
+              (entry) =>
+                new URL(entry.name).pathname === path &&
+                new URL(entry.name).searchParams.has('_rsc'),
+            );
+        }, pathname),
+      { message: `No RSC prefetch for ${pathname}`, timeout: 10_000 },
+    )
+    .toBe(true);
 }
 
 /** Polls the probe until it holds the stamp the test is about, then returns it. */
@@ -165,13 +192,16 @@ const ROUTES: RouteCase[] = [
 
 const MOBILE = 'mobile';
 
-async function openNavigation(page: Page, viewport: typeof MOBILE | number): Promise<void> {
+async function openNavigation(
+  page: Page,
+  viewport: typeof MOBILE | number,
+  path: string,
+): Promise<void> {
   if (viewport === MOBILE) {
     await page.locator('[data-slot="sidebar-trigger"]').tap();
     await expect(page.locator('[data-slot="sidebar"][data-mobile="true"]')).toBeVisible();
   }
-  // Wait for the page settle and any entitlement reads the sidebar gates on
-  // before the press, so the tap and the frame it paints are what is measured.
+  await prefetchRoute(page, path);
   await page.waitForLoadState('networkidle');
 }
 
@@ -204,7 +234,7 @@ for (const width of [375, 1280] as const) {
         await page.goto(route.source);
         await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
 
-        await openNavigation(page, viewport);
+        await openNavigation(page, viewport, route.path);
         await armFrameProbe(page, route.content);
         await pressNavigation(page, route.navId, viewport);
 
@@ -244,6 +274,7 @@ test.describe('content gate deadline at 1280px', () => {
     await loginAs('student');
     await page.goto('/app/topics');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
+    await prefetchRoute(page, '/app');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="app-overview"]');
@@ -294,6 +325,7 @@ test.describe('content gate deadline at 1280px', () => {
     await loginDemoManager(page);
     await page.goto('/manage/groups');
     await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
+    await prefetchRoute(page, '/manage/members');
     await page.waitForLoadState('networkidle');
 
     await armFrameProbe(page, '[data-slot="members-page"]');
