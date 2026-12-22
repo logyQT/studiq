@@ -71,16 +71,19 @@ own tenant and never the legacy accounts.
   closes the dialog and raises the toast „Zgłoszenie wysłane”.
 - `/app/reports` renders the breadcrumb „Zgłoszenia”, the heading „Zgłoszenia”, the
   description „Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.” and one
-  card per report: the counterpart's name (the teacher — „QA teacher”), the reported
-  question's content (`STU-39: Ile wynosi 2+2?`), the status badge „Otwarte” and the
-  last-activity date (`29.10.2026` in `pl`). For the reporter the row is **read** right
-  after sending (the message trigger writes `reporter_last_read_at`), so it carries no
-  red unread dot and no „Nieprzeczytane” screen-reader text, and the sidebar
-  „Zgłoszenia” entry has no badge (`GET /question-reports/unread-count` → `0`).
+  table row per report with columns „Zgłaszający”, „Problem”, „Status”, „Data” and
+  „Akcje”: the counterpart's name (the teacher — „QA teacher”), the reported question's
+  content (`STU-39: Ile wynosi 2+2?`), the status badge „Otwarte” and the last-activity
+  date (`29.10.2026` in `pl`). The actions column has an object link and a conversation
+  link, each with a tooltip. For the reporter the row is **read** right after sending
+  (the message trigger writes `reporter_last_read_at`), so it carries no red unread dot
+  and no „Nieprzeczytane” screen-reader text, and the sidebar „Zgłoszenia” entry has no
+  badge (`GET /question-reports/unread-count` → `0`).
 - That read state is the visible „status przeczytania”: after the teacher replies in the
   thread, the student's list row shows the red dot + „Nieprzeczytane” and the sidebar
-  badge `1`; opening the row (`/app/reports/<id>`, which shows the report's message
-  „Odpowiedź jest błędna” and the reply) marks it read again and the marker disappears.
+  badge `1`; opening the conversation action (`/app/reports/<id>`, which shows the
+  report's message „Odpowiedź jest błędna” and the reply) marks it read again and the
+  marker disappears.
 - The report list shows the **question** content, not the report message; the message
   body is shown in the thread (`/app/reports/<id>`) — both are asserted for the report
   the case creates.

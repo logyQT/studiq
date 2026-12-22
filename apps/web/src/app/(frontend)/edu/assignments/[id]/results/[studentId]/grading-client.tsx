@@ -11,6 +11,7 @@ import {
   GradingShortcutsPanel,
   SHEET_TITLE_DESCRIPTION_ID,
 } from '@/components/assignments/grading-navigation';
+import { SpellingFeedback } from '@/components/quiz/spelling-feedback';
 import { BackLink } from '@/components/shared/back-link';
 import { useApiQuery } from '@/hooks/use-api';
 import { useAssignmentBreadcrumb } from '@/hooks/use-assignment-breadcrumb';
@@ -177,13 +178,14 @@ function GradingSheet() {
               (a) => a.question_id === aq.question_id,
             );
             const images = getImages(aq.question_id);
+            const isSpelling = aq.question.type === 'spelling';
             const isAutoGraded =
-              aq.question.type === 'mcq' ||
-              aq.question.type === 'true_false' ||
-              aq.question.type === 'spelling';
+              aq.question.type === 'mcq' || aq.question.type === 'true_false' || isSpelling;
             const options = aq.question.question_answers;
             const selectedOption = options.find((o) => o.id === studentAnswer?.selected_option_id);
             const correctOptions = options.filter((o) => o.is_correct);
+            const acceptedSpellings = correctOptions.map((o) => o.content);
+            const hasSpellingAttempt = isSpelling && Boolean(studentAnswer?.text_answer?.trim());
             const grade = getGrade(aq.question_id);
             const parsedPoints = parseGradePoints(grade.points);
             const tooBig = exceedsGradeMax(parsedPoints, aq.max_points);
@@ -201,7 +203,7 @@ function GradingSheet() {
                       <span className="text-xs bg-muted px-1.5 py-0.5 rounded">
                         {tc(questionTypeMessageKey(aq.question.type))}
                       </span>
-                      {isAutoGraded && (
+                      {isAutoGraded && !hasSpellingAttempt && (
                         <span
                           className={`text-xs font-medium ${
                             studentAnswer?.is_correct ? 'text-green-600' : 'text-red-600'
@@ -214,23 +216,29 @@ function GradingSheet() {
                   </div>
                 </div>
 
-                {isAutoGraded && (
-                  <div className="text-sm space-y-1">
-                    <p className="text-muted-foreground">
-                      {t('selected_answer', {
-                        answer:
-                          aq.question.type === 'spelling'
+                {isAutoGraded &&
+                  (hasSpellingAttempt ? (
+                    <SpellingFeedback
+                      attempt={studentAnswer?.text_answer}
+                      accepted={acceptedSpellings}
+                      answerLabel="selected"
+                    />
+                  ) : (
+                    <div className="text-sm space-y-1">
+                      <p className="text-muted-foreground">
+                        {t('selected_answer', {
+                          answer: isSpelling
                             ? (studentAnswer?.text_answer ?? t('no_answer'))
                             : (selectedOption?.content ?? t('no_answer')),
-                      })}
-                    </p>
-                    <p className="text-muted-foreground">
-                      {t('correct_answer', {
-                        answer: correctOptions.map((o) => o.content).join(', ') || t('no_answer'),
-                      })}
-                    </p>
-                  </div>
-                )}
+                        })}
+                      </p>
+                      <p className="text-muted-foreground">
+                        {t('correct_answer', {
+                          answer: acceptedSpellings.join(', ') || t('no_answer'),
+                        })}
+                      </p>
+                    </div>
+                  ))}
 
                 {aq.question.explanation && (
                   <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">

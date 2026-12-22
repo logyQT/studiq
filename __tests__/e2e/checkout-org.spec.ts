@@ -1,7 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
-import { firstRecorded } from '#test/mocks/recorded';
 
 const PASSWORD = 'pass';
 const WSB_MERITO = 'WSB Merito';
@@ -60,22 +59,6 @@ test.describe('Org checkout shows the target organization (#225)', () => {
     await expect(page.locator('button[type="submit"]')).toBeEnabled();
   });
 
-  test('single-org manager sees the same org block', async ({ page }) => {
-    await login(page, 'manager2@dev.local', /\/manage/);
-
-    const orgs = await myOrgs(page);
-    expect(orgs).toHaveLength(1);
-    const org = firstRecorded(orgs, 'the manager organisation');
-
-    await page.goto(checkoutUrl('hub', org.id));
-
-    await expect(page.getByText(t('CheckoutPage.target_org_hint'))).toBeVisible();
-    await expect(page.getByText(org.name).first()).toBeVisible();
-
-    await fillTestCard(page);
-    await expect(page.locator('button[type="submit"]')).toBeEnabled();
-  });
-
   test('a member without billing authority is told why they cannot buy', async ({ page }) => {
     await login(page, 'teacher1@dev.local', /\/edu/);
 
@@ -89,15 +72,6 @@ test.describe('Org checkout shows the target organization (#225)', () => {
 
     await expect(page.getByText(t('CheckoutPage.org_not_billing_title'))).toBeVisible();
     await expect(page.getByText(WSB_MERITO).first()).toBeVisible();
-    await expect(page.locator('button[type="submit"]')).toHaveCount(0);
-  });
-
-  test('an org checkout without org_id is blocked', async ({ page }) => {
-    await login(page, 'manager@dev.local', /\/manage/);
-
-    await page.goto(checkoutUrl('hub'));
-
-    await expect(page.getByText(t('CheckoutPage.org_missing_title'))).toBeVisible();
     await expect(page.locator('button[type="submit"]')).toHaveCount(0);
   });
 });

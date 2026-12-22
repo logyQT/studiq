@@ -2,11 +2,11 @@
 
 Per-role search vision for the StudiQ global search bar.
 
-| Role                     | Domain     | Route     | Current    | Phase 1              | Phase 2                               | Phase 3                |
-| ------------------------ | ---------- | --------- | ---------- | -------------------- | ------------------------------------- | ---------------------- |
-| STUDENT / FREE / PREMIUM | Student    | `/app`    | Flashcards | Topics               | Notes, questions                      | AI-powered discovery   |
-| TEACHER                  | Education  | `/edu`    | Flashcards | Topics, class decks  | Shared resources, student submissions | Cross-course analytics |
-| UNIVERSITY_ADMIN         | Management | `/manage` | — (hidden) | Members, invitations | University-wide content               | Audit logs             |
+| Role                     | Domain     | Route     | Current                   | Phase 1              | Phase 2                               | Phase 3                |
+| ------------------------ | ---------- | --------- | ------------------------- | -------------------- | ------------------------------------- | ---------------------- |
+| STUDENT / FREE / PREMIUM | Student    | `/app`    | Flashcards, decks, topics | —                    | Notes, questions                      | AI-powered discovery   |
+| TEACHER                  | Education  | `/edu`    | Flashcards, decks, topics | —                    | Shared resources, student submissions | Cross-course analytics |
+| UNIVERSITY_ADMIN         | Management | `/manage` | — (hidden)                | Members, invitations | University-wide content               | Audit logs             |
 
 ---
 
@@ -38,19 +38,20 @@ Use cases:
 
 ## Phase 1
 
-### Topics — `/app` and `/edu`
+### Topics and decks — `/app` and `/edu` (shipped, #1327)
 
-Index `flashcard_topics` with a `search_vector` column (bilingual en+pl). Add topics to the search results as a second result type. Same ownership scoping rules as flashcards.
+Topics (#1976) and decks (#1862) are search results next to flashcards, for students and teachers alike. The search answer groups them as Decks, Topics and Flashcards, and `GET /api/v1/search` takes an optional `types` filter.
 
-Implementation sketch:
+- `flashcard_decks` and `topics` have a generated, bilingual (en + pl) `search_vector` column with a GIN index.
+- The RPCs `search_decks` and `search_topics` have no "no filter" branch (#947). With an organization they read the caller's content and content shared to the caller's groups there. Without one they read only the caller's personal content.
+- `SearchService` runs the three searches in parallel, with a limit per type.
+- Results render in `components/search/container-search-results.tsx` and are wired in `AppSearch`.
 
-- New migration: `ALTER TABLE flashcard_topics ADD COLUMN search_vector tsvector GENERATED ...`
-- New RPC: `search_topics(search_query, limit, p_user_id, p_university_id)` or extend the unified search endpoint to accept a `types` filter param
-- New component: `src/components/search/topic-search-result.tsx`
+The decks section applies to students too, not only to teachers as first planned.
 
-### Class decks — `/edu` only
+### Members and invitations — `/manage` (not started)
 
-Teacher-specific: search their own decks by name/description. Lightweight — just a `WHERE name ILIKE` or `to_tsvector('english', name || ' ' || COALESCE(description, ''))`.
+The plan for `/manage` stays for a later issue.
 
 ## Phase 2
 

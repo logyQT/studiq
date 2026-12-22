@@ -39,7 +39,12 @@ import { sameOrgId } from '@studiq/server/lib/org-id';
 import { openQuestionIds } from '@studiq/server/lib/question-status';
 import { sample as randomSample, shuffle } from '@studiq/server/lib/random';
 import { insertAssessmentItemLinks } from '@studiq/server/lib/quiz-assignment';
-import { readQuestionKeys, withAnswerKey } from '@studiq/server/lib/question-keys';
+import {
+  acceptedAnswersOf,
+  readQuestionKeys,
+  withAnswerKey,
+} from '@studiq/server/lib/question-keys';
+import { closestSpelling } from '@studiq/server/lib/spelling';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -1400,6 +1405,7 @@ export class TeacherAssignmentService {
     // been edited after publish (R11).
     const snapshots = await readAssignmentSnapshots(id);
     if (isFailure(snapshots)) return snapshots;
+    const keys = await readAssignmentSnapshotKeys(id);
     const manualItems = manualGradeItems(snapshots.data);
 
     // Who the teacher still waits for (#1340): targeted, with no attempt in the list above.
@@ -1417,10 +1423,20 @@ export class TeacherAssignmentService {
         const answers = dbRows(attempt.quiz_answers);
         return {
           ...attempt,
-          quiz_answers: answers.map((answer) => ({
-            ...answer,
-            selected_option_content: selectedOptionContent(snapshots.data, answer),
-          })),
+          quiz_answers: answers.map((answer) => {
+            const questionId = answer.question_id;
+            const snapshot = questionId ? snapshots.data.get(questionId) : undefined;
+            const accepted = acceptedAnswersOf(questionId ? keys.get(questionId) : undefined);
+            const spellingHint =
+              snapshot?.type === 'spelling'
+                ? closestSpelling(answer.text_answer || '', accepted)
+                : null;
+            return {
+              ...answer,
+              selected_option_content: selectedOptionContent(snapshots.data, answer),
+              ...(spellingHint ? { closest_spelling: spellingHint.answer } : {}),
+            };
+          }),
           // Derived per attempt, from the items it was actually served (#1069).
           ...deriveGradingState(
             attempt.completed_at !== null,

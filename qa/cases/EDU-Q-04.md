@@ -53,7 +53,8 @@ tenant and never the legacy accounts.
 
 - `/edu/questions` lists the tenant's bank „Fizyka”; „Zarządzaj” opens
   `/edu/questions/<bank>/` („Pytania”) with the columns „Pytanie”, „Typ”, „Tematy”,
-  „Odpowiedzi”, „Akcje” and the empty state „Brak pytań w tym banku. Utwórz swoje
+  „Odpowiedzi”, „Akcje” (an editable bank also has a leading checkbox column, #1333)
+  and the empty state „Brak pytań w tym banku. Utwórz swoje
   pierwsze pytanie!”.
 - „Utwórz pytanie” opens the dialog „Utwórz pytanie” / „Dodaj nowe pytanie do tego
   banku”. The default type is „Wielokrotny wybór”, which shows the „Odpowiedzi” block

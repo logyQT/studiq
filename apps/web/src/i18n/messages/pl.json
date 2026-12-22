@@ -132,6 +132,7 @@
     }
   },
   "Errors": {
+    "NETWORK_ERROR": "Brak połączenia z serwerem. Sprawdź internet i spróbuj ponownie.",
     "ERROR_INTERNAL_SERVER": "Wystąpił nieoczekiwany błąd serwera. Spróbuj ponownie później.",
     "ERROR_INVALID_INPUT": "Przekazane dane są niepoprawne.",
     "ERROR_VALIDATION_FAILED": "Błąd walidacji danych. Sprawdź formularz.",
@@ -471,7 +472,7 @@
   },
   "Breadcrumbs": {
     "difficulty": "Poziom trudności",
-    "print_assignment": "Drukuj kartkówkę",
+    "print_quiz": "Drukuj quiz",
     "take_assignment": "Rozwiązywanie kartkówki",
     "assignment_review": "Podsumowanie kartkówki",
     "live_faq": "FAQ",
@@ -1471,6 +1472,8 @@
     "status_published": "opublikowane",
     "status_closed": "zamknięte",
     "impact_quizzes": "To pytanie zniknie z {count, plural, one {# quizu} other {# quizów}} ({names}). Nie utworzysz zadań z {count, plural, one {tego quizu} other {tych quizów}} bez wcześniejszej edycji.",
+    "bulk_impact_quizzes": "Wybrane pytania znikną z tych quizów: {names}. Nie utworzysz z nich zadań bez wcześniejszej edycji.",
+    "bulk_impact_hidden": "quizy innych nauczycieli",
     "impact_assignments": "Opublikowane zadania zachowają swoją kopię."
   },
   "InvitationRenewal": {
@@ -1723,7 +1726,22 @@
     "save_failed": "Nie udało się zapisać",
     "branding_locked_title": "Własny branding",
     "branding_locked_desc": "Własny branding jest dostępny w planie Campus.",
-    "branding_locked_cta": "Zobacz plany"
+    "branding_locked_cta": "Zobacz plany",
+    "background_color_label": "Kolor tła",
+    "accent_color_label": "Kolor akcentu",
+    "use_default_background": "Użyj domyślnego tła",
+    "derive_accent": "Derywuj z koloru głównego",
+    "scheme_label": "Schemat motywu",
+    "scheme_user": "Wybór użytkownika",
+    "scheme_system": "Zgodnie z systemem",
+    "scheme_light": "Jasny",
+    "scheme_dark": "Ciemny",
+    "scheme_help": "Obowiązuje członków, gdy ta organizacja jest aktywna.",
+    "error_accent_too_close_to_primary": "Kolor akcentu jest zbyt zbliżony do koloru głównego.",
+    "error_accent_too_close_to_background": "Kolor akcentu jest zbyt zbliżony do koloru tła.",
+    "error_invalid_color": "Podaj kolor w formacie #RRGGBB.",
+    "use_default_primary": "Użyj kobaltu StudiQ",
+    "discard_changes": "Odrzuć zmiany"
   },
   "DeckProgressReset": {
     "action": "Zresetuj postęp…",
@@ -3189,6 +3207,28 @@
     "forbidden": "Nie masz uprawnień do dodawania pytań do tego banku."
   },
   "QuestionBankDetail": {
+    "bulk_select_page": "Zaznacz wszystkie pytania na tej stronie",
+    "bulk_select_row": "Zaznacz pytanie: {question}",
+    "select_all": "Zaznacz Wszystkie",
+    "deselect_all": "Odznacz Wszystkie",
+    "bulk_copy": "Kopiuj do banku…",
+    "bulk_topics": "Ustaw tematy",
+    "bulk_apply": "Zastosuj",
+    "bulk_delete_title": "{count, plural, one {Usunąć # pytanie?} few {Usunąć # pytania?} other {Usunąć # pytań?}}",
+    "bulk_delete_desc": "Pytania znikną z tego banku. Pytanie użyte w opublikowanym zadaniu pozostaje w nim czytelne. Pytania, których nie jesteś autorem, są pomijane.",
+    "bulk_topics_title": "{count, plural, one {Ustaw tematy dla # pytania} other {Ustaw tematy dla # pytań}}",
+    "bulk_topics_desc": "Dodaj lub usuń tematy w pytaniach, których jesteś autorem.",
+    "bulk_topics_add": "Dodaj tematy",
+    "bulk_topics_remove": "Usuń tematy",
+    "bulk_topics_none": "Brak dostępnych tematów.",
+    "bulk_copy_title": "{count, plural, one {Kopiuj # pytanie do banku} few {Kopiuj # pytania do banku} other {Kopiuj # pytań do banku}}",
+    "bulk_copy_desc": "Kopie są nowymi pytaniami, których jesteś autorem. Oryginały zostają na miejscu. Pytania, których klucza odpowiedzi nie możesz czytać, są pomijane.",
+    "bulk_copy_no_banks": "Nie masz innego banku, do którego można kopiować.",
+    "bulk_done_delete": "{count, plural, one {Usunięto # pytanie} few {Usunięto # pytania} other {Usunięto # pytań}}",
+    "bulk_done_topics": "{count, plural, one {Zmieniono tematy w # pytaniu} other {Zmieniono tematy w # pytaniach}}",
+    "bulk_done_copy": "{count, plural, one {Skopiowano # pytanie} few {Skopiowano # pytania} other {Skopiowano # pytań}}",
+    "bulk_skipped": "{count, plural, one {Pominięto # pytanie: nie możesz go zmienić lub już nie istnieje.} few {Pominięto # pytania: nie możesz ich zmienić lub już nie istnieją.} other {Pominięto # pytań: nie możesz ich zmienić lub już nie istnieją.}}",
+    "bulk_failed": "Akcja się nie powiodła. Nic nie zostało zmienione.",
     "load_error": "Nie udało się wczytać pytań.",
     "bank_load_error": "Nie udało się wczytać banku pytań.",
     "retry": "Spróbuj ponownie",
@@ -3270,6 +3310,15 @@
     "page_description_student": "Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.",
     "page_description_teacher": "Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.",
     "page_description_manager": "Zgłoszenia dotyczące pytań i grup w Twojej organizacji.",
+    "table_label": "Zgłoszenia",
+    "col_reporter": "Zgłaszający",
+    "col_problem": "Problem",
+    "col_status": "Status",
+    "col_date": "Data",
+    "col_actions": "Akcje",
+    "open_reported_object": "Przejdź do zgłoszonego obiektu",
+    "show_conversation": "Pokaż rozmowę",
+    "reported_object_unavailable": "Ten obiekt nie ma strony w tym widoku",
     "reply_placeholder": "Napisz odpowiedź...",
     "report_target_group": "Grupa: {name}",
     "status_open": "Otwarte",
@@ -3441,7 +3490,6 @@
     "delete_confirm_desc": "Tej operacji nie można cofnąć.",
     "delete_failed": "Błąd usuwania",
     "results": "Wyniki",
-    "print": "Drukuj",
     "questions": "Pytania",
     "total_points": "Suma punktów",
     "deadline": "Termin",
@@ -3454,7 +3502,6 @@
     "target_students_placeholder": "Szukaj uczniów...",
     "no_targets": "Wybierz co najmniej jedną grupę lub ucznia, aby opublikować",
     "actions": "Akcje",
-    "print_blank": "Drukuj pusty test",
     "view_results": "Zobacz wyniki",
     "browse_questions": "Przeglądaj pytania",
     "randomize": "Losuj",
@@ -3682,8 +3729,12 @@
     "locked_desc": "Zapisywanie testów i używanie ich w wielu kartkówkach jest częścią płatnego planu.",
     "locked_cta": "Zobacz plany"
   },
-  "EduAssignmentPrintPage": {
-    "print_hint": "Ta strona jest zoptymalizowana do druku. Użyj Ctrl+P (Cmd+P), aby zapisać jako PDF.",
+  "EduQuizPrintPage": {
+    "back_to_quiz": "Wróć do quizu",
+    "back_to_quizzes": "Wróć do quizów",
+    "print_button": "Drukuj",
+    "settings_title": "Ustawienia drukowania",
+    "print_hint": "Użyj Drukuj, Ctrl+P lub Cmd+P, aby zapisać podgląd jako PDF.",
     "total": "Razem: {points} punktów",
     "name": "Imię i nazwisko:",
     "class": "Klasa:",
@@ -3691,7 +3742,18 @@
     "pts_single": "{count} pkt",
     "pts_plural": "{count} pkt",
     "answer_key": "Klucz odpowiedzi",
-    "open_question": "(pytanie otwarte)"
+    "open_question": "(pytanie otwarte)",
+    "answer_key_unavailable": "Odpowiedź niedostępna",
+    "student_name": "Pole imienia i nazwiska",
+    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
+    "class_field": "Pole klasy",
+    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
+    "date_field": "Pole daty",
+    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
+    "points_per_question": "Punkty za pytanie",
+    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
+    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
+    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "EduAssignmentResultsPage": {
     "not_started": "Nie rozpoczęli ({count})",
@@ -3772,24 +3834,6 @@
     "feedback_placeholder": "Opcjonalnie",
     "saving": "Zapisywanie...",
     "save": "Zapisz ocenę"
-  },
-  "EduAssignmentSettingsPage": {
-    "title": "Ustawienia drukowania",
-    "subtitle": "Skonfiguruj domyślne opcje drukowanych kartkówek",
-    "pdf_defaults": "Domyślne PDF",
-    "student_name": "Pole imienia i nazwiska",
-    "student_name_desc": "Pokaż linię na nazwisko na wydrukowanych testach",
-    "class_field": "Pole klasy",
-    "class_field_desc": "Pokaż linię na klasę na wydrukowanych testach",
-    "date_field": "Pole daty",
-    "date_field_desc": "Pokaż linię na datę na wydrukowanych testach",
-    "points_per_question": "Punkty za pytanie",
-    "points_per_question_desc": "Pokaż liczbę punktów przy każdym pytaniu",
-    "answer_key": "Klucz odpowiedzi",
-    "answer_key_desc": "Dołącz osobną stronę z kluczem odpowiedzi",
-    "save": "Zapisz ustawienia",
-    "saved": "Ustawienia zapisane",
-    "save_failed": "Nie udało się zapisać ustawień na tym urządzeniu."
   },
   "AppAssignmentsPage": {
     "title": "Moje kartkówki",
@@ -3920,7 +3964,6 @@
     "feedback_incorrect": "Niepoprawnie",
     "feedback_self_check": "Do samodzielnej oceny",
     "correct_answer_is": "Poprawna odpowiedź: {answer}",
-    "correct_spelling": "Poprawna pisownia: {answer}",
     "model_answer_is": "Odpowiedź wzorcowa: {answer}",
     "answer_placeholder": "Wpisz swoją odpowiedź…",
     "type_mcq": "Wielokrotny wybór",
@@ -3956,6 +3999,19 @@
     "model_answer": "Odpowiedź wzorcowa",
     "model_answer_not_captured": "Brak zapisanej odpowiedzi wzorcowej dla tego pytania."
   },
+  "SpellingFeedback": {
+    "verdict_correct": "Poprawna odpowiedź",
+    "verdict_diacritics": "Sprawdź znaki diakrytyczne",
+    "verdict_spacing": "Sprawdź odstępy",
+    "verdict_word_order": "Sprawdź kolejność słów",
+    "verdict_almost": "Prawie dobrze",
+    "verdict_close": "Blisko",
+    "verdict_not_close": "Daleko od poprawnej pisowni",
+    "yours": "Twoja odpowiedź",
+    "selected": "Wybrana odpowiedź",
+    "student": "Odpowiedź ucznia",
+    "correct": "Poprawna odpowiedź"
+  },
   "AnswerImageUpload": {
     "uploading": "Przesyłanie...",
     "upload_photo": "Prześlij zdjęcie"
@@ -3987,7 +4043,8 @@
     "dark": "Ciemny",
     "system_resolved": "System ({theme})",
     "resolved_light": "jasny",
-    "resolved_dark": "ciemny"
+    "resolved_dark": "ciemny",
+    "locked_by_org": "Motyw jest ustawiony przez Twoją organizację"
   },
   "CollectionStats": {
     "title_deck": "Statystyki talii",
@@ -4047,5 +4104,11 @@
     "unshare_confirm_action": "Usuń udostępnianie",
     "saved_private_toast": "„{name}” ma teraz dostęp tylko dla Ciebie",
     "saved_shared_toast": "Udostępniono „{name}” — {count, plural, one {# grupa} few {# grupy} many {# grup} other {# grupy}}"
+  },
+  "BrandingPreview": {
+    "preview_mode": "Tryb podglądu",
+    "unsaved_changes": "Niezapisane zmiany motywu",
+    "discard": "Odrzuć zmiany podglądu",
+    "back_to_settings": "Wróć do ustawień brandingu"
   }
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** Frame + heading shared by the assignment create, edit and print-settings pages. */
+/** Frame + heading shared by the assignment create and edit pages. */
 export function AssignmentPage({
   title,
   subtitle,

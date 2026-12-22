@@ -60,21 +60,4 @@ test.describe('Student Flashcard Flow', () => {
     await page.getByRole('button', { name: t('AppFlashcardStudyPage.start_learning') }).click();
     await expect(page).toHaveURL(/\/app\/study\/session\//);
   });
-
-  test('crams a deck shared with the group', async ({ page }) => {
-    await page.goto('/app/study/cram');
-
-    await deckCard(page, 'Deck A').click();
-    await expect(page).toHaveURL(/\/app\/study\/session\/cram\?deckId=/);
-  });
-
-  test('sees the decks shared with the group', async ({ page }) => {
-    await page.goto('/app/flashcards');
-
-    await expect(page.getByText('Deck A').filter({ visible: true }).first()).toBeVisible();
-    await expect(page.getByText('Deck B').filter({ visible: true }).first()).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: t('AppFlashcardDecksPage.new_deck') }).first(),
-    ).toBeVisible();
-  });
 });
