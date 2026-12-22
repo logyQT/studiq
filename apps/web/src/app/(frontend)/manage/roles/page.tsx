@@ -1,15 +1,9 @@
 'use client';
 
 import {
-  ENTITLEMENT_PROFILES,
   type EntitlementProfile,
-  isCatalogScope,
-  isPermissionCatalogKey,
   isRoleTemplateName,
-  PERMISSIONS,
   ROLE_TEMPLATE_NAMES,
-  type CatalogScope,
-  type PermissionCatalogKey,
   type RoleTemplateName,
 } from '@studiq/authz';
 import {
@@ -42,6 +36,12 @@ import { Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
+import {
+  type OrgRoleDetail,
+  PermissionEditorDialog,
+  type RolePermission,
+} from '@/components/manage/role-permission-editor';
+import type { RolesTranslator } from '@/components/manage/role-permission-matrix';
 import { RoleRowActions } from '@/app/(frontend)/manage/roles/role-row-actions';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
@@ -51,45 +51,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { usePermissions } from '@/hooks/use-permissions';
 import { ApiError, apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { invalidateAuthority } from '@/lib/query-cache';
-import { type CallerScopeMap, rowAuthority, startScopeFor } from '@/lib/role-grants';
 import { isArrayOf } from '@/lib/unknown-value';
-
-/** The closed catalog, grouped by key family: content families, then groups, then org. */
-const CATALOG_KEYS: readonly PermissionCatalogKey[] =
-  Object.keys(PERMISSIONS).filter(isPermissionCatalogKey);
-
-const CATALOG_SECTIONS = CATALOG_KEYS.reduce<{ family: string; keys: PermissionCatalogKey[] }[]>(
-  (sections, key) => {
-    const family = key.slice(0, key.indexOf('.'));
-    const section = sections.find((candidate) => candidate.family === family);
-    if (section) section.keys.push(key);
-    else sections.push({ family, keys: [key] });
-    return sections;
-  },
-  [],
-);
-
-/** Section heading per catalog family; a family without a message falls back to its name. */
-const SECTION_LABEL_KEYS: Record<string, string> = {
-  flashcard: 'section_flashcards',
-  deck: 'section_decks',
-  topic: 'section_topics',
-  question: 'section_questions',
-  question_bank: 'section_question_banks',
-  quiz: 'section_quizzes',
-  assignment: 'section_assignments',
-  stats: 'section_stats',
-  group: 'section_classes',
-  org: 'section_organization',
-};
-
-/** next-intl's translator, including `has` for catalog keys a locale may not name yet. */
-interface RolesTranslator {
-  (key: string, values?: Record<string, string | number>): string;
-  has: (key: string) => boolean;
-}
-
-type ScopeMap = Record<string, CatalogScope | null>;
 
 interface OrgRole {
   id: string;
@@ -99,15 +61,6 @@ interface OrgRole {
   entitlementProfile: EntitlementProfile;
   memberCount: number;
   permissionCount: number;
-}
-
-interface OrgRoleDetail extends OrgRole {
-  permissions: { permissionName: string; scope: string }[];
-}
-
-interface RolePermission {
-  permissionName: string;
-  scope: CatalogScope | null;
 }
 
 export default function RolesPage() {
@@ -148,7 +101,11 @@ export default function RolesPage() {
   useOrgScopedLoad(load);
 
   async function handleSave(
-    role: { name: string; description?: string | null; template?: RoleTemplateName },
+    role: {
+      name: string;
+      description?: string | null;
+      template?: RoleTemplateName;
+    },
     id?: string,
   ) {
     try {
@@ -450,262 +407,5 @@ function RoleForm({ initial, onSave, onCancel, t }: RoleFormProps) {
         <Button type="submit">{initial ? t('common_save') : t('common_create')}</Button>
       </DialogFooter>
     </form>
-  );
-}
-
-function PermissionEditorDialog({
-  open,
-  onOpenChange,
-  role,
-  t,
-  callerScopes,
-  onSave,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  role: OrgRoleDetail | null;
-  t: RolesTranslator;
-  callerScopes: CallerScopeMap | undefined;
-  onSave: (
-    roleId: string,
-    permissions: RolePermission[],
-    entitlementProfile: EntitlementProfile | null,
-  ) => Promise<void>;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        aria-describedby={undefined}
-        className="max-w-2xl max-h-[80vh] overflow-y-auto"
-      >
-        <DialogHeader>
-          <DialogTitle>{t('perms_title', { name: role?.name ?? '' })}</DialogTitle>
-        </DialogHeader>
-        {/* Radix unmounts the content on close, so the editor state is rebuilt from
-            the role the page just fetched every time the dialog opens. */}
-        {role && (
-          <PermissionEditorBody
-            role={role}
-            t={t}
-            callerScopes={callerScopes}
-            onSave={onSave}
-            onCancel={() => onOpenChange(false)}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** The role's current scopes, one entry per catalog key (`null` = not granted). */
-function initialScopes(role: OrgRoleDetail): ScopeMap {
-  const storedScopes = new Map(role.permissions.map((p) => [p.permissionName, p.scope]));
-  const scopes: ScopeMap = {};
-
-  for (const key of CATALOG_KEYS) {
-    const stored = storedScopes.get(key);
-    const allowed: readonly string[] = PERMISSIONS[key].allowedScopes;
-    // The old editor accepted free strings, so a stored scope can fall outside the
-    // catalog's allowed set. Such a grant falls back to revoked, never to a wider
-    // scope than the role held (the first allowed scope can be wider — e.g.
-    // `group.invite`, where `any` is not one of `own | group | organization`).
-    scopes[key] =
-      stored !== undefined && isCatalogScope(stored) && allowed.includes(stored) ? stored : null;
-  }
-
-  return scopes;
-}
-
-function actionLabel(key: string, t: RolesTranslator): string {
-  const action = key.slice(key.indexOf('.') + 1).replaceAll('.', '_');
-  const messageKey = `action_${action}`;
-  return t.has(messageKey) ? t(messageKey) : action.replaceAll('_', ' ');
-}
-
-function sectionTitle(family: string, t: RolesTranslator): string {
-  const messageKey = SECTION_LABEL_KEYS[family];
-  return messageKey && t.has(messageKey) ? t(messageKey) : family;
-}
-
-function PermissionEditorBody({
-  role,
-  t,
-  callerScopes,
-  onSave,
-  onCancel,
-}: {
-  role: OrgRoleDetail;
-  t: RolesTranslator;
-  callerScopes: CallerScopeMap | undefined;
-  onSave: (
-    roleId: string,
-    permissions: RolePermission[],
-    entitlementProfile: EntitlementProfile | null,
-  ) => Promise<void>;
-  onCancel: () => void;
-}) {
-  const [scopes, setScopes] = useState<ScopeMap>(() => initialScopes(role));
-  const [profile, setProfile] = useState<EntitlementProfile>(role.entitlementProfile);
-
-  function grant(key: PermissionCatalogKey, granted: boolean) {
-    // A granted key starts at the narrowest scope the caller may grant
-    // (ADR-0015 §4.1); an unresolved authority map falls back to the catalog's
-    // first scope, and the server's own 403 is then the answer.
-    const next = granted ? startScopeFor(callerScopes ?? {}, key) : null;
-    setScopes((current) => ({ ...current, [key]: next }));
-  }
-
-  function setScope(key: PermissionCatalogKey, scope: CatalogScope) {
-    setScopes((current) => ({ ...current, [key]: scope }));
-  }
-
-  return (
-    <>
-      {/* ADR-0015 §4.4: the editor offers only what the caller can grant, but the
-          whole catalog stays visible (a hidden key would delete its grant). */}
-      <p className="text-xs text-muted-foreground">{t('perms_authority_hint')}</p>
-      <p className="text-xs text-muted-foreground">{t('perms_hint')}</p>
-      <div className="space-y-6 py-4">
-        {CATALOG_SECTIONS.map((section) => (
-          <div key={section.family}>
-            <h3 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
-              {sectionTitle(section.family, t)}
-            </h3>
-            <div className="space-y-2">
-              {section.keys.map((key) => (
-                <PermissionRow
-                  key={key}
-                  permissionKey={key}
-                  scope={scopes[key] ?? null}
-                  callerScopes={callerScopes}
-                  t={t}
-                  onGrant={(granted) => grant(key, granted)}
-                  onScope={(scope) => setScope(key, scope)}
-                />
-              ))}
-            </div>
-          </div>
-        ))}
-
-        {/* A system role's profile is what its entitlement surface rests on: the
-            Admin role's `all` must not be movable from the dictionary editor. */}
-        {!role.isSystem && (
-          <fieldset className="space-y-2 border-t pt-4">
-            <legend className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
-              {t('profile_title')}
-            </legend>
-            <p className="text-xs text-muted-foreground">{t('profile_hint')}</p>
-            <div className="flex flex-wrap gap-4">
-              {ENTITLEMENT_PROFILES.map((candidate) => (
-                <label key={candidate} className="flex items-center gap-1.5 text-sm cursor-pointer">
-                  <input
-                    type="radio"
-                    name="entitlement-profile"
-                    value={candidate}
-                    checked={profile === candidate}
-                    onChange={() => setProfile(candidate)}
-                    data-profile-radio="true"
-                    className="size-4"
-                  />
-                  <span>{t(`profile_${candidate}`)}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
-      </div>
-      <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
-          {t('common_cancel')}
-        </Button>
-        <Button
-          onClick={() => {
-            // The payload is the role's whole set: one entry per catalog key, so a
-            // save can never delete a permission it did not render (D24).
-            const permissions: RolePermission[] = CATALOG_KEYS.map((key) => ({
-              permissionName: key,
-              scope: scopes[key] ?? null,
-            }));
-            void onSave(role.id, permissions, role.isSystem ? null : profile);
-          }}
-        >
-          {t('perms_save')}
-        </Button>
-      </DialogFooter>
-    </>
-  );
-}
-
-function PermissionRow({
-  permissionKey,
-  scope,
-  callerScopes,
-  t,
-  onGrant,
-  onScope,
-}: {
-  permissionKey: PermissionCatalogKey;
-  scope: CatalogScope | null;
-  /** The raw authority map, or `undefined` while `/me/permissions` is unresolved. */
-  callerScopes: CallerScopeMap | undefined;
-  t: RolesTranslator;
-  onGrant: (granted: boolean) => void;
-  onScope: (scope: CatalogScope) => void;
-}) {
-  const { grantable, locked, canEditCurrent, toggleDisabled, authorityDenied } = rowAuthority(
-    callerScopes,
-    permissionKey,
-    scope,
-  );
-  const granted = scope !== null;
-  const deniedTitle = t('perms_scope_denied');
-
-  return (
-    <div className="flex items-center justify-between gap-4 text-sm" data-perm-row={permissionKey}>
-      <label
-        className="flex flex-1 items-center gap-2 font-medium"
-        title={authorityDenied ? deniedTitle : undefined}
-      >
-        <input
-          type="checkbox"
-          name={permissionKey}
-          checked={granted}
-          disabled={toggleDisabled}
-          onChange={(e) => onGrant(e.target.checked)}
-          data-perm-toggle="true"
-          className="size-4"
-        />
-        <span>{actionLabel(permissionKey, t)}</span>
-      </label>
-      <div className="flex gap-4">
-        {PERMISSIONS[permissionKey].allowedScopes.map((candidate) => {
-          const allowedByCaller = grantable === null || grantable.includes(candidate);
-          const radioDisabled = locked || !granted || !canEditCurrent || !allowedByCaller;
-          // The row's denial already answers a stored grant the caller does not
-          // cover; a narrower authority only adds the candidate it cannot reach.
-          const radioDenied = authorityDenied || (!locked && granted && !allowedByCaller);
-
-          return (
-            <label
-              key={candidate}
-              className={`flex items-center gap-1.5 ${radioDisabled ? 'opacity-50' : 'cursor-pointer'}`}
-              title={radioDenied ? deniedTitle : undefined}
-            >
-              <input
-                type="radio"
-                name={permissionKey}
-                value={candidate}
-                checked={scope === candidate}
-                disabled={radioDisabled}
-                onChange={() => onScope(candidate)}
-                data-perm-radio="true"
-                className="size-4"
-              />
-              <span className="text-muted-foreground">{t(`scope_${candidate}`)}</span>
-            </label>
-          );
-        })}
-      </div>
-    </div>
   );
 }

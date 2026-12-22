@@ -120,7 +120,7 @@ export default function DashboardLandingPage() {
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center bg-background">
+    <div className="flex min-h-svh items-center justify-center bg-app-surface">
       <output className="animate-splash text-3xl font-bold tracking-tight text-foreground select-none">
         <span className="sr-only">{t('common_loading')}</span>
         <span aria-hidden>StudiQ</span>

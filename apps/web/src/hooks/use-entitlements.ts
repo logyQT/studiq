@@ -31,7 +31,7 @@ export function useEntitlements() {
     refetchOnWindowFocus: true,
     // The payload is resolved from the `active_org_id` cookie, which `useOrgs()`
     // establishes: a request sent before it settles is cookie-less. Waiting for
-    // it also keeps the pre-auth shell (`/login` renders `BrandAccent` →
+    // it also keeps the pre-auth shell (`/login` renders `BrandingProvider` →
     // `useBranding`) from caching a 401 as the anonymous entry (#458).
     enabled: !!user && !orgsPending,
   });

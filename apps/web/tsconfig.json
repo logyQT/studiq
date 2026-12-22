@@ -30,6 +30,8 @@
       "@studiq/authz/*": ["../../packages/authz/src/*"],
       "@studiq/server": ["../../packages/server/src/index.ts"],
       "@studiq/server/*": ["../../packages/server/src/*"],
+      "@studiq/palette": ["../../packages/palette/src/index.ts"],
+      "@studiq/palette/*": ["../../packages/palette/src/*"],
       "@studiq/ui": ["../../packages/ui/src/index.ts"],
       "@studiq/ui/*": ["../../packages/ui/src/*"],
       "#test/*": ["../../__tests__/*"]

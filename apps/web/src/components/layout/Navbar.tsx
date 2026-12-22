@@ -9,7 +9,6 @@ import {
   UserAvatar,
 } from '@studiq/ui';
 import { GraduationCap, User } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -27,7 +26,6 @@ import {
 } from '@/components/layout/user-menu-content';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useAccountName } from '@/hooks/use-account-name';
-import { useBranding } from '@/hooks/use-branding';
 import { HEADER_IDS, type NavId, pickNav } from '@/lib/nav-manifest';
 import { cn } from '@/lib/utils';
 
@@ -98,7 +96,6 @@ export function Navbar() {
    */
   const [accountReturnFocus, setAccountReturnFocus] = useState(true);
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
-  const { logoUrl } = useBranding();
   const closeMobile = () => setMobileOpen(false);
 
   const closeAccount = (returnFocus: boolean) => {
@@ -223,21 +220,9 @@ export function Navbar() {
                 FOCUS_RING,
               )}
             >
-              {/* Org logo replaces the default icon only when the `branding`
-                  feature is on AND a logo is set; otherwise fall back to the
-                  GraduationCap so default StudiQ branding is untouched. */}
-              {logoUrl ? (
-                <Image
-                  src={logoUrl}
-                  alt=""
-                  width={24}
-                  height={24}
-                  className="h-6 w-6 rounded-sm object-contain"
-                  unoptimized
-                />
-              ) : (
-                <GraduationCap className="h-6 w-6 text-primary" />
-              )}
+              {/* Public navigation always carries the StudiQ mark; org logos
+                  belong to the app shell only. */}
+              <GraduationCap className="h-6 w-6 text-primary" />
               {t('logo')}
             </Link>
 

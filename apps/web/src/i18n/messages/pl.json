@@ -1718,7 +1718,22 @@
     "save_failed": "Nie udało się zapisać",
     "branding_locked_title": "Własny branding",
     "branding_locked_desc": "Własny branding jest dostępny w planie Campus.",
-    "branding_locked_cta": "Zobacz plany"
+    "branding_locked_cta": "Zobacz plany",
+    "background_color_label": "Kolor tła",
+    "accent_color_label": "Kolor akcentu",
+    "use_default_background": "Użyj domyślnego tła",
+    "derive_accent": "Derywuj z koloru głównego",
+    "scheme_label": "Schemat motywu",
+    "scheme_user": "Wybór użytkownika",
+    "scheme_system": "Zgodnie z systemem",
+    "scheme_light": "Jasny",
+    "scheme_dark": "Ciemny",
+    "scheme_help": "Obowiązuje członków, gdy ta organizacja jest aktywna.",
+    "error_accent_too_close_to_primary": "Kolor akcentu jest zbyt zbliżony do koloru głównego.",
+    "error_accent_too_close_to_background": "Kolor akcentu jest zbyt zbliżony do koloru tła.",
+    "error_invalid_color": "Podaj kolor w formacie #RRGGBB.",
+    "use_default_primary": "Użyj kobaltu StudiQ",
+    "discard_changes": "Odrzuć zmiany"
   },
   "DeckProgressReset": {
     "action": "Zresetuj postęp…",
@@ -3932,7 +3947,6 @@
     "feedback_incorrect": "Niepoprawnie",
     "feedback_self_check": "Do samodzielnej oceny",
     "correct_answer_is": "Poprawna odpowiedź: {answer}",
-    "correct_spelling": "Poprawna pisownia: {answer}",
     "model_answer_is": "Odpowiedź wzorcowa: {answer}",
     "answer_placeholder": "Wpisz swoją odpowiedź…",
     "type_mcq": "Wielokrotny wybór",
@@ -3968,6 +3982,17 @@
     "model_answer": "Odpowiedź wzorcowa",
     "model_answer_not_captured": "Brak zapisanej odpowiedzi wzorcowej dla tego pytania."
   },
+  "SpellingFeedback": {
+    "verdict_correct": "Poprawna odpowiedź",
+    "verdict_diacritics": "Sprawdź znaki diakrytyczne",
+    "verdict_spacing": "Sprawdź odstępy",
+    "verdict_word_order": "Sprawdź kolejność słów",
+    "verdict_almost": "Prawie dobrze",
+    "verdict_close": "Blisko",
+    "verdict_not_close": "Daleko od poprawnej pisowni",
+    "yours": "Twoja odpowiedź",
+    "correct": "Poprawna odpowiedź"
+  },
   "AnswerImageUpload": {
     "uploading": "Przesyłanie...",
     "upload_photo": "Prześlij zdjęcie"
@@ -3999,7 +4024,8 @@
     "dark": "Ciemny",
     "system_resolved": "System ({theme})",
     "resolved_light": "jasny",
-    "resolved_dark": "ciemny"
+    "resolved_dark": "ciemny",
+    "locked_by_org": "Motyw jest ustawiony przez Twoją organizację"
   },
   "CollectionStats": {
     "title_deck": "Statystyki talii",
@@ -4059,5 +4085,11 @@
     "unshare_confirm_action": "Usuń udostępnianie",
     "saved_private_toast": "„{name}” ma teraz dostęp tylko dla Ciebie",
     "saved_shared_toast": "Udostępniono „{name}” — {count, plural, one {# grupa} few {# grupy} many {# grup} other {# grupy}}"
+  },
+  "BrandingPreview": {
+    "preview_mode": "Tryb podglądu",
+    "unsaved_changes": "Niezapisane zmiany motywu",
+    "discard": "Odrzuć zmiany podglądu",
+    "back_to_settings": "Wróć do ustawień brandingu"
   }
 }

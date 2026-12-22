@@ -1,4 +1,4 @@
-export const DEFAULT_BRAND_COLOR = '#000000';
+export const DEFAULT_BRAND_COLOR = '#1244CB';
 
 /**
  * The colour the picker and the hex label show: what the user is picking right now (the
