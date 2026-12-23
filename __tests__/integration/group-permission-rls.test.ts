@@ -30,6 +30,8 @@ const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const MIGRATION = 'supabase/migrations/20261119212000_group_permission_rls.sql';
+/** The newest owner of the roster `WITH CHECK` clauses, so it is replayed last (#1847). */
+const SAME_ORG_MIGRATION = 'supabase/migrations/20261223220000_group_members_same_org.sql';
 
 const localDatabaseUrl = (() => {
   const raw = process.env.SUPABASE_DB_URL;
@@ -67,6 +69,7 @@ async function installShippedSql(): Promise<void> {
       'do $$ begin revoke all on function public.rls_caller_has_group_permission(uuid, text) from public, anon, authenticated, service_role; exception when undefined_function then null; end $$;',
     );
     await sql.unsafe(readFileSync(MIGRATION, 'utf8'));
+    await sql.unsafe(readFileSync(SAME_ORG_MIGRATION, 'utf8'));
   } finally {
     await sql.end();
   }
@@ -453,6 +456,34 @@ describe('group permission RLS predicate', () => {
       role: 'member',
     });
     expect(denied.error?.code, 'the roster of another group is out of reach').toBe('42501');
+  });
+
+  it('refuses a user of another organization on the roster, by any write (#1847)', async () => {
+    const row = { group_id: groupTaughtId, user_id: foreignOrgTeacher.id, role: 'member' };
+
+    const inserted = await adminOfA.session.from('group_members').insert(row);
+    expect(inserted.error?.code, 'a direct insert').toBe('42501');
+
+    const replaced = await adminOfA.session.rpc('replace_group_members', {
+      p_group_id: groupTaughtId,
+      p_members: [{ user_id: foreignOrgTeacher.id, role: 'member' }],
+    });
+    expect(replaced.error?.code, 'the roster replace').toBe('42501');
+
+    const moved = await adminOfA.session
+      .from('group_members')
+      .update({ user_id: foreignOrgTeacher.id })
+      .eq('group_id', groupTaughtId)
+      .eq('user_id', memberOfA.id);
+    expect(moved.error?.code, 'an update that renames the member').toBe('42501');
+
+    const { data: roster } = await service
+      .from('group_members')
+      .select('user_id')
+      .eq('group_id', groupTaughtId);
+    const ids = roster?.map((member) => member.user_id);
+    expect(ids, 'the refused replace removed nobody').toContain(memberOfA.id);
+    expect(ids).not.toContain(foreignOrgTeacher.id);
   });
 
   it('refuses a roster write from a member of the group', async () => {
