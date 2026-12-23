@@ -26,6 +26,7 @@ describe('changePersona', () => {
 
   it.each([
     [1999, 'paid_plan'],
+    [1, 'paid_plan'],
     [0, 'seat'],
   ])('names the block of a refusal by the plan price %d', async (priceMonthly, reason) => {
     vi.mocked(apiPost).mockRejectedValue(new ApiError('CONFLICT', 409));
@@ -45,6 +46,8 @@ describe('changePersona', () => {
     [new ApiError('SERVICE_UNAVAILABLE', 503), 'retry'],
     [new ApiError('INTERNAL_SERVER', 500), 'failed'],
     [new TypeError('offline'), 'failed'],
+    // Only an API answer carries a status worth reading.
+    [Object.assign(new TypeError('offline'), { status: 503 }), 'failed'],
   ])('reads %s', async (error, result) => {
     vi.mocked(apiPost).mockRejectedValue(error);
 
