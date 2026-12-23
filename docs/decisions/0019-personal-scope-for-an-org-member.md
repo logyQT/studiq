@@ -67,8 +67,8 @@ join) and 3 (prompt at join) are out.
 > no org card is counted, served or written. Per-card and batch practice refuse
 > or drop a card the caller cannot read, through one predicate
 > (`flashcardService.loadVisible`). The practice RPCs take an explicit personal
-> flag (`p_personal_only`); a NULL org is not "any org" for these callers. Still
-> tracked elsewhere: `stats/weak-points` (#1777). Personal `dueToday` is
+> flag (`p_personal_only`); a NULL org is not "any org" for these callers. In the
+> personal scope `stats/weak-points` names personal decks and topics only (#1777). Personal `dueToday` is
 > closed: the dashboard count delegates to the practice rule, so
 > `suspended_cards`, `suspended_decks` and leech rest apply (#1815).
 

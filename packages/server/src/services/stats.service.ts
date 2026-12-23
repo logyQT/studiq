@@ -482,11 +482,17 @@ export class StatsService {
 
     if (practiceError) return toDbFailure(practiceError);
 
+    // The answer names decks and topics, and same-org RLS also admits org rows
+    // while the active scope is personal (#1777).
+    const personalScope = ctx.activeOrgId == null;
+
     // Step 2: Build flashcard → deck lookup via direct deck_id
-    const { data: flashcardsWithDecks, error: daError } = await supabase
+    let cardsQuery = supabase
       .from('flashcards')
       .select('id, deck_id, flashcard_decks(id, name)')
       .not('deck_id', 'is', null);
+    if (personalScope) cardsQuery = cardsQuery.is('organization_id', null);
+    const { data: flashcardsWithDecks, error: daError } = await cardsQuery;
 
     if (daError) return toDbFailure(daError);
 
@@ -526,13 +532,18 @@ export class StatsService {
       .slice(0, 5);
 
     // Step 3: Build flashcard → topic lookup
-    const { data: topicAssignments, error: taError } = await supabase.from(
-      'flashcard_topic_assignments',
-    ).select(`
+    let topicsQuery = supabase.from('flashcard_topic_assignments').select(`
         flashcard_id,
         topic_id,
-        topics(name)
+        topics!inner(name, organization_id),
+        flashcards!inner(organization_id)
       `);
+    if (personalScope) {
+      topicsQuery = topicsQuery
+        .is('topics.organization_id', null)
+        .is('flashcards.organization_id', null);
+    }
+    const { data: topicAssignments, error: taError } = await topicsQuery;
 
     if (taError) return toDbFailure(taError);
 
