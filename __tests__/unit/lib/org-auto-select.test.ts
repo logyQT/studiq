@@ -394,6 +394,15 @@ describe('an explicit choice cancels the attempt in flight (#1852)', () => {
 });
 
 describe('the record drives the render', () => {
+  it('does not retry the failure of another user', () => {
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
+
+    retryAutoSelect('user-2');
+
+    expect(readAutoSelectStatus(USER)).toBe('failed');
+  });
+
   it('ignores a reset for another user, and reports nothing for an idle record', () => {
     claimAutoSelect(USER);
     resetAutoSelect('user-2');
