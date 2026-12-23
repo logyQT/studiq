@@ -3441,7 +3441,11 @@
     "draft": "Szkic",
     "questions": "{count, plural, one {# pytanie} few {# pytania} other {# pytań}}",
     "pts": "{count} pkt",
-    "due": "Termin: {date}"
+    "due": "Termin: {date}",
+    "search_placeholder": "Szukaj kartkówek...",
+    "clear_search": "Wyczyść wyszukiwanie",
+    "sort_label": "Sortowanie",
+    "no_results_subject": "kartkówek"
   },
   "EduAssignmentDetailPage": {
     "not_found": "Nie znaleziono kartkówki",

@@ -1,54 +1,49 @@
 'use client';
 
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@studiq/ui';
+import { Button, Card, CardContent, CardHeader } from '@studiq/ui';
 import { FileText, Plus } from 'lucide-react';
 import Link from 'next/link';
-import { useLocale, useTranslations } from 'next-intl';
-import { useApiQuery } from '@/hooks/use-api';
-import { assignmentKeys } from '@/lib/query-keys';
-import { ListPageHeader } from '@/components/edu/list-page-header';
+import { useTranslations } from 'next-intl';
+import {
+  AssignmentListHeader,
+  AssignmentListToolbarSkeleton,
+  useAssignmentListState,
+} from '@/components/assignments/assignment-list-shell';
+import {
+  TeacherAssignmentList,
+  type TeacherAssignment,
+} from '@/components/assignments/teacher-assignment-list';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
-
-interface Assignment {
-  id: string;
-  title: string;
-  description: string | null;
-  status: 'draft' | 'published';
-  deadline: string | null;
-  question_count: number;
-  total_points: number;
-  created_at: string;
-}
+import { useApiQuery } from '@/hooks/use-api';
+import { assignmentKeys } from '@/lib/query-keys';
+import { DEFAULT_TEACHER_ASSIGNMENT_SORT } from '@/lib/student-assignment-list';
 
 export default function EduAssignmentsClient() {
   const t = useTranslations('EduAssignmentsPage');
-  const locale = useLocale();
+  const listState = useAssignmentListState(DEFAULT_TEACHER_ASSIGNMENT_SORT);
 
   const {
     data: assignments,
     isLoading,
     isError,
     refetch,
-  } = useApiQuery<Assignment[]>({
+  } = useApiQuery<TeacherAssignment[]>({
     queryKey: assignmentKeys.all,
     url: '/api/v1/teacher/assignments',
   });
 
-  const formatDate = (dateStr: string | null) => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString(locale);
-  };
+  const isEmpty = (assignments?.length ?? 0) === 0;
 
   return (
     <div className="space-y-6 p-6">
-      <ListPageHeader
+      <AssignmentListHeader
         title={t('title')}
         subtitle={t('subtitle')}
         action={
           <Button asChild>
             <Link href="/edu/assignments/new">
-              <Plus className="w-4 h-4 mr-1.5" />
+              <Plus className="h-4 w-4 mr-1.5" />
               {t('new_assignment')}
             </Link>
           </Button>
@@ -58,22 +53,25 @@ export default function EduAssignmentsClient() {
       <FirstVisitHint id="edu_assignments" />
 
       {isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Card key={i} className="animate-pulse">
-              <CardHeader className="pb-2">
-                <div className="h-5 w-3/4 rounded bg-muted" />
-                <div className="h-3 w-1/2 rounded bg-muted mt-2" />
-              </CardHeader>
-              <CardContent>
-                <div className="h-3 w-full rounded bg-muted" />
-              </CardContent>
-            </Card>
-          ))}
+        <div className="space-y-6" aria-hidden>
+          <AssignmentListToolbarSkeleton />
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Card key={i} className="animate-pulse">
+                <CardHeader className="pb-2">
+                  <div className="h-5 w-3/4 rounded bg-muted" />
+                  <div className="h-3 w-1/2 rounded bg-muted mt-2" />
+                </CardHeader>
+                <CardContent>
+                  <div className="h-3 w-full rounded bg-muted" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
         </div>
       ) : isError ? (
         <ErrorState onRetry={() => refetch()} />
-      ) : assignments?.length === 0 ? (
+      ) : isEmpty ? (
         <EmptyState
           icon={FileText}
           title={t('empty')}
@@ -81,49 +79,14 @@ export default function EduAssignmentsClient() {
           action={
             <Button asChild>
               <Link href="/edu/assignments/new">
-                <Plus className="w-4 h-4 mr-1.5" />
+                <Plus className="h-4 w-4 mr-1.5" />
                 {t('new_assignment')}
               </Link>
             </Button>
           }
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {assignments?.map((assignment: Assignment) => (
-            <Link key={assignment.id} href={`/edu/assignments/${assignment.id}`}>
-              <Card className="hover:bg-accent/50 transition-colors cursor-pointer h-full">
-                <CardHeader className="pb-2">
-                  <div className="flex items-start justify-between">
-                    <CardTitle className="text-base">{assignment.title}</CardTitle>
-                    <span
-                      className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                        assignment.status === 'published'
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-                      }`}
-                    >
-                      {assignment.status === 'published' ? t('published') : t('draft')}
-                    </span>
-                  </div>
-                  {assignment.description && (
-                    <CardDescription className="line-clamp-1">
-                      {assignment.description}
-                    </CardDescription>
-                  )}
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                    <span>{t('questions', { count: assignment.question_count })}</span>
-                    <span>{t('pts', { count: assignment.total_points })}</span>
-                    {assignment.deadline && (
-                      <span>{t('due', { date: formatDate(assignment.deadline) })}</span>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
-        </div>
+        <TeacherAssignmentList assignments={assignments ?? []} {...listState} />
       )}
     </div>
   );
