@@ -169,7 +169,7 @@ export function RolePermissionEditor({
         </Button>
       </div>
 
-      <Dialog open={guard.pendingHref !== null} onOpenChange={(open) => !open && guard.stay()}>
+      <Dialog open={guard.blocked} onOpenChange={(open) => !open && guard.stay()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('leave_title')}</DialogTitle>

@@ -770,12 +770,49 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await warning.getByRole('button', { name: 'Zostań' }).click();
     await expect(warning).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+
+    // A reload asks through the browser's own prompt; dismissing it keeps the draft.
+    const prompt = page.waitForEvent('dialog');
+    void page.evaluate(() => window.location.reload());
+    const dialog = await prompt;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+
+    // A failed save keeps the draft and the guard.
+    const saveRoute = `**/api/v1/organization/roles/${roleId}/permissions`;
+    await page.route(saveRoute, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await editor.getByRole('button', { name: SAVE_LABEL }).click();
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await page.unroute(saveRoute);
 
     await editor.getByRole('link', { name: 'Wróć do ról' }).click();
     await page
       .getByRole('dialog', { name: 'Wyjść bez zapisywania?' })
       .getByRole('button', { name: 'Wyjdź' })
       .click();
+    await expect(page).toHaveURL(/\/manage\/roles$/);
+
+    // Entered from the list, so Back stays in the document. It is held, and „Zostań” keeps the
+    // draft; „Wyjdź” then goes where Back was going.
+    await openPermissionEditor(page, ROLE_NAME);
+    await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
+    await page.evaluate(() => window.history.back());
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+
+    // A navigation made from code (here the „g h” shortcut) is held too.
+    await editor.getByRole('heading', { level: 1 }).click();
+    await page.keyboard.press('g');
+    await page.keyboard.press('h');
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+
+    await page.evaluate(() => window.history.back());
+    await warning.getByRole('button', { name: 'Wyjdź' }).click();
     await expect(page).toHaveURL(/\/manage\/roles$/);
 
     // An id that names no role shows the not-found card, not a broken editor.

@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import {
   BrandMark,
   DropdownMenu,
@@ -219,7 +220,7 @@ export function OrgSwitcher() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="gap-2 p-2 text-muted-foreground"
-                onClick={() => router.push('/setup?intent=join')}
+                onClick={() => guardedLeave(() => router.push('/setup?intent=join'))}
               >
                 <LogIn className="size-4" />
                 <span>{t('join_org')}</span>
@@ -281,7 +282,7 @@ export function OrgSwitcher() {
             {/* UI_HIDDEN: classroom section — stale for org-managed flow */}
             <DropdownMenuItem
               className="gap-2 p-2 text-muted-foreground"
-              onClick={() => router.push('/setup?intent=join')}
+              onClick={() => guardedLeave(() => router.push('/setup?intent=join'))}
             >
               <LogIn className="size-4" />
               <span>{t('join_org')}</span>

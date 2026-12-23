@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import { DropdownMenuItem, DropdownMenuSeparator, UserAvatar } from '@studiq/ui';
 import {
   ArrowRight,
@@ -336,7 +337,7 @@ export function UserMenuItems(props: UserMenuItemsProps) {
         label={t('upgrade')}
         arrow={variant === 'panel'}
         onSelect={() => {
-          router.push(`${dashboardPrefix}/upgrade`);
+          guardedLeave(() => router.push(`${dashboardPrefix}/upgrade`));
           onItemClick?.();
         }}
       />
@@ -350,7 +351,7 @@ export function UserMenuItems(props: UserMenuItemsProps) {
         label={t('account')}
         arrow={variant === 'panel'}
         onSelect={() => {
-          router.push(`${dashboardPrefix}/account`);
+          guardedLeave(() => router.push(`${dashboardPrefix}/account`));
           onItemClick?.();
         }}
       />
@@ -361,7 +362,7 @@ export function UserMenuItems(props: UserMenuItemsProps) {
         label={t('billing')}
         arrow={variant === 'panel'}
         onSelect={() => {
-          router.push(`${dashboardPrefix}/billing`);
+          guardedLeave(() => router.push(`${dashboardPrefix}/billing`));
           onItemClick?.();
         }}
       />
