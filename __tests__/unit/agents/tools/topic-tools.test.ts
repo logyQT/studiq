@@ -159,6 +159,22 @@ describe('list_topics', () => {
     expect(result).toMatchObject({ hasMore: true, nextCursor: 'next' });
   });
 
+  it('drops a malformed topic row and keeps valid rows', async () => {
+    mocks.topicList.mockResolvedValue(
+      ok({
+        items: [null, 'not a record', { id: uuid(901) }, { name: 'No id' }, topicRow],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+
+    const result = await withContext(() => listTopicsTool.execute({}, options));
+
+    expect(result).toMatchObject({
+      topics: [{ id: uuid(901), name: 'Cell biology', flashcardCount: 3, visibility: 'group' }],
+    });
+  });
+
   it('maps controller failures and thrown errors to the stated error shape', async () => {
     mocks.topicList.mockResolvedValueOnce(failure('FORBIDDEN', 403));
     expect(
@@ -207,6 +223,8 @@ describe('create_topic', () => {
   });
 
   it('validates the trimmed name at the input schema', async () => {
+    expect(await acceptsToolInput(createTopicTool.inputSchema, { name: 'a' })).toBe(true);
+    expect(await acceptsToolInput(createTopicTool.inputSchema, { name: ' a ' })).toBe(true);
     expect(await acceptsToolInput(createTopicTool.inputSchema, { name: 'a'.repeat(64) })).toBe(
       true,
     );
@@ -214,6 +232,15 @@ describe('create_topic', () => {
       false,
     );
     expect(await acceptsToolInput(createTopicTool.inputSchema, { name: '   ' })).toBe(false);
+  });
+
+  it('answers INTERNAL_SERVER when the controller returns an unexpected shape', async () => {
+    const malformed: unknown[] = [null, 'not a record', { id: uuid(1) }, { name: 'No id' }];
+    for (const data of malformed) {
+      mocks.topicCreate.mockResolvedValueOnce(ok(data));
+      const result = await withContext(() => createTopicTool.execute({ name: 'Biology' }, options));
+      expect(isErrorResult(result, 'INTERNAL_SERVER'), JSON.stringify(data)).toBe(true);
+    }
   });
 
   it('traces only the presence of the name, never its text', async () => {

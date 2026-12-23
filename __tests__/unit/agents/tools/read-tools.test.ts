@@ -204,6 +204,20 @@ describe('list_decks', () => {
     });
   });
 
+  it('keeps an empty deck description as empty text, not null', async () => {
+    mocks.deckList.mockResolvedValue(
+      ok({
+        items: [{ ...deckRow, description: '' }],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+
+    const result = await withContext(contextA, () => listDecksTool.execute({}, options));
+
+    expect(result).toMatchObject({ decks: [{ id: 'deck-1', description: '' }] });
+  });
+
   it('cuts a page to 20 rows and keeps hasMore true when the controller sends more', async () => {
     const items = Array.from({ length: 25 }, (_, index) => ({
       ...deckRow,

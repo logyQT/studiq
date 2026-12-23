@@ -1,7 +1,7 @@
 import { topicController } from '@studiq/server/controllers/topic.controller';
-import { isRecord, readString } from '@studiq/server/lib/record';
 import { z } from '@studiq/server/lib/zod';
 import { tool } from 'ai';
+import { topicSummary } from '../read/shared';
 import { toolError } from '../shared';
 import { runWrite, TOPIC_NAME_MAX_LENGTH, topicNameSchema } from './shared';
 
@@ -22,11 +22,10 @@ export const createTopicTool = tool({
       callData: { hasName: true },
       load: (ctx) => topicController.create({ name: trimmed, visibility: 'personal' }, ctx),
       map: (data) => {
-        if (!isRecord(data)) return null;
-        const id = readString(data, 'id');
-        const topicName = readString(data, 'name');
-        if (!id || !topicName) return null;
-        return { type: 'topic_created' as const, topic: { id, name: topicName } };
+        const topic = topicSummary(data);
+        return topic === null
+          ? null
+          : { type: 'topic_created' as const, topic: { id: topic.id, name: topic.name } };
       },
       traceResult: (output) => ({ topicId: output.topic.id }),
     });
