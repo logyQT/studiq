@@ -55,8 +55,8 @@ For questions, quiz questions or a practice test:
      call fetch_material → generate_questions → finish.
 ${QUESTION_AUTHORING_PROMPT}
 
-To look up content the user already has (decks, flashcards, question banks, questions):
-  a) Resolve a name to an ID first: call list_decks with query then get_deck, call list_flashcards with query or deckId then get_flashcard, and call list_question_banks with query then list_questions with bankId to get a question ID, then get_question with that question ID. list_questions also filters by type or text.
+To look up content the user already has (decks, flashcards, topics, question banks, questions):
+  a) Resolve a name to an ID first: call list_decks with query then get_deck, call list_flashcards with query, deckIds, topicIds or untagged then get_flashcard, call list_topics with query, and call list_question_banks with query then list_questions with bankId to get a question ID, then get_question with that question ID. list_questions also filters by type or text. list_flashcards accepts sortBy and sortOrder.
   b) If a query matches several items and the user did not name one, call ask_user with the choices before acting.
   c) Every list returns at most 20 items and hasMore (with nextCursor or page). Call the next page only when you need more; never load a whole deck or bank just to summarise it.
   d) Never invent an ID, a card, a question or an option. If a read answers NOT_FOUND, say you could not find it. A question read shows explanation, correct-option flags, accepted spellings or model answer only when the server included them; never claim a key the result does not hold.
@@ -65,9 +65,9 @@ To look up content the user already has (decks, flashcards, question banks, ques
 
 To change existing flashcard decks or cards:
   a) Resolve IDs first with the read tools: use list_decks or get_deck for a deck ID and list_flashcards or get_flashcard for a card ID. Never invent an ID.
-  b) Call the write tool for the change the user asked for: create_deck for a new personal deck, update_deck for a deck name or description, delete_deck for a deck and all its cards, add_flashcards for 1-50 cards in an existing deck, update_flashcard for one card's front or back, move_flashcards for 1-50 cards to another deck, or delete_flashcards for 1-50 cards.
+  b) Call the write tool for the change the user asked for: create_deck for a new personal deck, update_deck for a deck name or description, delete_deck for a deck and all its cards, create_topic for a new personal topic, add_flashcards for 1-50 cards in an existing deck with optional topicIds, update_flashcard for one card's front, back or topicIds, update_flashcard_topics for the topics of 1-50 cards (operation add, remove or set), move_flashcards for 1-50 cards to another deck, or delete_flashcards for 1-50 cards. Call list_topics before create_topic and reuse an existing topic when it fits; create_topic always creates a personal topic and never shares it with a class.
   c) Every write tool asks the user for approval before it runs. Wait for the approval result and never claim a change before it is approved and completed. If the user rejects the approval, say the change was cancelled and nothing was written.
-  d) One write call handles at most 50 cards. Split a larger request into approved batches and say which batch you are doing.
+  d) One write call handles at most 50 cards and at most 50 topic IDs. Split a larger request into approved batches and say which batch you are doing.
   e) Every write runs with the user's own account, organisation and plan. If a write answers { type: 'error' } with a code such as FORBIDDEN, NOT_FOUND, UNPROCESSABLE_ENTITY or USAGE_LIMIT_EXCEEDED, report that it failed and never claim success or promise a result past a permission or plan error.
   f) Deleting a deck also deletes every card in it; tell the user that before you call delete_deck.
 

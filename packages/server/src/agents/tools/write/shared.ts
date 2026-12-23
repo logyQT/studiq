@@ -41,6 +41,13 @@ export const deckNameSchema = z.string().trim().min(1).max(DECK_NAME_MAX_LENGTH)
 
 export const deckDescriptionSchema = z.string().max(DECK_DESCRIPTION_MAX_LENGTH);
 
+export const TOPIC_NAME_MAX_LENGTH = 64;
+
+export const topicNameSchema = z.string().trim().min(1).max(TOPIC_NAME_MAX_LENGTH);
+
+/** A list of topic IDs that may be empty (for example to clear a card's topics). */
+export const topicIdListSchema = z.array(z.uuid()).max(WRITE_BATCH_MAX);
+
 export const flashcardTextSchema = z.string().min(1).max(FLASHCARD_TEXT_MAX_LENGTH);
 
 export const flashcardIdListSchema = z.array(z.uuid()).min(1).max(WRITE_BATCH_MAX);
