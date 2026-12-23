@@ -242,12 +242,9 @@ export default function TeacherActivityPage() {
                   reviews: { label: t('reviews'), color: 'var(--primary)' },
                   activeStudents: {
                     label: t('active_students_chart'),
-                    // Dark `--destructive` is 2.17:1 on the dark card; the readable red of the
-                    // same family keeps the line above WCAG 1.4.11 (10.48:1).
-                    theme: {
-                      light: 'var(--destructive)',
-                      dark: 'var(--destructive-foreground)',
-                    },
+                    // 4.89:1 on the light card and 4.70:1 on the dark one (WCAG 1.4.11).
+                    // `--destructive-foreground` is the ink on a destructive fill, not a line.
+                    color: 'var(--destructive)',
                   },
                 }}
                 className="aspect-auto h-72 w-full"

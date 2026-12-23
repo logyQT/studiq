@@ -18,12 +18,18 @@ export function useQuizDraftAutosave({
   attemptId,
   questions,
   answers,
+  initialSaved,
   onFailure,
   onSaved,
 }: {
   attemptId: string;
   questions: DraftQuestion[] | undefined;
   answers: Record<string, string | undefined>;
+  /** Restored answers the server already holds: marked saved before the first autosave effect. */
+  initialSaved?: {
+    questions: DraftQuestion[];
+    answers: Record<string, string | undefined>;
+  };
   onFailure: () => void;
   onSaved?: () => void;
 }) {
@@ -42,7 +48,7 @@ export function useQuizDraftAutosave({
 
   const saver = useMemo(() => {
     const url = `/api/v1/quiz/${attemptId}/answers`;
-    return createDraftSaver({
+    const created = createDraftSaver({
       delayMs: AUTOSAVE_DELAY_MS,
       put: async (body) => {
         const parsed: unknown = JSON.parse(body);
@@ -60,7 +66,11 @@ export function useQuizDraftAutosave({
       onFailure: reportFailure,
       onSaved: reportSaved,
     });
-  }, [attemptId, reportFailure, reportSaved]);
+    if (initialSaved) {
+      created.markSaved(draftBody(initialSaved.questions, initialSaved.answers));
+    }
+    return created;
+  }, [attemptId, initialSaved, reportFailure, reportSaved]);
 
   useEffect(() => {
     if (questions) saver.change(draftBody(questions, answers));
