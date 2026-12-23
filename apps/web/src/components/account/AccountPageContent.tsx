@@ -19,6 +19,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { AiByokCard } from '@/components/account/ai-byok-card';
+import { PersonaCard } from '@/components/account/persona-card';
 import { useAccountProfileName } from '@/hooks/use-account-name';
 import { useOrgs } from '@/hooks/use-orgs';
 import { resolveAccountName } from '@/lib/account-name';
@@ -206,6 +207,8 @@ export function AccountPageContent() {
           </div>
         </CardContent>
       </Card>
+
+      <PersonaCard />
 
       <AiByokCard />
 

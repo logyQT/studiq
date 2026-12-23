@@ -8,6 +8,8 @@ guessing. It is driven end-to-end by the OpenCode agent through the
 **Tempo is the only trace backend.** Jaeger is gone; all trace queries use
 Tempo / TraceQL.
 
+To read how people get through first-run setup, see [setup-funnel.md](setup-funnel.md).
+
 ## Start the stack (once per machine)
 
 The observability stack is **machine-wide**, owned by the **primary checkout** —

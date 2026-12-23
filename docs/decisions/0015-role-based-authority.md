@@ -134,8 +134,9 @@ Rules:
 
 **Personas are global; roles are per-org. A role never overrides a persona.**
 
-- One persona per user, set at signup. Switching the active org does **not**
-  change it. There is no per-org persona.
+- One persona per user, set during first-run setup and changeable later on the
+  account page (ADR-0016 §4.12). Switching the active org does **not** change it.
+  There is no per-org persona.
 - An org role grants authority **inside that org only**. It cannot turn a user
   into a different persona, and a persona cannot grant org authority.
 - A persona is **not a ceiling** either: a `student` persona can hold the Admin

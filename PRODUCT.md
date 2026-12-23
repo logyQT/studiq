@@ -56,8 +56,8 @@ What each buyer replaces, and what they want:
 
 One conversion action: `/register`, then `/setup`, for students, educators and
 institutions. The institution link in setup is self-serve, so a manager creates a space
-through the same path. `/contact` is the `campus` plan's CTA on pricing and billing, not an
-onboarding gate; it is still a static mailto page with no form, so it captures no lead.
+through the same path. The organization ladder shops self-serve and its path ends at `/register`.
+`/contact` is the `campus` plan's CTA on pricing and billing, not a way to sign up; it is still a static mailto page with no form, so it captures no lead.
 
 ## The job
 
