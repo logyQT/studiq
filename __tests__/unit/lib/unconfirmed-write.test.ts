@@ -5,6 +5,7 @@ import {
   findCreatedDeck,
   isUnconfirmedWrite,
   type UnconfirmedCopies,
+  unconfirmedDecksOf,
 } from '@/lib/unconfirmed-write';
 
 const request = { targetDeckId: 'd-1', ids: ['a', 'b'] };
@@ -53,6 +54,13 @@ describe('findCreatedDeck', () => {
   });
 
   it.each([
+    ['2026-01-01T11:55:00.000Z', 'new'],
+    ['2026-01-01T11:54:59.999Z', undefined],
+  ])('allows five minutes of clock difference: %s', (created_at, found) => {
+    expect(findCreatedDeck([deck({ created_at })], attempt, 'me')?.id).toBe(found);
+  });
+
+  it.each([
     ['was already there', { id: 'old' }],
     ['belongs to another user', { created_by: 'other' }],
     ['holds cards, as the source deck does', { flashcard_count: 1 }],
@@ -62,6 +70,15 @@ describe('findCreatedDeck', () => {
     ['is older than the create', { created_at: '2026-01-01T11:00:00Z' }],
   ])('skips a deck that %s', (_case, over) => {
     expect(findCreatedDeck([deck(over)], attempt, 'me')).toBeUndefined();
+  });
+});
+
+describe('unconfirmedDecksOf', () => {
+  it('keeps one memory for one owner, apart from any other', () => {
+    const owner = {};
+
+    expect(unconfirmedDecksOf(owner)).toBe(unconfirmedDecksOf(owner));
+    expect(unconfirmedDecksOf(owner)).not.toBe(unconfirmedDecksOf({}));
   });
 });
 

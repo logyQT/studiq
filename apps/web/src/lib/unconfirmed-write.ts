@@ -53,8 +53,11 @@ const unconfirmedDecks = new WeakMap<object, Map<string, UnconfirmedDeck>>();
  * something else does not match, and is sent.
  */
 export function unconfirmedDecksOf(owner: object): Map<string, UnconfirmedDeck> {
-  const known = unconfirmedDecks.get(owner) ?? new Map<string, UnconfirmedDeck>();
-  unconfirmedDecks.set(owner, known);
+  let known = unconfirmedDecks.get(owner);
+  if (!known) {
+    known = new Map();
+    unconfirmedDecks.set(owner, known);
+  }
   return known;
 }
 
