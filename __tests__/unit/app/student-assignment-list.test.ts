@@ -186,8 +186,9 @@ describe('the assignments page keeps the house layout', () => {
     expect(source).not.toMatch(/\bp-6\b/);
   });
 
-  it('keeps exactly one h1, the page title', () => {
-    expect(source.match(/<h1\b/g)).toHaveLength(1);
+  it('renders the shared assignment page header with the page title', () => {
+    expect(source).toContain('<AssignmentListHeader');
     expect(source).toContain("t('title')");
+    expect(source).not.toMatch(/<h1\b/);
   });
 });
