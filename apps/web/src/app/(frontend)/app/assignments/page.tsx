@@ -37,7 +37,7 @@ export default function StudentAssignmentsPage() {
 
   return (
     <div className="space-y-8">
-      <AssignmentListHeader title={t('title')} subtitle={t('subtitle')} />
+      <AssignmentListHeader title={t('title')} />
 
       <FirstVisitHint id="app_assignments" />
 

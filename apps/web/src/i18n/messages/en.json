@@ -3433,7 +3433,6 @@
   },
   "EduAssignmentsPage": {
     "title": "Assignments",
-    "subtitle": "Create and manage student assignments",
     "new_assignment": "New Assignment",
     "empty": "No assignments yet",
     "empty_desc": "Create your first assignment to get started",
@@ -3799,7 +3798,6 @@
   },
   "AppAssignmentsPage": {
     "title": "My Assignments",
-    "subtitle": "Complete your assigned assignments",
     "empty": "No assignments",
     "empty_desc": "You have no pending assignments from your teachers",
     "pending": "Pending ({count})",

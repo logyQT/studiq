@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import {
   TeacherAssignmentList,
   type TeacherAssignment,
 } from '@/components/assignments/teacher-assignment-list';
+import en from '@/i18n/messages/en.json';
 import pl from '@/i18n/messages/pl.json';
 
 vi.mock('next/link', async () => {
@@ -89,7 +90,6 @@ describe('shared assignment list layout', () => {
     const markup = withIntl(
       createElement(AssignmentListHeader, {
         title: 'Kartkówki',
-        subtitle: 'Opis strony',
         action: createElement('a', { href: '/edu/assignments/new' }, 'Nowa kartkówka'),
       }),
     );
@@ -98,7 +98,32 @@ describe('shared assignment list layout', () => {
     expect(markup).toContain('<h1');
     expect(markup.indexOf('Kartkówki')).toBeLessThan(markup.indexOf('Nowa kartkówka'));
     expect(markup).toContain('href="/edu/assignments/new"');
-    expect(markup).toContain('Opis strony');
+  });
+
+  it('renders no subtitle under the shared assignment page title', () => {
+    const markup = withIntl(createElement(AssignmentListHeader, { title: 'Kartkówki' }));
+
+    expect(markup).toContain('Kartkówki');
+    expect(markup).not.toContain('text-muted-foreground');
+    expect(markup).not.toContain('<p');
+  });
+
+  it('drops both assignment list subtitle keys and renders the titles in both locales', () => {
+    for (const messages of [en, pl]) {
+      expect(messages.EduAssignmentsPage).not.toHaveProperty('subtitle');
+      expect(messages.AppAssignmentsPage).not.toHaveProperty('subtitle');
+    }
+
+    for (const [locale, messages] of Object.entries({ en, pl })) {
+      for (const namespace of ['EduAssignmentsPage', 'AppAssignmentsPage'] as const) {
+        const t = createTranslator({ locale, messages, namespace });
+        const title = t('title');
+
+        expect(title, `${locale}:${namespace}.title`).not.toBe('title');
+        expect(title, `${locale}:${namespace}.title`).not.toContain(namespace);
+        expect(title.length, `${locale}:${namespace}.title`).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('grows the search field in the shared toolbar row before the sort control', () => {
@@ -166,6 +191,7 @@ describe('shared assignment list layout', () => {
     expect(teacherPage).toContain('<AssignmentListHeader');
     expect(teacherPage).toContain('action={');
     expect(teacherPage).not.toContain('ListPageHeader');
+    expect(teacherPage).not.toMatch(/\bp-6\b/);
     expect(studentPage).toContain('<AssignmentListHeader');
     expect(teacherList).toContain('<AssignmentListFrame');
     expect(studentList).toContain('<AssignmentListFrame');

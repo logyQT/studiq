@@ -3433,7 +3433,6 @@
   },
   "EduAssignmentsPage": {
     "title": "Kartkówki",
-    "subtitle": "Twórz i zarządzaj kartkówkami uczniów",
     "new_assignment": "Nowa kartkówka",
     "empty": "Brak kartkówek",
     "empty_desc": "Utwórz swoją pierwszą kartkówkę, aby rozpocząć",
@@ -3799,7 +3798,6 @@
   },
   "AppAssignmentsPage": {
     "title": "Moje kartkówki",
-    "subtitle": "Wykonaj przypisane kartkówki",
     "empty": "Brak kartkówek",
     "empty_desc": "Nie masz oczekujących kartkówek od nauczycieli",
     "pending": "Oczekujące ({count})",

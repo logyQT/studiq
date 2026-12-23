@@ -11,18 +11,12 @@ import type { ListEmptyView } from '@/lib/list-empty-view';
 
 interface AssignmentListHeaderProps {
   title: string;
-  subtitle: string;
   action?: ReactNode;
 }
 
-/** The shared assignment page title row: title and subtitle left, primary action right. */
-export function AssignmentListHeader({ title, subtitle, action }: AssignmentListHeaderProps) {
-  return (
-    <div className="space-y-1">
-      <CollectionPageHeader title={title} trailing={action} />
-      <p className="text-sm text-muted-foreground">{subtitle}</p>
-    </div>
-  );
+/** The shared assignment page title row: title left, primary action right. */
+export function AssignmentListHeader({ title, action }: AssignmentListHeaderProps) {
+  return <CollectionPageHeader title={title} trailing={action} />;
 }
 
 /** Search and sort state for one assignment list, kept on the client. */
