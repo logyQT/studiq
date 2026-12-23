@@ -394,6 +394,17 @@ describe('an explicit choice cancels the attempt in flight (#1852)', () => {
 });
 
 describe('the record drives the render', () => {
+  it('ignores a reset for another user, and reports nothing for an idle record', () => {
+    claimAutoSelect(USER);
+    resetAutoSelect('user-2');
+    expect(readAutoSelectStatus(USER)).toBe('in-flight');
+
+    resetAutoSelect(USER);
+    onChange.mockClear();
+    resetAutoSelect(USER);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('reports every transition to its owner', () => {
     claimAutoSelect(USER);
     settleAutoSelect(USER);
