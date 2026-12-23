@@ -14,7 +14,9 @@ const threeCards = () => Promise.resolve(3);
 const deck = (over: object) => ({
   id: 'new',
   name: 'Verbs',
+  description: null,
   created_by: 'me',
+  created_at: '2026-01-01T12:00:00Z',
   flashcard_count: 0,
   ...over,
 });
@@ -32,10 +34,22 @@ describe('isUnconfirmedWrite', () => {
 });
 
 describe('findCreatedDeck', () => {
-  const attempt = { name: ' Verbs ', knownIds: new Set(['old']) };
+  const attempt = {
+    name: ' Verbs ',
+    description: '',
+    visibility: 'personal' as const,
+    knownIds: new Set(['old']),
+    startedAt: Date.parse('2026-01-01T12:00:00Z'),
+  };
 
   it('finds the new empty deck of the caller with that name', () => {
     expect(findCreatedDeck([deck({})], attempt, 'me')?.id).toBe('new');
+  });
+
+  it('ignores spaces around the stored name and a slow server clock', () => {
+    const stored = deck({ name: 'Verbs ', created_at: '2026-01-01T11:57:00Z' });
+
+    expect(findCreatedDeck([stored], attempt, 'me')?.id).toBe('new');
   });
 
   it.each([
@@ -43,6 +57,9 @@ describe('findCreatedDeck', () => {
     ['belongs to another user', { created_by: 'other' }],
     ['holds cards, as the source deck does', { flashcard_count: 1 }],
     ['has another name', { name: 'Nouns' }],
+    ['has another description', { description: 'Irregular' }],
+    ['has another visibility', { visibility: 'group' }],
+    ['is older than the create', { created_at: '2026-01-01T11:00:00Z' }],
   ])('skips a deck that %s', (_case, over) => {
     expect(findCreatedDeck([deck(over)], attempt, 'me')).toBeUndefined();
   });
@@ -82,6 +99,34 @@ describe('copyOnce', () => {
     cards = 2;
 
     await expect(copyOnce(unconfirmed, request, count, vi.fn())).resolves.toBeNull();
+  });
+
+  it.each([
+    ['another target deck', { targetDeckId: 'd-2', ids: ['a', 'b'] }],
+    ['another selection', { targetDeckId: 'd-1', ids: ['c', 'd'] }],
+  ])('sends a copy to %s after a lost one', async (_case, other) => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+    let cards = 3;
+    const count = () => Promise.resolve(cards);
+    await expect(copyOnce(unconfirmed, request, count, lost)).rejects.toThrow('NETWORK_ERROR');
+    cards = 5;
+
+    await expect(copyOnce(unconfirmed, other, count, () => Promise.resolve('ok'))).resolves.toEqual(
+      { result: 'ok' },
+    );
+  });
+
+  it('sends again when the target grew by fewer cards than were copied', async () => {
+    const unconfirmed: UnconfirmedCopies = new Map();
+    const three = { targetDeckId: 'd-1', ids: ['a', 'b', 'c'] };
+    let cards = 3;
+    const count = () => Promise.resolve(cards);
+    await expect(copyOnce(unconfirmed, three, count, lost)).rejects.toThrow('NETWORK_ERROR');
+    cards = 5;
+
+    await expect(copyOnce(unconfirmed, three, count, () => Promise.resolve('ok'))).resolves.toEqual(
+      { result: 'ok' },
+    );
   });
 
   it('remembers nothing after a refusal, so a later copy is sent', async () => {

@@ -1066,6 +1066,7 @@
     "csv_error": "Błąd",
     "no_results_subject": "talii",
     "deck_already_created": "Ta talia już powstała. Została zaznaczona.",
+    "decks_load_failed": "Nie udało się wczytać talii.",
     "groups_load_failed": "Nie udało się wczytać grup. Nadal możesz utworzyć talię osobistą."
   },
   "EduDeckViewPage": {
@@ -2795,6 +2796,7 @@
     "csv_map_required": "Proszę przypisać kolumny Przód i Tył",
     "no_results_subject": "talii",
     "deck_already_created": "Ta talia już powstała. Została zaznaczona.",
+    "decks_load_failed": "Nie udało się wczytać talii.",
     "groups_load_failed": "Nie udało się wczytać grup. Nadal możesz utworzyć talię osobistą."
   },
   "AiChatPage": {

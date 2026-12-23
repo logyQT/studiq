@@ -11,6 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@studiq/ui';
+import { useTranslations } from 'next-intl';
+import { usePathname } from 'next/navigation';
+import { useDeckOptions } from '@/hooks/use-deck-options';
+import { failureWithReason } from '@/lib/error-messages';
 import { NewDeckInPicker } from '@/components/flashcards/shared/new-deck-in-picker';
 
 interface DeckRadioSelectorProps {
@@ -42,6 +46,13 @@ export function DeckRadioSelector({
   emptyLabel,
   countLabel,
 }: DeckRadioSelectorProps) {
+  const t = useTranslations(
+    usePathname().startsWith('/edu') ? 'EduFlashcardDecksPage' : 'AppFlashcardDecksPage',
+  );
+  const tErr = useTranslations('Errors');
+  // A failed read must not look like an organization without other decks.
+  const { error } = useDeckOptions();
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
@@ -75,10 +86,15 @@ export function DeckRadioSelector({
               {countLabel && <Badge variant="secondary">{countLabel(d.flashcard_count)}</Badge>}
             </button>
           ))}
-          {decks.length === 0 && (
+          {decks.length === 0 && !error && (
             <p className="text-sm text-muted-foreground text-center py-4">{emptyLabel}</p>
           )}
         </div>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {failureWithReason(error, t('decks_load_failed'), tErr)}
+          </p>
+        )}
         <NewDeckInPicker decks={decks} onCreated={(deck) => onSelectionChange(deck.id)} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

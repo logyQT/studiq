@@ -1066,6 +1066,7 @@
     "csv_error": "Error",
     "no_results_subject": "decks",
     "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
     "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "EduDeckViewPage": {
@@ -2795,6 +2796,7 @@
     "csv_map_required": "Please map both Front and Back columns",
     "no_results_subject": "decks",
     "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
     "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "AiChatPage": {

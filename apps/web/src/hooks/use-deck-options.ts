@@ -6,7 +6,7 @@ import { flashcardKeys } from '@/lib/query-keys';
 
 type DeckOptions = { items: Deck[]; nextCursor: string | null; hasMore: boolean };
 
-/** The decks a picker offers, up to 200, under the active org. */
+/** The decks a picker offers, under the active org. The API caps one page at 100. */
 export function useDeckOptions() {
   const { activeOrg, isPending: orgsPending } = useOrgs();
   return useApiQuery<DeckOptions>({
@@ -14,6 +14,14 @@ export function useDeckOptions() {
     url: '/api/v1/flashcards/decks?limit=200',
     enabled: !orgsPending,
   });
+}
+
+/** The list with the new deck in it. A list that was never read starts with that deck. */
+export function withDeckOption(list: DeckOptions | undefined, deck: Deck): DeckOptions {
+  const known = list ?? { items: [], nextCursor: null, hasMore: false };
+  if (known.items.some((item) => item.id === deck.id)) return known;
+  // The create response carries no card count.
+  return { ...known, items: [...known.items, { ...deck, flashcard_count: 0 }] };
 }
 
 /**
@@ -25,10 +33,7 @@ export function useAddDeckOption() {
   const queryClient = useQueryClient();
   return (deck: Deck) => {
     queryClient.setQueryData<DeckOptions>(flashcardKeys.decks.options(activeOrg?.id), (list) =>
-      list && !list.items.some((item) => item.id === deck.id)
-        ? // The create response carries no card count.
-          { ...list, items: [...list.items, { ...deck, flashcard_count: 0 }] }
-        : list,
+      withDeckOption(list, deck),
     );
   };
 }

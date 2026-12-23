@@ -116,6 +116,7 @@ export interface Deck {
   flashcard_count: number;
   created_by: string;
   organization_id: string;
+  created_at?: string;
   updated_at?: string;
   suspended?: boolean;
   visibility?: 'personal' | 'group';

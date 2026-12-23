@@ -13,12 +13,18 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiMutation } from '@/hooks/use-api';
 import { useAddDeckOption } from '@/hooks/use-deck-options';
 import { useGroupOptions } from '@/hooks/use-group-options';
+import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiGet, apiPost } from '@/lib/api';
 import { failureWithReason } from '@/lib/error-messages';
 import { flashcardKeys, groupKeys } from '@/lib/query-keys';
 import type { ContentFormValues } from '@/lib/share-fields';
-import { findCreatedDeck, isUnconfirmedWrite, type UnconfirmedDeck } from '@/lib/unconfirmed-write';
+import {
+  findCreatedDeck,
+  isUnconfirmedWrite,
+  type UnconfirmedDeck,
+  unconfirmedDecksOf,
+} from '@/lib/unconfirmed-write';
 
 /** The "New deck" action of the move and copy picker (#1991). */
 export function NewDeckInPicker({
@@ -33,14 +39,15 @@ export function NewDeckInPicker({
   );
   const tErr = useTranslations('Errors');
   const permission = usePermission();
-  const { groupsData, listError } = useGroupOptions();
+  const { groupsData, listError, isError: ownGroupsError } = useGroupOptions();
   const { user } = useAuth();
+  const { activeOrg } = useOrgs();
   const queryClient = useQueryClient();
   const addDeckOption = useAddDeckOption();
-  const unconfirmed = useRef<UnconfirmedDeck>(undefined);
   const [open, setOpen] = useState(false);
   const [bodyKey, setBodyKey] = useState(0);
   const [error, setError] = useState<string>();
+  const [checking, setChecking] = useState(false);
   // State lags a double click by one render; the ref does not.
   const sending = useRef(false);
   const create = useApiMutation({
@@ -58,27 +65,46 @@ export function NewDeckInPicker({
     }
     sending.current = true;
     setError(undefined);
+    const unconfirmed = unconfirmedDecksOf(queryClient);
+    const key = JSON.stringify([
+      activeOrg?.id,
+      data.name.trim(),
+      data.description?.trim() ?? '',
+      data.visibility,
+      data.groupIds?.toSorted(),
+    ]);
     try {
-      // The last create may have landed without an answer. Read before a second one.
-      if (unconfirmed.current && user) {
+      // The last create of this deck may have landed without an answer. Read before a second one.
+      const earlier = unconfirmed.get(key);
+      if (earlier && user) {
+        setChecking(true);
         const list = await apiGet<{ items: Deck[] }>('/api/v1/flashcards/decks?limit=200');
-        const landed = findCreatedDeck(list.items, unconfirmed.current, user.id);
+        const landed = findCreatedDeck(list.items, earlier, user.id);
         if (landed) {
+          unconfirmed.delete(key);
           finish(landed, t('deck_already_created'));
           return;
         }
-        unconfirmed.current = undefined;
+        unconfirmed.delete(key);
       }
-      await post(data);
+      await post(data, key);
     } catch (failure) {
       setError(failureWithReason(failure, t('save_failed'), tErr));
     } finally {
       sending.current = false;
+      setChecking(false);
     }
   }
 
-  async function post(data: ContentFormValues) {
-    const attempt = { name: data.name, knownIds: new Set(decks.map((deck) => deck.id)) };
+  async function post(data: ContentFormValues, key: string) {
+    const unconfirmed = unconfirmedDecksOf(queryClient);
+    const attempt: UnconfirmedDeck = {
+      name: data.name,
+      description: data.description ?? '',
+      visibility: data.visibility ?? 'personal',
+      knownIds: new Set(decks.map((deck) => deck.id)),
+      startedAt: Date.now(),
+    };
     try {
       const deck = await create.mutateAsync({
         ...data,
@@ -86,13 +112,13 @@ export function NewDeckInPicker({
       });
       // A 2xx without an id confirms nothing, so nothing is selected.
       if (!(deck as Partial<Deck> | undefined)?.id) {
-        unconfirmed.current = attempt;
+        unconfirmed.set(key, attempt);
         setError(t('save_failed'));
         return;
       }
       finish(deck, t('deck_created'));
     } catch (failure) {
-      if (isUnconfirmedWrite(failure)) unconfirmed.current = attempt;
+      if (isUnconfirmedWrite(failure)) unconfirmed.set(key, attempt);
       // A refused group may be gone: read the groups again, the form drops what left.
       if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
         void queryClient.invalidateQueries({ queryKey: groupKeys.all });
@@ -102,7 +128,6 @@ export function NewDeckInPicker({
   }
 
   function finish(deck: Deck, message: string) {
-    unconfirmed.current = undefined;
     addDeckOption(deck);
     onCreated(deck);
     setOpen(false);
@@ -129,8 +154,8 @@ export function NewDeckInPicker({
           if (!sending.current) setOpen(next);
         }}
         bodyKey={bodyKey}
-        submitting={create.isPending}
-        error={error ?? (listError ? t('groups_load_failed') : undefined)}
+        submitting={checking || create.isPending}
+        error={error ?? (listError || ownGroupsError ? t('groups_load_failed') : undefined)}
         onlyListedGroups
         onSubmit={(data) => void submit(data)}
         groups={groupsData}

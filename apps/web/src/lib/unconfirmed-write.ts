@@ -12,24 +12,50 @@ export function isUnconfirmedWrite(error: unknown): boolean {
 /** What a deck create with an unknown result would have left behind. */
 export interface UnconfirmedDeck {
   name: string;
+  description: string;
+  visibility: 'personal' | 'group';
   /** The decks that were already there, so none of them counts as the new one. */
   knownIds: ReadonlySet<string>;
+  /** When the create was sent. */
+  startedAt: number;
 }
+
+/** How far the server clock may run behind the browser's. */
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * The deck that the unconfirmed create wrote, or undefined. It is new and empty, which keeps
  * the source deck of a move out even when it has the same name.
  */
 export function findCreatedDeck<
-  T extends Pick<Deck, 'id' | 'name' | 'created_by' | 'flashcard_count'>,
->(decks: T[], { name, knownIds }: UnconfirmedDeck, userId: string): T | undefined {
+  T extends Pick<
+    Deck,
+    'id' | 'name' | 'description' | 'visibility' | 'created_by' | 'created_at' | 'flashcard_count'
+  >,
+>(decks: T[], attempt: UnconfirmedDeck, userId: string): T | undefined {
   return decks.find(
     (deck) =>
-      !knownIds.has(deck.id) &&
+      !attempt.knownIds.has(deck.id) &&
       deck.created_by === userId &&
       deck.flashcard_count === 0 &&
-      deck.name.trim() === name.trim(),
+      deck.name.trim() === attempt.name.trim() &&
+      (deck.description ?? '').trim() === attempt.description.trim() &&
+      (deck.visibility ?? attempt.visibility) === attempt.visibility &&
+      Date.parse(deck.created_at ?? '') >= attempt.startedAt - CLOCK_SKEW_MS,
   );
+}
+
+const unconfirmedDecks = new WeakMap<object, Map<string, UnconfirmedDeck>>();
+
+/**
+ * The creates with an unknown result, by what was sent. They belong to the query cache of the
+ * app and not to the picker, so closing the picker does not forget them. A create that sends
+ * something else does not match, and is sent.
+ */
+export function unconfirmedDecksOf(owner: object): Map<string, UnconfirmedDeck> {
+  const known = unconfirmedDecks.get(owner) ?? new Map<string, UnconfirmedDeck>();
+  unconfirmedDecks.set(owner, known);
+  return known;
 }
 
 /** The card count of the target deck before each copy whose result is unknown. */
