@@ -77,8 +77,10 @@ describe('unconfirmedDecksOf', () => {
   it('keeps one memory for one owner, apart from any other', () => {
     const owner = {};
 
-    expect(unconfirmedDecksOf(owner)).toBe(unconfirmedDecksOf(owner));
-    expect(unconfirmedDecksOf(owner)).not.toBe(unconfirmedDecksOf({}));
+    const first = unconfirmedDecksOf(owner);
+
+    expect(unconfirmedDecksOf(owner)).toBe(first);
+    expect(unconfirmedDecksOf({})).not.toBe(first);
   });
 });
 
