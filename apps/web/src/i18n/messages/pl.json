@@ -1682,6 +1682,7 @@
     "action_report_manage": "Zgłoszenia",
     "action_audit_read": "Dziennik audytu",
     "action_admin": "Właściciel organizacji",
+    "profile_new_since_visit": "Nowe w planie od Twojej ostatniej wizyty, których ta rola nie ma:",
     "profile_title": "Profil uprawnień",
     "profile_hint": "Zestaw funkcji planu, które otrzymują członkowie tej roli.",
     "profile_all": "Wszystkie",

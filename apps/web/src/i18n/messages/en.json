@@ -1682,6 +1682,7 @@
     "action_report_manage": "Reports",
     "action_audit_read": "Audit log",
     "action_admin": "Ownership",
+    "profile_new_since_visit": "New in your plan since your last visit, not given to this role:",
     "profile_title": "Entitlement profile",
     "profile_hint": "The set of plan surfaces members with this role receive.",
     "profile_all": "Everything",
