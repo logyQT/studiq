@@ -32,7 +32,7 @@ export function takeSeenKeys(
   ceiling: readonly string[],
 ): string[] | null {
   try {
-    const stored: unknown = JSON.parse(storage.getItem(key) ?? 'null');
+    const stored: unknown = JSON.parse(String(storage.getItem(key)));
     storage.setItem(key, JSON.stringify(ceiling));
     return Array.isArray(stored) ? stored.filter((item) => typeof item === 'string') : null;
   } catch {
