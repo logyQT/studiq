@@ -59,12 +59,12 @@ export function armLeaveGuard(
 
   activeHold = hold;
   window.addEventListener('beforeunload', onBeforeUnload);
-  document.addEventListener('click', onClick, true);
+  document.addEventListener('click', onClick, { capture: true });
   history?.addEventListener('navigate', onNavigate);
   return () => {
     if (activeHold === hold) activeHold = null;
     window.removeEventListener('beforeunload', onBeforeUnload);
-    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('click', onClick, { capture: true });
     history?.removeEventListener('navigate', onNavigate);
   };
 }
