@@ -7,6 +7,7 @@ import {
   CardActionMenu,
   type CardActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
+import { CardFooter } from '@/components/shared/card-footer';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
 import {
@@ -91,6 +92,7 @@ export function TopicCard({
       {/* Mobile: Compact row */}
       <CardRow
         {...cardChrome}
+        count={t('flashcards_count', { count: topic.flashcard_count })}
         extras={sharedAvatars}
         menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
       />
@@ -102,21 +104,24 @@ export function TopicCard({
       >
         <div className="flex-1" />
 
-        <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-          <div className="min-w-0">{sharedAvatars}</div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto shrink-0 gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
-            onClick={(event) => {
-              event.stopPropagation();
-              onView();
-            }}
-          >
-            {t('view_flashcards')}
-            <Eye className="h-4 w-4" />
-          </Button>
-        </div>
+        <CardFooter
+          count={t('flashcards_count', { count: topic.flashcard_count })}
+          meta={sharedAvatars}
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto shrink-0 gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
+              onClick={(event) => {
+                event.stopPropagation();
+                onView();
+              }}
+            >
+              {t('view_flashcards')}
+              <Eye className="h-4 w-4" />
+            </Button>
+          }
+        />
       </CardPanel>
     </Card>
   );

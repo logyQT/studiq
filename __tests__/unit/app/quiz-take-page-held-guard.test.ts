@@ -2,7 +2,7 @@ import { createElement, type EffectCallback } from 'react';
 import type * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import QuizTakingPage from '@/app/(frontend)/app/study/session/quiz/[attemptId]/page';
+import QuizTakingClient from '@/app/(frontend)/app/study/session/quiz/[attemptId]/quiz-taking-client';
 
 /**
  * #1595 — a running practice attempt can hold every item it was served. The take page used to
@@ -10,7 +10,7 @@ import QuizTakingPage from '@/app/(frontend)/app/study/session/quiz/[attemptId]/
  * needs: the assessment holds the items and they come back. The guard is `!currentQuestion &&
  * !attempt.heldCount`; without a test, dropping the held half leaves the suite green.
  *
- * The suite has no DOM, so the loaded state is handed to `useState` in call order (the page's own
+ * The suite has no DOM, so the client state is handed to `useState` in call order (the page's own
  * hooks run before any child renders) and effects stay unrun: this pins the render branch only.
  */
 const mount = vi.hoisted(() => ({
@@ -67,12 +67,18 @@ function attempt(heldCount?: number): Record<string, unknown> {
   };
 }
 
-/** Render the page as already loaded, with the given attempt in its first `useState`. */
+/** Render the client from its server attempt, with the given attempt as its prop. */
 function renderPage(loaded: Record<string, unknown>): string {
   mount.cursor = 0;
   mount.effects.length = 0;
-  mount.states = [loaded, false, 0, {}, false];
-  return renderToStaticMarkup(createElement(QuizTakingPage));
+  mount.states = [0, {}, false, false, {}, new Set<number>()];
+  return renderToStaticMarkup(
+    createElement(QuizTakingClient, {
+      attemptId: 'a-1',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fixture builds the same detail shape the loader passes
+      initialAttempt: loaded as never,
+    }),
+  );
 }
 
 /** An attempt that still serves `count` questions, with `heldCount` items withheld. */
