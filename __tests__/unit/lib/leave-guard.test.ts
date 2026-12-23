@@ -8,12 +8,13 @@ import { armLeaveGuard, guardedLeave, type Proceed } from '@/lib/leave-guard';
 
 class FakeElement {
   target = '';
+  download = false;
   constructor(readonly href: string) {}
   closest() {
     return this;
   }
   hasAttribute() {
-    return false;
+    return this.download;
   }
 }
 
@@ -50,16 +51,18 @@ function unload(): Event {
   return event;
 }
 
-function click(href: string): Event {
-  const event = Object.assign(new Event('click', { cancelable: true }), { button: 0 });
-  Object.defineProperty(event, 'target', { value: new FakeElement(href) });
+function click(href: string, press: object = {}, link: Partial<FakeElement> = {}): Event {
+  const event = Object.assign(new Event('click', { cancelable: true }), { button: 0, ...press });
+  Object.defineProperty(event, 'target', {
+    value: Object.assign(new FakeElement(href), link),
+  });
   documentTarget.dispatchEvent(event);
   return event;
 }
 
-function traverse(key: string): Event {
+function traverse(key: string, navigationType = 'traverse'): Event {
   const event = Object.assign(new Event('navigate', { cancelable: true }), {
-    navigationType: 'traverse',
+    navigationType,
     destination: { key },
   });
   history.dispatchEvent(event);
@@ -82,6 +85,27 @@ describe('armLeaveGuard', () => {
 
   it('lets a link to the same page through', () => {
     expect(click('http://localhost/manage/roles/r-1#top').defaultPrevented).toBe(false);
+  });
+
+  it.each([
+    ['another mouse button', { button: 1 }, {}],
+    ['a modifier that opens a new tab', { metaKey: true }, {}],
+    ['a link that opens a new tab', {}, { target: '_blank' }],
+    ['a download', {}, { download: true }],
+  ])('leaves %s to the browser', (_name, press, link) => {
+    click('http://localhost/manage/roles', press, link);
+
+    expect(held).toEqual([]);
+  });
+
+  it('leaves another origin to the browser prompt', () => {
+    click('http://example.com/manage/roles');
+
+    expect(held).toEqual([]);
+  });
+
+  it('does not hold a push the router has already rendered', () => {
+    expect(traverse('next', 'push').defaultPrevented).toBe(false);
   });
 
   it('holds the Back button and lets the confirmed traversal through', () => {
