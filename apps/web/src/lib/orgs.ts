@@ -83,7 +83,6 @@ export function applySwitchAnswer(
   queryClient.removeQueries({ queryKey: brandingKeys.all });
   queryClient.removeQueries({
     queryKey: entitlementKeys.org(orgId),
-    exact: true,
     type: 'inactive',
   });
   if (orgId) queryClient.setQueryData(brandingKeys.switched(orgId), branding);
