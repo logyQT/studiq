@@ -1,12 +1,12 @@
 'use client';
 
-import { Badge, Card } from '@studiq/ui';
+import { Card } from '@studiq/ui';
 import { useRouter } from 'next/navigation';
 import { useLocale } from 'next-intl';
 import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
 import { QuizActionMenu } from '@/components/quizzes/quiz-action-menu';
-import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardFooter } from '@/components/shared/card-footer';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -84,7 +84,7 @@ export const QuizCard = memo(
           isSelected={false}
           onToggleSelect={() => {}}
           menu={
-            <div className="hover-capable:opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -mr-2">
+            <div className="hover-capable:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 -mr-2">
               {menu()}
             </div>
           }
@@ -97,26 +97,20 @@ export const QuizCard = memo(
             )}
           </div>
 
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Badge
-                variant="secondary"
-                className="bg-secondary/50 text-secondary-foreground hover:bg-secondary/70 border-transparent shadow-none font-medium px-2.5 py-0.5"
-              >
-                {t('questions', { count: questionCount })}
-              </Badge>
+          <CardFooter
+            count={t('questions', { count: questionCount })}
+            meta={
               <span className="truncate text-xs text-muted-foreground">
                 {t('last_updated', { date: formatDateTime(quiz.updated_at, locale) })}
               </span>
-            </div>
-
-            <CardOpenButton
-              canUpdate={canManage}
-              manageLabel={t('common_manage')}
-              readLabel={t('common_view')}
-              onOpen={open}
-            />
-          </div>
+            }
+            open={{
+              canUpdate: canManage,
+              manageLabel: t('common_manage'),
+              readLabel: t('common_view'),
+              onOpen: open,
+            }}
+          />
         </CardPanel>
       </Card>
     );

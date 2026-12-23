@@ -27,6 +27,8 @@ interface ContentListToolbarProps {
   onSortChange: (sortBy: string, sortOrder: string) => void;
   sortOptions: SortOption[];
   actions?: ReactNode;
+  /** Let the search field fill the toolbar before the filters and trailing control. */
+  growSearch?: boolean;
   t: ReturnType<typeof useTranslations>;
 }
 
@@ -50,6 +52,7 @@ export function ContentListToolbar({
   onSortChange,
   sortOptions,
   actions,
+  growSearch = false,
   t,
 }: ContentListToolbarProps) {
   return (
@@ -60,6 +63,7 @@ export function ContentListToolbar({
         placeholder: searchPlaceholder ?? t('search_placeholder'),
       }}
       actions={actions}
+      growSearch={growSearch}
     >
       <ScopeGroupFilter
         owner={owner}

@@ -48,8 +48,8 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  * 4. The search „Szukaj banków...” narrows on the bank name, and a miss shows
  *    „Nie znaleziono banków dla „<query>”” with a „Wyczyść filtry” action that
  *    restores the unfiltered list.
- * 5. Sorting works: „Nazwa A-Z” orders the cards Geografia → Historia → Moje, and
- *    „Nazwa Z-A” reverses that.
+ * 5. Sorting works: „Nazwa (A-Z)” orders the cards Geografia → Historia → Moje, and
+ *    „Nazwa (Z-A)” reverses that.
  * 6. The group filter lists the student's group; selecting it (or pressing
  *    „Moje grupy”) keeps only the banks shared with that group and drops the
  *    student's personal bank.
@@ -67,9 +67,9 @@ const COPY = {
   groups: 'Grupy',
   /** The retired scope value that must not come back as an option (#595). */
   search: 'Szukaj banków...',
-  sortNewest: 'Najnowsze',
-  sortNameAsc: 'Nazwa A-Z',
-  sortNameDesc: 'Nazwa Z-A',
+  sortNewest: 'Od najnowszych',
+  sortNameAsc: 'Nazwa (A-Z)',
+  sortNameDesc: 'Nazwa (Z-A)',
   viewBank: 'Podgląd banku',
   manageBank: 'Zarządzaj',
   noResultsForFilters: 'Nie znaleziono banków dla wybranych filtrów',
@@ -373,7 +373,7 @@ test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
     // ── Step 2d: sorting ────────────────────────────────────────────────────
     await page.locator('[data-slot="select-trigger"]').filter({ hasText: COPY.sortNewest }).click();
     await page.getByRole('option', { name: COPY.sortNameAsc, exact: true }).click();
-    await expect(bankTitles(page), '„Nazwa A-Z” orders the cards by name').toHaveText([
+    await expect(bankTitles(page), '„Nazwa (A-Z)” orders the cards by name').toHaveText([
       'Geografia i Nauka',
       'Historia',
       OWN_BANK.name,
@@ -384,7 +384,7 @@ test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
       .filter({ hasText: COPY.sortNameAsc })
       .click();
     await page.getByRole('option', { name: COPY.sortNameDesc, exact: true }).click();
-    await expect(bankTitles(page), '„Nazwa Z-A” reverses the order').toHaveText([
+    await expect(bankTitles(page), '„Nazwa (Z-A)” reverses the order').toHaveText([
       OWN_BANK.name,
       'Historia',
       'Geografia i Nauka',
