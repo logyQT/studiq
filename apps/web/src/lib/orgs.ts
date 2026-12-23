@@ -8,7 +8,7 @@ import {
   settleChosenAutoSelect,
   supersedeAutoSelect,
 } from '@/lib/org-auto-select';
-import { brandingKeys } from '@/lib/query-keys';
+import { brandingKeys, entitlementKeys } from '@/lib/query-keys';
 
 export interface OrgMembership {
   id: string;
@@ -70,6 +70,10 @@ export interface SwitchOrgAnswer {
  * Put a switch answer into the cache. The branding goes in first, so no render
  * sees the new organization without it. Only the latest switch is kept: an
  * older snapshot must not paint when its organization is entered another way.
+ *
+ * Entitlements cached from an earlier visit to the target are dropped for the
+ * same reason: they predate this answer and would outrank it until the refetch.
+ * An entry on screen belongs to the organization already active and stays.
  */
 export function applySwitchAnswer(
   queryClient: QueryClient,
@@ -77,6 +81,11 @@ export function applySwitchAnswer(
   branding: BrandingSnapshot | null,
 ): void {
   queryClient.removeQueries({ queryKey: brandingKeys.all });
+  queryClient.removeQueries({
+    queryKey: entitlementKeys.org(orgId),
+    exact: true,
+    type: 'inactive',
+  });
   if (orgId) queryClient.setQueryData(brandingKeys.switched(orgId), branding);
   queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) => withActiveOrg(previous, orgId));
   void queryClient.invalidateQueries({ queryKey: ['orgs'] });

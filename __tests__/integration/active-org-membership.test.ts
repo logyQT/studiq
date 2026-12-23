@@ -281,7 +281,9 @@ describe('active_org_id membership gate (#186)', () => {
         { active_org_id: orgId },
       ),
     );
-    const switchBody = await json<{ data: { scope: string; orgId: string | null } }>(switchRes);
+    const switchBody = await json<{
+      data: { scope: string; orgId: string | null; branding: unknown };
+    }>(switchRes);
     const cookies = switchRes.headers.getSetCookie().join('\n');
 
     expect(switchRes.status).toBe(200);

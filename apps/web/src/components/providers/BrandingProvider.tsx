@@ -56,7 +56,7 @@ function toBranding(snapshot: BrandingSnapshot | null): Branding {
  * branding. Reports the live snapshot to the outer provider so the child tree
  * (ThemeProvider and pages) keeps a stable identity across surface changes.
  */
-function AppBrandingData({
+export function AppBrandingData({
   initial,
   onSnapshot,
   onOrgId,
