@@ -26,7 +26,7 @@ import { useApiQuery } from '@/hooks/use-api';
 import { useManagerRedirect } from '@/hooks/use-manager-redirect';
 import { apiPost, ApiError } from '@/lib/api';
 import { resolveCheckoutOrg, type OrgsStatus } from '@/lib/checkout-org';
-import { type OrgsPayload } from '@/lib/orgs';
+import { useOrgs } from '@/hooks/use-orgs';
 import { getHighlightedFeatures, sortFeaturesByPriority } from '@/lib/pricing-benefits';
 import { getFeatureLabel } from '@/lib/pricing-features';
 import { getLimitLabel, SORTED_LIMIT_KEYS } from '@/lib/pricing-limits';
@@ -146,21 +146,16 @@ export function CheckoutMockForm() {
 
   // The target org comes from the self-scoped membership list (RLS: members
   // only) — never from the URL, which is user-editable and goes stale on a
-  // rename. Shared key with the navbar so coming from the org ladder reuses it.
-  const orgsQuery = useApiQuery<OrgsPayload>({
-    queryKey: ['orgs'],
-    url: '/api/v1/me/orgs',
-    enabled: !!user && isOrgPlan,
-    staleTime: 5 * 60 * 1000,
-  });
+  // rename.
+  const { orgs, hasOrgsData, isError: orgsError, refetch: refetchOrgs } = useOrgs();
 
   // Cached rows win over a failed background refetch: a 5-minute refetch that
   // errors must not turn a working checkout into a blocking error card.
-  const orgsStatus: OrgsStatus = orgsQuery.data ? 'ready' : orgsQuery.isError ? 'error' : 'pending';
+  const orgsStatus: OrgsStatus = hasOrgsData ? 'ready' : orgsError ? 'error' : 'pending';
   const resolution = resolveCheckoutOrg({
     isOrgPlan,
     orgId,
-    orgs: orgsQuery.data?.orgs,
+    orgs: hasOrgsData ? orgs : undefined,
     orgsStatus,
   });
 
@@ -337,7 +332,7 @@ export function CheckoutMockForm() {
       title: ct('orgs_load_error'),
       description: ct('org_unavailable_desc'),
       retry: () => {
-        void orgsQuery.refetch();
+        void refetchOrgs();
       },
     };
   } else if (resolution.status === 'not-member') {

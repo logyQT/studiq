@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ScopeGate } from '@/components/layout/scope-gate';
 import { AuthProvider, useAuth } from '@/components/providers/AuthProvider';
+import { OrgsProvider } from '@/components/providers/OrgsProvider';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { useOrgs } from '@/hooks/use-orgs';
 import { useAccountProfileName } from '@/hooks/use-account-name';
@@ -89,7 +90,11 @@ describe('server-seeded shell state', () => {
       createElement(
         QueryProvider,
         null,
-        createElement(AuthProvider, { initialAuth: AUTH }, createElement(Probe)),
+        createElement(
+          AuthProvider,
+          { initialAuth: AUTH },
+          createElement(OrgsProvider, null, createElement(Probe)),
+        ),
       ),
     );
 
@@ -98,7 +103,11 @@ describe('server-seeded shell state', () => {
 
   it('keeps the loading state when no initial auth is supplied', () => {
     const html = render(
-      createElement(QueryProvider, null, createElement(AuthProvider, {}, createElement(Probe))),
+      createElement(
+        QueryProvider,
+        null,
+        createElement(AuthProvider, {}, createElement(OrgsProvider, null, createElement(Probe))),
+      ),
     );
 
     expect(html).toContain('<output>none|true|none|0|unset|true</output>');
@@ -112,7 +121,11 @@ describe('server-seeded shell state', () => {
         createElement(
           AuthProvider,
           { initialAuth: AUTH },
-          createElement(ScopeGate, null, createElement('p', null, 'page body')),
+          createElement(
+            OrgsProvider,
+            null,
+            createElement(ScopeGate, null, createElement('p', null, 'page body')),
+          ),
         ),
       ),
     );
@@ -126,7 +139,11 @@ describe('server-seeded shell state', () => {
       createElement(
         QueryProvider,
         { initialOrgs: ORGS },
-        createElement(AuthProvider, { initialAuth: AUTH }, createElement(Probe)),
+        createElement(
+          AuthProvider,
+          { initialAuth: AUTH },
+          createElement(OrgsProvider, null, createElement(Probe)),
+        ),
       ),
     );
 
@@ -143,5 +160,17 @@ describe('server-seeded shell state', () => {
     );
 
     expect(html).toContain('<output>Anne Teacher</output>');
+  });
+
+  it('refuses a consumer outside the provider', () => {
+    expect(() =>
+      render(
+        createElement(
+          QueryProvider,
+          null,
+          createElement(AuthProvider, { initialAuth: AUTH }, createElement(Probe)),
+        ),
+      ),
+    ).toThrow('useOrgs must be used within an OrgsProvider');
   });
 });

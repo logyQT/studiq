@@ -1,12 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiPost } from '@/lib/api';
-import {
-  autoSelectSignal,
-  claimAutoSelect,
-  readAutoSelectStatus,
-  syncAutoSelectUser,
-} from '@/lib/org-auto-select';
+import { createAutoSelect } from '@/lib/org-auto-select';
 import { type OrgsPayload, switchScope, withActiveOrg } from '@/lib/orgs';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -15,6 +10,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }));
 
 const USER = 'user-1';
+const autoSelect = createAutoSelect();
+const { autoSelectSignal, claimAutoSelect, readAutoSelectStatus, syncAutoSelectUser } = autoSelect;
 
 const previous: OrgsPayload = {
   activeScope: 'org',
@@ -70,7 +67,7 @@ describe('switchScope', () => {
     vi.mocked(apiPost).mockResolvedValue({ scope: 'org', orgId: 'org-2' });
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
-    const answer = await switchScope(queryClient, USER, { orgId: 'org-2' });
+    const answer = await switchScope(queryClient, autoSelect, USER, { orgId: 'org-2' });
 
     expect(answer).toEqual({ scope: 'org', orgId: 'org-2' });
     expect(apiPost).toHaveBeenCalledWith('/api/v1/me/orgs/switch', { orgId: 'org-2' });
@@ -85,7 +82,9 @@ describe('switchScope', () => {
     const signal = autoSelectSignal(USER);
     vi.mocked(apiPost).mockRejectedValue(new Error('boom'));
 
-    await expect(switchScope(new QueryClient(), USER, { orgId: 'org-2' })).rejects.toThrow('boom');
+    await expect(
+      switchScope(new QueryClient(), autoSelect, USER, { orgId: 'org-2' }),
+    ).rejects.toThrow('boom');
 
     expect(signal?.aborted).toBe(true);
     expect(readAutoSelectStatus(USER)).toBe('idle');
@@ -96,7 +95,7 @@ describe('switchScope', () => {
     claimAutoSelect(USER);
     vi.mocked(apiPost).mockResolvedValue({ scope: 'org', orgId: 'org-2' });
 
-    await switchScope(new QueryClient(), USER, { orgId: 'org-2' });
+    await switchScope(new QueryClient(), autoSelect, USER, { orgId: 'org-2' });
 
     expect(readAutoSelectStatus(USER)).toBe('settled');
   });
@@ -105,7 +104,7 @@ describe('switchScope', () => {
     claimAutoSelect(USER);
     vi.mocked(apiPost).mockResolvedValue({ scope: 'personal', orgId: null });
 
-    await switchScope(new QueryClient(), USER, { scope: 'personal' });
+    await switchScope(new QueryClient(), autoSelect, USER, { scope: 'personal' });
 
     expect(readAutoSelectStatus(USER)).toBe('idle');
   });

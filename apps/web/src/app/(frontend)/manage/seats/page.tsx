@@ -60,13 +60,12 @@ import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { useOrgs } from '@/hooks/use-orgs';
+import { useOrgs, useSwitchScope } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue, formatUsageLimit } from '@/lib/pricing-ladders';
-import { switchScope } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
@@ -145,6 +144,7 @@ function ManageSeatsContent() {
   const searchParams = useSearchParams();
   const { user, isLoading: isAuthLoading } = useAuth();
   const { activeOrg } = useOrgs();
+  const switchScope = useSwitchScope();
   const permission = usePermission();
   // The write gate is `org.seat.manage` (ADR-0015 §4.1). `usePermission()` is a
   // provisional `false` until `/me/permissions` resolves, so a roster-only role
@@ -243,7 +243,7 @@ function ManageSeatsContent() {
           // The success URL can name a non-active org. Switch first so the
           // authenticated reconcile sees the org the seats were bought for.
           if (purchasedOrgId) {
-            await switchScope(queryClient, user?.id ?? null, { orgId: purchasedOrgId });
+            await switchScope({ orgId: purchasedOrgId });
           }
           const reconciled = await apiPost<{
             activated: boolean;
@@ -311,6 +311,7 @@ function ManageSeatsContent() {
     queryClient,
     router,
     t,
+    switchScope,
   ]);
 
   // A hosted Checkout the manager left without paying changes nothing.

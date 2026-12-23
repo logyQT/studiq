@@ -8,6 +8,7 @@ import { AppToaster } from '@/components/providers/AppToaster';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandingProvider } from '@/components/providers/BrandingProvider';
 import { IntlMessagesProvider } from '@/components/providers/IntlMessagesProvider';
+import { OrgsProvider } from '@/components/providers/OrgsProvider';
 import { PagePerformance } from '@/components/providers/PagePerformance';
 import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
@@ -198,15 +199,17 @@ export default async function RootLayout({
             initialProfile={bootstrap?.profile ?? null}
           >
             <AuthProvider initialAuth={bootstrap?.auth ?? null}>
-              <BrandingProvider initial={surface === 'app' ? branding : null}>
-                <ThemeProvider>
-                  <LocaleAnnouncerProvider>
-                    <LastRouteRecorder />
-                    <ToastProvider>{children}</ToastProvider>
-                    <AppToaster />
-                  </LocaleAnnouncerProvider>
-                </ThemeProvider>
-              </BrandingProvider>
+              <OrgsProvider>
+                <BrandingProvider initial={surface === 'app' ? branding : null}>
+                  <ThemeProvider>
+                    <LocaleAnnouncerProvider>
+                      <LastRouteRecorder />
+                      <ToastProvider>{children}</ToastProvider>
+                      <AppToaster />
+                    </LocaleAnnouncerProvider>
+                  </ThemeProvider>
+                </BrandingProvider>
+              </OrgsProvider>
             </AuthProvider>
           </QueryProvider>
         </IntlMessagesProvider>
