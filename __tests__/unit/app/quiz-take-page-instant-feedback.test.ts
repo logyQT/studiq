@@ -2,7 +2,7 @@ import { createElement, type EffectCallback } from 'react';
 import type * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import QuizTakingPage from '@/app/(frontend)/app/study/session/quiz/[attemptId]/page';
+import QuizTakingClient from '@/app/(frontend)/app/study/session/quiz/[attemptId]/quiz-taking-client';
 
 const mount = vi.hoisted(() => ({
   states: [] as unknown[],
@@ -57,7 +57,7 @@ const loadedAttempt = {
   answers: {},
 };
 
-/** State order: attempt, loading, currentQ, answers, submitting, checking, feedback, leftBehind. */
+/** State order: currentQ, answers, submitting, checking, feedback, leftBehind. */
 function renderPage(
   feedback: Record<string, unknown> = {},
   overrides: {
@@ -69,8 +69,6 @@ function renderPage(
   mount.cursor = 0;
   mount.effects.length = 0;
   mount.states = [
-    overrides.attempt ?? loadedAttempt,
-    false,
     overrides.currentQ ?? 0,
     overrides.answers ?? { 'q-spell': 'hous' },
     false,
@@ -78,7 +76,13 @@ function renderPage(
     feedback,
     new Set<number>(),
   ];
-  return renderToStaticMarkup(createElement(QuizTakingPage));
+  return renderToStaticMarkup(
+    createElement(QuizTakingClient, {
+      attemptId: 'a-1',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fixture builds the same detail shape the loader passes
+      initialAttempt: (overrides.attempt ?? loadedAttempt) as never,
+    }),
+  );
 }
 
 describe('quiz take page with instant feedback', () => {

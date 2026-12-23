@@ -10,7 +10,7 @@ import {
   CardActionMenu,
   type CardActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
-import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardFooter } from '@/components/shared/card-footer';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
 import {
@@ -104,6 +104,7 @@ export const DeckCard = memo(
         <CardRow
           id={deck.id}
           title={deck.name}
+          count={t('flashcards_count', { count: deck.flashcard_count })}
           glyph="deck"
           extras={
             <>
@@ -155,15 +156,16 @@ export const DeckCard = memo(
             )}
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-            <div className="min-w-0">{sharedAvatars}</div>
-            <CardOpenButton
-              canUpdate={canUpdate}
-              manageLabel={t('common_manage')}
-              readLabel={t('common_view')}
-              onOpen={() => router.push(`${basePath}/${deck.id}`)}
-            />
-          </div>
+          <CardFooter
+            count={t('flashcards_count', { count: deck.flashcard_count })}
+            meta={sharedAvatars}
+            open={{
+              canUpdate,
+              manageLabel: t('common_manage'),
+              readLabel: t('common_view'),
+              onOpen: () => router.push(`${basePath}/${deck.id}`),
+            }}
+          />
         </CardPanel>
       </Card>
     );

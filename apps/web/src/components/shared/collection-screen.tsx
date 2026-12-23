@@ -12,6 +12,7 @@ import {
 } from '@/components/shared/action-menu/mobile-action-menu';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { CollectionPageHeader } from '@/components/shared/collection-page-header';
+import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { ContentListToolbar } from '@/components/shared/content-list-toolbar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
@@ -511,9 +512,9 @@ interface CollectionScreenProps<T extends { id: string }> {
   screen: CollectionScreenState<T>;
   /** Page title shown above the toolbar. */
   title?: string;
-  /** Action menu rendered inline with the page title. */
-  titleAction?: ReactNode;
-  /** Toolbar buttons, e.g. create and import. */
+  /** Enables Import in the collection title menu. */
+  onImport?: () => void;
+  /** Primary actions at the end of the title row, e.g. the create button. */
   actions?: ReactNode;
   /** List-specific row inside the filter list, e.g. the deck "show suspended" toggle. */
   filterExtra?: { label: string; checked: boolean; onToggle: () => void; onClear: () => void };
@@ -556,7 +557,7 @@ export function CollectionScreen<T extends { id: string }>({
   t,
   screen,
   title,
-  titleAction,
+  onImport,
   actions,
   filterExtra,
   searchPlaceholder,
@@ -605,7 +606,15 @@ export function CollectionScreen<T extends { id: string }>({
 
   return (
     <div className="space-y-6">
-      {title && <CollectionPageHeader title={title} action={titleAction} />}
+      {title && (
+        <CollectionPageHeader
+          title={title}
+          action={
+            <CollectionTitleMenu title={title} t={t} onImport={onImport} className="sm:hidden" />
+          }
+          trailing={actions && <div className="hidden items-center gap-2 sm:flex">{actions}</div>}
+        />
+      )}
 
       <ContentListToolbar
         searchInput={screen.searchInput}
@@ -622,7 +631,12 @@ export function CollectionScreen<T extends { id: string }>({
         sortOrder={screen.sortOrder}
         onSortChange={screen.setSort}
         sortOptions={sortOptions ?? contentSortOptions(t)}
-        actions={actions}
+        actions={
+          title ? (
+            <CollectionTitleMenu title={title} t={t} onImport={onImport} placement="toolbar" />
+          ) : undefined
+        }
+        growSearch
         t={t}
       />
 

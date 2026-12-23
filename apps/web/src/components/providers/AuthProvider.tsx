@@ -23,15 +23,34 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  const [claimedAccountType, setClaimedAccountType] = useState<AccountType | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+export const AuthProvider = ({
+  children,
+  initialAuth,
+}: {
+  children: React.ReactNode;
+  /**
+   * Verified session resolved on the server for the app surface. When present
+   * the provider starts settled and skips the mount `/auth/me` read; when
+   * absent (public routes, failed bootstrap) the existing client flow runs.
+   */
+  initialAuth?: {
+    user: User;
+    session: Session;
+    claimedAccountType: AccountType | null;
+  } | null;
+}) => {
+  const initial = initialAuth ?? null;
+  const [user, setUser] = useState<User | null>(initial?.user ?? null);
+  const [session, setSession] = useState<Session | null>(initial?.session ?? null);
+  const [claimedAccountType, setClaimedAccountType] = useState<AccountType | null>(
+    initial?.claimedAccountType ?? null,
+  );
+  const [isLoading, setIsLoading] = useState(initial === null);
   const queryClient = useQueryClient();
   // `undefined` = not resolved yet, so the first `/auth/me` on a normal page
   // load is not mistaken for an identity change.
-  const userIdRef = useRef<string | null | undefined>(undefined);
+  const userIdRef = useRef<string | null | undefined>(initial?.user.id);
+  const skipMountRefresh = useRef(initial !== null);
 
   const refresh = useCallback(async () => {
     try {
@@ -74,6 +93,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [queryClient]);
 
   useEffect(() => {
+    if (skipMountRefresh.current) {
+      skipMountRefresh.current = false;
+      return;
+    }
     void refresh();
   }, [refresh]);
 
