@@ -37,6 +37,13 @@ describe('takeSeenKeys', () => {
     expect(takeSeenKeys(storage, 'k', ceiling)).toEqual(ceiling);
   });
 
+  it('drops entries that are not keys', () => {
+    const storage = memory();
+    storage.setItem('k', '["quiz",1,null]');
+
+    expect(takeSeenKeys(storage, 'k', ceiling)).toEqual(['quiz']);
+  });
+
   it('reads a damaged or blocked marker as a first visit', () => {
     const storage = memory();
     storage.setItem('k', '{');
