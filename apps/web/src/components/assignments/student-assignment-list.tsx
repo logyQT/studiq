@@ -16,9 +16,15 @@ import {
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import {
   DEFAULT_STUDENT_ASSIGNMENT_SORT,
+  DEFAULT_STUDENT_ASSIGNMENT_STATUS,
   filterStudentAssignments,
+  filterStudentAssignmentsByStatus,
   sortStudentAssignments,
+  STUDENT_ASSIGNMENT_SECTION_ORDER,
   studentAssignmentSortOptions,
+  studentAssignmentStatusOptions,
+  type StudentAssignmentSection,
+  type StudentAssignmentStatus,
 } from '@/lib/student-assignment-list';
 
 export interface StudentAssignment extends StudentAssignmentAttemptState {
@@ -173,12 +179,14 @@ interface StudentAssignmentListProps {
   assignments: StudentAssignment[];
   search: string;
   sort: string;
+  status: StudentAssignmentStatus;
   onSearchChange: (value: string) => void;
   onSortChange: (sortBy: string, sortOrder: string) => void;
+  onStatusChange: (value: string) => void;
 }
 
 /**
- * The student assignment list: search and sort above the status sections.
+ * The student assignment list: search, status and sort above the status sections.
  * Filtering and sorting stay on the client, because the endpoint returns every
  * row for the caller and takes no query parameters.
  */
@@ -186,69 +194,107 @@ export function StudentAssignmentList({
   assignments,
   search,
   sort,
+  status,
   onSearchChange,
   onSortChange,
+  onStatusChange,
 }: StudentAssignmentListProps) {
   const t = useTranslations('AppAssignmentsPage');
+  const tCommon = useTranslations('Common');
+  const now = new Date();
 
-  const visible = filterStudentAssignments(assignments, search);
+  const searched = filterStudentAssignments(assignments, search);
+  const filtered = filterStudentAssignmentsByStatus(searched, status, now);
   const { scheduled, pending, inProgress, closed, completed } = groupStudentAssignments(
-    visible,
-    new Date(),
+    filtered,
+    now,
   );
-  const emptyView = resolveListEmptyView({ visibleCount: visible.length, query: search });
+  const activeFilters = status === 'all' ? 0 : 1;
+  const emptyView = resolveListEmptyView({
+    visibleCount: filtered.length,
+    query: search,
+    activeFilters,
+  });
   const ordered = <T extends StudentAssignment>(rows: readonly T[]) =>
     sortStudentAssignments(rows, sort || DEFAULT_STUDENT_ASSIGNMENT_SORT);
+  const sectionRows: Record<StudentAssignmentSection, StudentAssignment[]> = {
+    inProgress,
+    pending,
+    scheduled,
+    closed,
+    completed,
+  };
 
   return (
     <AssignmentListFrame
       t={t}
       search={search}
       onSearchChange={onSearchChange}
+      status={status}
+      onStatusChange={onStatusChange}
+      statusOptions={studentAssignmentStatusOptions(t, tCommon)}
+      statusLabel={t('filter_status_label')}
+      onClearFilters={() => {
+        onSearchChange('');
+        onStatusChange(DEFAULT_STUDENT_ASSIGNMENT_STATUS);
+      }}
       sort={sort || DEFAULT_STUDENT_ASSIGNMENT_SORT}
       onSortChange={onSortChange}
       sortOptions={studentAssignmentSortOptions(t)}
       emptyView={emptyView}
     >
-      {scheduled.length > 0 && (
-        <Section heading={t('scheduled', { count: scheduled.length })}>
-          {ordered(scheduled).map((a) => (
-            <ScheduledCard key={a.id} assignment={a} />
-          ))}
-        </Section>
-      )}
+      {STUDENT_ASSIGNMENT_SECTION_ORDER.map((section) => {
+        const rows = sectionRows[section];
+        if (rows.length === 0) return null;
 
-      {pending.length > 0 && (
-        <Section heading={t('pending', { count: pending.length })}>
-          {ordered(pending).map((a) => (
-            <PendingAssignmentCard key={a.id} assignment={a} />
-          ))}
-        </Section>
-      )}
+        if (section === 'inProgress') {
+          return (
+            <Section key={section} heading={t('in_progress')}>
+              {ordered(rows).map((a) => (
+                <PendingAssignmentCard key={a.id} assignment={a} />
+              ))}
+            </Section>
+          );
+        }
 
-      {inProgress.length > 0 && (
-        <Section heading={t('in_progress')}>
-          {ordered(inProgress).map((a) => (
-            <PendingAssignmentCard key={a.id} assignment={a} />
-          ))}
-        </Section>
-      )}
+        if (section === 'pending') {
+          return (
+            <Section key={section} heading={t('pending', { count: rows.length })}>
+              {ordered(rows).map((a) => (
+                <PendingAssignmentCard key={a.id} assignment={a} />
+              ))}
+            </Section>
+          );
+        }
 
-      {closed.length > 0 && (
-        <Section heading={t('closed', { count: closed.length })}>
-          {ordered(closed).map((a) => (
-            <ClosedCard key={a.id} assignment={a} />
-          ))}
-        </Section>
-      )}
+        if (section === 'scheduled') {
+          return (
+            <Section key={section} heading={t('scheduled', { count: rows.length })}>
+              {ordered(rows).map((a) => (
+                <ScheduledCard key={a.id} assignment={a} />
+              ))}
+            </Section>
+          );
+        }
 
-      {completed.length > 0 && (
-        <Section heading={t('completed', { count: completed.length })}>
-          {ordered(completed).map((a) => (
-            <CompletedCard key={a.id} assignment={a} />
-          ))}
-        </Section>
-      )}
+        if (section === 'closed') {
+          return (
+            <Section key={section} heading={t('closed', { count: rows.length })}>
+              {ordered(rows).map((a) => (
+                <ClosedCard key={a.id} assignment={a} />
+              ))}
+            </Section>
+          );
+        }
+
+        return (
+          <Section key={section} heading={t('completed', { count: rows.length })}>
+            {ordered(rows).map((a) => (
+              <CompletedCard key={a.id} assignment={a} />
+            ))}
+          </Section>
+        );
+      })}
     </AssignmentListFrame>
   );
 }

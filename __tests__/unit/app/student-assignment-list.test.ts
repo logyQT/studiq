@@ -62,18 +62,46 @@ const completed = assignment({
     started_at: inDays(-1),
   },
 });
+const scheduled = assignment({
+  id: 'zadanie-s',
+  title: 'Zadanie S',
+  start_time: inDays(3),
+  deadline: inDays(10),
+});
+const running = assignment({
+  id: 'zadanie-r',
+  title: 'Zadanie R',
+  deadline: inDays(3),
+  attempt: {
+    id: 'attempt-running',
+    score: 0,
+    total_questions: 1,
+    total_points: 1,
+    completed_at: null,
+    expired_at: null,
+    started_at: inDays(0),
+  },
+});
+const closed = assignment({
+  id: 'zadanie-x',
+  title: 'Zadanie X',
+  deadline: inDays(-2),
+});
 
 function render(
   search: string,
   sort: string,
   assignments: StudentAssignment[] = [pendingNoon, pendingLater, completed],
+  status: 'all' | 'active' | 'scheduled' | 'closed' | 'completed' = 'all',
 ): string {
   const node: ReactElement = createElement(StudentAssignmentList, {
     assignments,
     search,
     sort,
+    status,
     onSearchChange: () => {},
     onSortChange: () => {},
+    onStatusChange: () => {},
   });
 
   return renderToStaticMarkup(
@@ -168,9 +196,120 @@ describe('StudentAssignmentList', () => {
   it('names the sort control for assistive technology', () => {
     const html = render('', 'deadline:asc');
 
-    const trigger = /<button[^>]*role="combobox"[^>]*>/.exec(html)?.[0] ?? '';
+    const triggers = [...html.matchAll(/<button[^>]*role="combobox"[^>]*>/g)].map(
+      (match) => match[0],
+    );
 
-    expect(trigger).toContain('aria-label="Sortowanie"');
+    expect(triggers.some((trigger) => trigger.includes('aria-label="Sortowanie"'))).toBe(true);
+  });
+
+  it('orders the sections In progress, Pending, Scheduled, Closed, Completed', () => {
+    const html = render('', 'deadline:asc', [closed, completed, scheduled, running, pendingNoon]);
+
+    const headings = [
+      'W trakcie',
+      'Oczekujące (1)',
+      'Zaplanowane (1)',
+      'Zamknięte (1)',
+      'Ukończone (1)',
+    ];
+    const positions = headings.map((heading) => html.indexOf(`>${heading}<`));
+
+    for (const [index, position] of positions.entries()) {
+      expect(position, headings[index]).toBeGreaterThan(-1);
+    }
+    expect(positions).toEqual(positions.toSorted((left, right) => left - right));
+  });
+
+  it('filters to active rows only, keeping pending and in-progress sections', () => {
+    const html = render(
+      '',
+      'deadline:asc',
+      [pendingNoon, running, scheduled, closed, completed],
+      'active',
+    );
+
+    expect(links(section(html, 'W trakcie'))).toEqual(['/app/assignments/zadanie-r']);
+    expect(links(section(html, 'Oczekujące (1)'))).toEqual(['/app/assignments/zadanie-z']);
+    expect(html).not.toContain('Zaplanowane');
+    expect(html).not.toContain('Zamknięte');
+    expect(html).not.toContain('Ukończone');
+  });
+
+  it('maps every explicit status option to its own bucket', () => {
+    const allRows = [pendingNoon, running, scheduled, closed, completed];
+
+    expect(links(render('', 'deadline:asc', allRows, 'scheduled'))).toEqual([
+      '/app/assignments/zadanie-s',
+    ]);
+    expect(links(render('', 'deadline:asc', allRows, 'closed'))).toEqual([
+      '/app/assignments/zadanie-x',
+    ]);
+    expect(links(render('', 'deadline:asc', allRows, 'completed'))).toEqual([
+      '/app/assignments/zadanie-c',
+    ]);
+  });
+
+  it('composes search and status before section grouping', () => {
+    const matchingCompleted = assignment({
+      id: 'zadanie-c',
+      title: 'Zadanie Z ukończone',
+      max_attempts: 1,
+      attempts_used: 1,
+    });
+    const html = render(
+      'zadanie z',
+      'deadline:asc',
+      [pendingNoon, pendingLater, matchingCompleted],
+      'active',
+    );
+
+    expect(links(html)).toEqual(['/app/assignments/zadanie-z']);
+    expect(html).not.toContain('Ukończone');
+  });
+
+  it('shows the no-results state when only the status filter hid every row', () => {
+    const html = render('', 'deadline:asc', [pendingNoon], 'completed');
+
+    expect(html).toContain('Nie znaleziono kartkówek dla wybranych filtrów');
+    expect(html).toContain('Wyczyść filtry');
+    expect(html).not.toContain('Brak kartkówek');
+  });
+
+  it('keeps the collection empty state for a truly empty list', () => {
+    const html = render('', 'deadline:asc', [], 'all');
+
+    expect(html).not.toContain('Nie znaleziono');
+    expect(html).not.toContain('Wyczyść filtry');
+    expect(
+      readFileSync(
+        join(process.cwd(), 'apps/web/src/app/(frontend)/app/assignments/page.tsx'),
+        'utf8',
+      ),
+    ).toContain('<EmptyState');
+  });
+
+  it('places the status filter between the search field and the sort control', () => {
+    const html = render('', 'deadline:asc');
+
+    expect(html.indexOf('placeholder="Szukaj kartkówek..."')).toBeLessThan(
+      html.indexOf('aria-label="Status"'),
+    );
+    expect(html.indexOf('aria-label="Status"')).toBeLessThan(
+      html.indexOf('aria-label="Sortowanie"'),
+    );
+  });
+
+  it('resets search and status together from the no-results clear action', () => {
+    for (const file of ['student-assignment-list.tsx', 'teacher-assignment-list.tsx']) {
+      const source = readFileSync(
+        join(process.cwd(), 'apps/web/src/components/assignments', file),
+        'utf8',
+      );
+      expect(source).toMatch(
+        /onClearFilters=\{\(\) => \{[\s\S]*?onSearchChange\(''\);[\s\S]*?onStatusChange\(\s*DEFAULT_(?:STUDENT|TEACHER)_ASSIGNMENT_STATUS,?\s*\);/,
+      );
+    }
   });
 });
 
