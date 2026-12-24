@@ -75,7 +75,7 @@ function dueBreakdown(total: number) {
   return { data: { total, nextReviewAt: null, byTopic: [], byDeck: [] }, error: null };
 }
 
-/** The `is` filters `getWeakPoints` puts on its card and topic reads. */
+/** The scope filters `getWeakPoints` puts on its card and topic reads. */
 async function weakPointFilters(mock: ReturnType<typeof mockSupabaseClient>, ctx: RequestContext) {
   const cards = qb<unknown[]>([]);
   const topics = qb<unknown[]>([]);
@@ -85,7 +85,10 @@ async function weakPointFilters(mock: ReturnType<typeof mockSupabaseClient>, ctx
     .mockReturnValueOnce(topics);
 
   expectSuccess(await new StatsService(() => Promise.resolve(mock)).getWeakPoints(ctx));
-  return { cards: cards.is.mock.calls, topics: topics.is.mock.calls };
+  return {
+    cards: [...cards.eq.mock.calls, ...cards.is.mock.calls],
+    topics: [...topics.eq.mock.calls, ...topics.is.mock.calls],
+  };
 }
 
 describe('StatsService', () => {
@@ -1003,24 +1006,35 @@ describe('StatsService', () => {
   });
 
   describe('getWeakPoints scope (#1777)', () => {
-    it('names personal rows only while the scope is personal', async () => {
+    it('names only the personal rows of the caller while the scope is personal', async () => {
       mock = mockSupabaseClient();
 
       await expect(weakPointFilters(mock, ctx)).resolves.toEqual({
-        cards: [['organization_id', null]],
+        cards: [
+          ['created_by', ctx.userId],
+          ['organization_id', null],
+          ['flashcard_decks.organization_id', null],
+        ],
         topics: [
+          ['flashcards.created_by', ctx.userId],
           ['topics.organization_id', null],
           ['flashcards.organization_id', null],
         ],
       });
     });
 
-    it('adds no filter under an organization', async () => {
+    it('names only the rows of the active organization under an organization', async () => {
       mock = mockSupabaseClient();
 
       await expect(weakPointFilters(mock, { ...ctx, activeOrgId: 'org-1' })).resolves.toEqual({
-        cards: [],
-        topics: [],
+        cards: [
+          ['organization_id', 'org-1'],
+          ['flashcard_decks.organization_id', 'org-1'],
+        ],
+        topics: [
+          ['topics.organization_id', 'org-1'],
+          ['flashcards.organization_id', 'org-1'],
+        ],
       });
     });
   });

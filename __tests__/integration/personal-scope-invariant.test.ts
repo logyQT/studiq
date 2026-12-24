@@ -1019,6 +1019,31 @@ describe('personal scope invariant (#1711)', () => {
     const { personal, org } = fixture;
     expectBothSides('weak decks', observed.body, personal.deckId, org.deckId);
     expectBothSides('weak topics', observed.body, personal.topicId, org.topicId);
+
+    const underOrg = await call(getWeakPoints, `${BASE_URL}/api/v1/stats/weak-points`, undefined, {
+      active_org_id: fixture.orgId,
+    });
+    expect(underOrg.status, 'weak points status under the org').toBe(200);
+    expectBothSides('org weak decks', underOrg.body, org.deckId, personal.deckId);
+    expectBothSides('org weak topics', underOrg.body, org.topicId, personal.topicId);
+
+    // A personal card can sit in an org deck: the update does not check the target (#2084).
+    const moveTo = async (deckId: string) => {
+      const { error } = await service
+        .from('flashcards')
+        .update({ deck_id: deckId })
+        .eq('id', personal.cardId);
+      if (error) throw new Error(`[setup] card move failed: ${error.message}`);
+    };
+    await moveTo(org.deckId);
+    try {
+      const linked = await call(getWeakPoints, `${BASE_URL}/api/v1/stats/weak-points`);
+      expect(linked.body.includes(org.deckId), 'org deck named through a personal card').toBe(
+        false,
+      );
+    } finally {
+      await moveTo(personal.deckId);
+    }
   });
 
   it('personal scope — teacher stats — exclude+include', async () => {
