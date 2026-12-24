@@ -48,17 +48,16 @@ describe('useCardTransfer', () => {
   it('runs one action for a second press while the first is out', async () => {
     const { run } = transfer();
     const answer: { give?: () => void } = {};
-    const action = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          answer.give = resolve;
-        }),
-    );
+    // One promise for every call, so a second action fails the count and does not hang.
+    const pending = new Promise<void>((resolve) => {
+      answer.give = resolve;
+    });
+    const action = vi.fn(() => pending);
 
     const first = run(target, action);
-    await run(target, action);
+    const second = run(target, action);
     answer.give?.();
-    await first;
+    await Promise.all([first, second]);
 
     expect(action).toHaveBeenCalledOnce();
   });

@@ -20,8 +20,9 @@ import { failureWithReason } from '@/lib/error-messages';
 import { flashcardKeys, groupKeys } from '@/lib/query-keys';
 import type { ContentFormValues } from '@/lib/share-fields';
 import {
+  checksDeckBeforeRetry,
+  deckAttemptKey,
   findCreatedDeck,
-  isUnconfirmedWrite,
   type UnconfirmedDeck,
   unconfirmedDecksOf,
 } from '@/lib/unconfirmed-write';
@@ -66,13 +67,7 @@ export function NewDeckInPicker({
     sending.current = true;
     setError(undefined);
     const unconfirmed = unconfirmedDecksOf(queryClient);
-    const key = JSON.stringify([
-      activeOrg?.id,
-      data.name.trim(),
-      data.description?.trim() ?? '',
-      data.visibility,
-      data.groupIds?.toSorted(),
-    ]);
+    const key = deckAttemptKey(activeOrg?.id, data);
     try {
       // The last create of this deck may have landed without an answer. Read before a second one.
       const earlier = unconfirmed.get(key);
@@ -118,7 +113,7 @@ export function NewDeckInPicker({
       }
       finish(deck, t('deck_created'));
     } catch (failure) {
-      if (isUnconfirmedWrite(failure)) unconfirmed.set(key, attempt);
+      if (checksDeckBeforeRetry(failure)) unconfirmed.set(key, attempt);
       // A refused group may be gone: read the groups again, the form drops what left.
       if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
         void queryClient.invalidateQueries({ queryKey: groupKeys.all });

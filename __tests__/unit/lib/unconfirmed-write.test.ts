@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api';
 import {
   copyOnce,
+  checksDeckBeforeRetry,
+  deckAttemptKey,
   findCreatedDeck,
   isUnconfirmedWrite,
   type UnconfirmedCopies,
@@ -60,6 +62,10 @@ describe('findCreatedDeck', () => {
     expect(findCreatedDeck([deck({ created_at })], attempt, 'me')?.id).toBe(found);
   });
 
+  it('decides by the other fields without a creation time', () => {
+    expect(findCreatedDeck([deck({ created_at: undefined })], attempt, 'me')?.id).toBe('new');
+  });
+
   it.each([
     ['was already there', { id: 'old' }],
     ['belongs to another user', { created_by: 'other' }],
@@ -70,6 +76,42 @@ describe('findCreatedDeck', () => {
     ['is older than the create', { created_at: '2026-01-01T11:00:00Z' }],
   ])('skips a deck that %s', (_case, over) => {
     expect(findCreatedDeck([deck(over)], attempt, 'me')).toBeUndefined();
+  });
+});
+
+describe('checksDeckBeforeRetry', () => {
+  it('reads the list after an unknown result and after an ended session', () => {
+    expect(checksDeckBeforeRetry(new ApiError('INTERNAL_SERVER', 500))).toBe(true);
+    expect(checksDeckBeforeRetry(new ApiError('UNAUTHORIZED', 401))).toBe(true);
+    expect(checksDeckBeforeRetry(new ApiError('FORBIDDEN', 403))).toBe(false);
+  });
+});
+
+describe('deckAttemptKey', () => {
+  const sent = {
+    name: 'Verbs',
+    description: 'x',
+    visibility: 'group' as const,
+    groupIds: ['b', 'a'],
+  };
+
+  it('ignores outer spaces and the order of the groups', () => {
+    const same = { ...sent, name: ' Verbs ', description: 'x ', groupIds: ['a', 'b'] };
+
+    expect(deckAttemptKey('org', same)).toBe(deckAttemptKey('org', sent));
+  });
+
+  it.each([
+    ['name', { name: 'Nouns' }],
+    ['description', { description: 'y' }],
+    ['visibility', { visibility: 'personal' as const }],
+    ['groups', { groupIds: ['a'] }],
+  ])('tells apart another %s', (_field, over) => {
+    expect(deckAttemptKey('org', { ...sent, ...over })).not.toBe(deckAttemptKey('org', sent));
+  });
+
+  it('tells apart another organization', () => {
+    expect(deckAttemptKey('other', sent)).not.toBe(deckAttemptKey('org', sent));
   });
 });
 

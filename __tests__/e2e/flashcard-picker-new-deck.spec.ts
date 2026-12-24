@@ -152,6 +152,31 @@ test('does not create a second deck or copy after a lost answer', async ({ page 
   await expect(page.getByText('Card 1-1 front').filter({ visible: true })).toHaveCount(1);
 });
 
+test('says that the session ended, and reads the decks before the next create', async ({
+  page,
+}) => {
+  const picker = await openMovePicker(page);
+  await picker.getByRole('button', { name: t('EduFlashcardDecksPage.new_deck') }).click();
+  const form = page.getByRole('dialog', { name: t('EduFlashcardDecksPage.new_deck_title') });
+  const name = `Signed out ${Date.now()}`;
+  await form.getByLabel(t('EduFlashcardDecksPage.name_label')).fill(name);
+  const create = form.getByRole('button', { name: t('Common.common_create') });
+
+  await page.route('**/api/v1/flashcards/decks', (route) =>
+    route.fulfill({ status: 401, json: { success: false, error: 'UNAUTHORIZED' } }),
+  );
+  await create.click();
+  await expect(form.getByRole('alert')).toContainText(t('Errors.ERROR_SESSION_EXPIRED'));
+  await expect(form.getByLabel(t('EduFlashcardDecksPage.name_label'))).toHaveValue(name);
+  await page.unroute('**/api/v1/flashcards/decks');
+
+  const read = page.waitForRequest((request) => request.url().endsWith('/decks?limit=200'));
+  await create.click();
+  await read;
+  await expect(form).toBeHidden();
+  await expect(picker.getByRole('button', { name })).toHaveCount(1);
+});
+
 test('drops a target deck that is gone, then copies the selection to another', async ({ page }) => {
   await signIn(page, 'teacher');
   await openDeck(page, 'Deck A');

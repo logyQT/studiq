@@ -1,5 +1,6 @@
 import type { Deck } from '@studiq/server/models/flashcard-deck.model';
 import { ApiError, isNetworkError } from '@/lib/api';
+import type { ContentFormValues } from '@/lib/share-fields';
 
 /**
  * A write whose result is unknown: the connection dropped, the server failed, or the answer
@@ -18,6 +19,25 @@ export interface UnconfirmedDeck {
   knownIds: ReadonlySet<string>;
   /** When the create was sent. */
   startedAt: number;
+}
+
+/**
+ * Whether the next try of a deck create reads the list first: after an unknown result, and
+ * after an ended session, when the user signs in and tries again (#2080).
+ */
+export function checksDeckBeforeRetry(error: unknown): boolean {
+  return isUnconfirmedWrite(error) || (error instanceof ApiError && error.status === 401);
+}
+
+/** What makes two creates the same deck: the organization and everything that was sent. */
+export function deckAttemptKey(orgId: string | undefined, data: ContentFormValues): string {
+  return JSON.stringify([
+    orgId,
+    data.name.trim(),
+    data.description?.trim() ?? '',
+    data.visibility,
+    data.groupIds?.toSorted(),
+  ]);
 }
 
 /** How far the server clock may run behind the browser's. */
@@ -41,7 +61,9 @@ export function findCreatedDeck<
       deck.name.trim() === attempt.name.trim() &&
       (deck.description ?? '').trim() === attempt.description.trim() &&
       (deck.visibility ?? attempt.visibility) === attempt.visibility &&
-      Date.parse(deck.created_at ?? '') >= attempt.startedAt - CLOCK_SKEW_MS,
+      // `created_at` is optional on the model. Without it the other fields decide.
+      (deck.created_at === undefined ||
+        Date.parse(deck.created_at) >= attempt.startedAt - CLOCK_SKEW_MS),
   );
 }
 
