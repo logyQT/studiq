@@ -88,14 +88,29 @@ function Probe() {
   return null;
 }
 
-function render(ui: ReturnType<typeof createElement>): string {
+function render(
+  ui: ReturnType<typeof createElement>,
+  invitePreview?: { token: string; error: unknown },
+): string {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
   client.setQueryData(['setup-state'], {
     accountType: api.row,
     setupCompletedAt: api.completedAt,
   });
+  if (invitePreview) {
+    const query = client.getQueryCache().build(client, {
+      queryKey: ['invite-token', invitePreview.token],
+    });
+    query.setState({
+      status: 'error',
+      error: invitePreview.error,
+      errorUpdatedAt: Date.now(),
+      errorUpdateCount: 1,
+      fetchStatus: 'idle',
+    });
+  }
   renderedClient = client;
   return renderToStaticMarkup(
     createElement(
@@ -272,6 +287,67 @@ describe('useSetupFlow', () => {
     render(createElement(Probe));
 
     expect(captured?.state).toMatchObject({ step: 'done', destination: '/app' });
+  });
+
+  it('shows the returning action step without the spent join form for a completed staff account', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.EDUCATOR;
+    api.row = AccountType.EDUCATOR;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+    const invitePreview = { token, error: new ApiError('GONE', 410) };
+
+    const markup = render(createElement(SetupPage), invitePreview);
+
+    expect(markup).toContain(pl.Setup.action.staff_title);
+    expect(markup).not.toContain(pl.Setup.join.title);
+    expect(markup).not.toContain('id="setup-invite-code"');
+    expect(markup).not.toContain(`value="${token}"`);
+    expect(markup).not.toContain(pl.Setup.join.already_used);
+    expect(markup).not.toContain('aria-disabled="true"');
+  });
+
+  it('clears the spent handoff selection on the returning staff action step', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.EDUCATOR;
+    api.row = AccountType.EDUCATOR;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+    render(createElement(Probe), { token, error: new ApiError('GONE', 410) });
+
+    expect(captured?.state).toMatchObject({
+      step: 'action',
+      persona: AccountType.EDUCATOR,
+      actions: ['create', 'join'],
+    });
+    expect(captured?.selectedAction).toBeNull();
+    expect(captured?.formOpen).toBe(false);
+  });
+
+  it('keeps the spent join form for an incomplete account', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.STUDENT;
+    api.row = AccountType.STUDENT;
+    api.completedAt = null;
+    api.search = `intent=join&token=${token}`;
+
+    const markup = render(createElement(SetupPage), { token, error: new ApiError('GONE', 410) });
+
+    expect(markup).toContain(pl.Setup.join.title);
+    expect(markup).toContain(`value="${token}"`);
+  });
+
+  it('keeps Done for a completed student carrying a spent token', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.STUDENT;
+    api.row = AccountType.STUDENT;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+
+    const markup = render(createElement(SetupPage), { token, error: new ApiError('GONE', 410) });
+
+    expect(markup).toContain(pl.Setup.done.title);
+    expect(markup).not.toContain('id="setup-invite-code"');
   });
 
   it('emits setup.join_completed with the written persona and no token', async () => {

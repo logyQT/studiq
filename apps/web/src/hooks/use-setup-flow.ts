@@ -230,16 +230,37 @@ export function useSetupFlow() {
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
 
+  // A spent token cannot reopen the join form on the returning staff action
+  // step: the resolver answers the create/join action so the staff caller can
+  // leave `/setup`, and the URL handoff must not prefill the spent token or
+  // short-circuit the action step into the disabled join form (§4.13).
+  const staffActionAfterSpentToken =
+    inviteTokenState === 'spent' &&
+    token !== null &&
+    state.step === 'action' &&
+    state.actions.includes('create');
+  const clearSpentHandoff =
+    inviteTokenState === 'spent' &&
+    token !== null &&
+    (state.step === 'done' || staffActionAfterSpentToken);
+  const effectiveSelectedAction = staffActionAfterSpentToken ? null : selectedAction;
+  const effectiveFormOpen = staffActionAfterSpentToken ? false : formOpen;
+
   // A reload into a spent token from an old tab has no packet to clear the URL.
   // The clear is the completed answer's, and only a spent token produces it: an
   // incomplete account keeps the handoff (the join step is where its bounded
   // "already used" message belongs), and a usable token keeps the join step
   // (#1877, D-R2-1, R3-B1).
   useEffect(() => {
-    if (state.step !== 'done' || inviteTokenState !== 'spent' || !token) return;
+    if (!clearSpentHandoff) return;
     setHandoff({ intent: null, token: null });
+    if (staffActionAfterSpentToken) {
+      setSelectedAction(null);
+      setFormOpen(false);
+      setSubmitError(null);
+    }
     dropHandoffFromUrl();
-  }, [inviteTokenState, state.step, token]);
+  }, [clearSpentHandoff, staffActionAfterSpentToken]);
 
   const emit = useCallback((event: string, extra?: Record<string, string>) => {
     void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
@@ -292,13 +313,13 @@ export function useSetupFlow() {
   }, []);
 
   const back = useCallback(() => {
-    if (formOpen) {
+    if (effectiveFormOpen) {
       setFormOpen(false);
       setSubmitError(null);
       return;
     }
     if (claim === null) backToType();
-  }, [claim, formOpen, backToType]);
+  }, [claim, effectiveFormOpen, backToType]);
 
   const chooseAction = useCallback(
     (action: SetupAction) => {
@@ -325,8 +346,8 @@ export function useSetupFlow() {
 
   const next = useCallback(() => {
     const primary: SetupAction = effectivePersona === AccountType.STUDENT ? 'join' : 'create';
-    chooseAction(selectedAction ?? preselectedAction ?? primary);
-  }, [chooseAction, effectivePersona, preselectedAction, selectedAction]);
+    chooseAction(effectiveSelectedAction ?? preselectedAction ?? primary);
+  }, [chooseAction, effectivePersona, preselectedAction, effectiveSelectedAction]);
 
   const submit = useCallback(
     async (action: SetupAction, payload: { token?: string; name?: string }) => {
@@ -485,8 +506,8 @@ export function useSetupFlow() {
     destination,
     claim,
     persona: effectivePersona,
-    selectedAction,
-    formOpen,
+    selectedAction: effectiveSelectedAction,
+    formOpen: effectiveFormOpen,
     submitError,
     isSubmitting,
     selectPersona,

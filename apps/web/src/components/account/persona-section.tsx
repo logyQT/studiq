@@ -36,7 +36,7 @@ import { invalidateAuthority } from '@/lib/query-cache';
 export function PersonaSection() {
   const t = useTranslations('AccountPage');
   const { user, claimedAccountType, refresh } = useAuth();
-  const { orgs } = useOrgs();
+  const { orgs, isPending: orgsPending, isError: orgsError } = useOrgs();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<AccountType | null>(null);
   const [error, setError] = useState<PersonaChangeError | null>(null);
@@ -59,7 +59,7 @@ export function PersonaSection() {
     setError(null);
     try {
       await apiPost('/api/v1/setup/account-type', { accountType: target, mode: 'change' });
-      invalidateAuthority(queryClient, { refetchPartitioned: false });
+      invalidateAuthority(queryClient);
       await Promise.all([
         refresh(),
         queryClient.invalidateQueries({ queryKey: ['me', 'plan'] }),
@@ -80,6 +80,7 @@ export function PersonaSection() {
   }
 
   const choices = otherPersonas(current);
+  const orgsSettledEmpty = !orgsPending && !orgsError && orgs.length === 0;
 
   return (
     <Card>
@@ -88,14 +89,16 @@ export function PersonaSection() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
-          <Label className="text-sm text-muted-foreground">{t('persona_current_label')}</Label>
+          <p className="text-sm text-muted-foreground">{t('persona_current_label')}</p>
           <p className="font-medium mt-0.5">{t(`persona_${current}`)}</p>
         </div>
 
         <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">{t('persona_choose_label')}</Label>
+          <p id="persona-choose-label" className="text-sm text-muted-foreground">
+            {t('persona_choose_label')}
+          </p>
           <RadioGroup
-            aria-label={t('persona_choose_label')}
+            aria-labelledby="persona-choose-label"
             value={selected ?? ''}
             onValueChange={selectPersona}
             disabled={isSaving}
@@ -106,12 +109,19 @@ export function PersonaSection() {
                 key={persona}
                 className="flex items-start gap-3 rounded-lg border border-input p-3"
               >
-                <RadioGroupItem value={persona} id={`persona-${persona}`} className="mt-0.5" />
+                <RadioGroupItem
+                  value={persona}
+                  id={`persona-${persona}`}
+                  aria-describedby={`persona-${persona}-desc`}
+                  className="mt-0.5"
+                />
                 <div className="space-y-1">
                   <Label htmlFor={`persona-${persona}`} className="cursor-pointer">
                     {t(`persona_${persona}`)}
                   </Label>
-                  <p className="text-muted-foreground text-xs">{t(`persona_${persona}_desc`)}</p>
+                  <p id={`persona-${persona}-desc`} className="text-muted-foreground text-xs">
+                    {t(`persona_${persona}_desc`)}
+                  </p>
                 </div>
               </div>
             ))}
@@ -142,7 +152,7 @@ export function PersonaSection() {
                   ? t('persona_consequence_manager', { persona: t(`persona_${selected}`) })
                   : t('persona_consequence_plan', { persona: t(`persona_${selected}`) })}
               </p>
-              {orgs.length === 0 &&
+              {orgsSettledEmpty &&
               (selected === AccountType.EDUCATOR || selected === AccountType.MANAGER) ? (
                 <p className="text-sm text-muted-foreground">
                   {selected === AccountType.EDUCATOR

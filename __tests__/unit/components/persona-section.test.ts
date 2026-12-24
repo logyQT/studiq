@@ -12,6 +12,7 @@ type Translator = (key: string, values?: Record<string, string>) => string;
 
 interface RadioGroupProps {
   'aria-label'?: string;
+  'aria-labelledby'?: string;
   value?: string;
   onValueChange?: (value: string) => void;
   disabled?: boolean;
@@ -33,6 +34,8 @@ interface State {
   persona: AccountType | null;
   claimed: AccountType | null;
   orgs: { id: string }[];
+  orgsPending: boolean;
+  orgsError: boolean;
   refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
   apiPost: ReturnType<typeof vi.fn<(url: string, body: unknown) => Promise<unknown>>>;
   invalidateAuthority: ReturnType<typeof vi.fn>;
@@ -48,6 +51,8 @@ const state = vi.hoisted((): State => ({
   persona: 'student',
   claimed: 'student',
   orgs: [],
+  orgsPending: false,
+  orgsError: false,
   refresh: vi.fn<() => Promise<void>>(),
   apiPost: vi.fn<(url: string, body: unknown) => Promise<unknown>>(),
   invalidateAuthority: vi.fn(),
@@ -98,7 +103,11 @@ vi.mock('@/components/providers/AuthProvider', () => ({
 }));
 
 vi.mock('@/hooks/use-orgs', () => ({
-  useOrgs: () => ({ orgs: state.orgs }),
+  useOrgs: () => ({
+    orgs: state.orgs,
+    isPending: state.orgsPending,
+    isError: state.orgsError,
+  }),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -121,13 +130,23 @@ vi.mock('@studiq/ui', async (importOriginal) => {
     ...actual,
     RadioGroup(props: RadioGroupProps) {
       state.radios.push(props);
-      return react.createElement('div', { role: 'radiogroup' }, props.children);
+      return react.createElement(
+        'div',
+        { role: 'radiogroup', 'aria-labelledby': props['aria-labelledby'] },
+        props.children,
+      );
     },
-    RadioGroupItem(props: { value?: string; id?: string }) {
+    RadioGroupItem(props: {
+      value?: string;
+      id?: string;
+      'aria-describedby'?: string;
+      className?: string;
+    }) {
       return react.createElement('input', {
         type: 'radio',
         id: props.id,
         value: props.value,
+        'aria-describedby': props['aria-describedby'],
         readOnly: true,
       });
     },
@@ -184,6 +203,8 @@ beforeEach(() => {
   state.persona = 'student';
   state.claimed = 'student';
   state.orgs = [];
+  state.orgsPending = false;
+  state.orgsError = false;
   state.refresh.mockResolvedValue(undefined);
   state.apiPost.mockReset();
   state.queryClient.invalidateQueries.mockResolvedValue(undefined);
@@ -211,6 +232,18 @@ describe('PersonaSection', () => {
     expect(polish).toContain('Prowadzę zajęcia');
     expect(polish).toContain('Zarządzam instytucją');
     expect(polish).toContain('Zmień na');
+  });
+
+  it('labels the radio group and links each description to its radio', () => {
+    const markup = render();
+
+    expect(state.radios[0]?.['aria-labelledby']).toBe('persona-choose-label');
+    expect(markup).toContain('id="persona-choose-label"');
+    expect(markup).toContain('aria-describedby="persona-educator-desc"');
+    expect(markup).toContain('id="persona-educator-desc"');
+    expect(markup).toContain('aria-describedby="persona-manager-desc"');
+    expect(markup).toContain('id="persona-manager-desc"');
+    expect(markup).toContain('<p class="text-sm text-muted-foreground">Currently</p>');
   });
 
   it('says a solo caller will create or join a class or space next, in both locales', () => {
@@ -245,6 +278,26 @@ describe('PersonaSection', () => {
 
     expect(markup).not.toContain('Next, you will create a class');
     expect(markup).not.toContain('Next, you will create a space');
+  });
+
+  it('omits the next-space consequence until the org read settles with zero organizations', () => {
+    state.orgsPending = true;
+    render();
+    select('educator');
+    expect(render()).not.toContain('Next, you will create a class');
+
+    state.orgsPending = false;
+    state.orgsError = true;
+    state.slots = [];
+    render();
+    select('educator');
+    expect(render()).not.toContain('Next, you will create a class');
+
+    state.orgsError = false;
+    state.slots = [];
+    render();
+    select('educator');
+    expect(render()).toContain('Next, you will create a class or join an existing one.');
   });
 
   it('omits the next-space consequence when the target is the student persona', () => {
@@ -285,9 +338,7 @@ describe('PersonaSection', () => {
       accountType: 'educator',
       mode: 'change',
     });
-    expect(state.invalidateAuthority).toHaveBeenCalledWith(state.queryClient, {
-      refetchPartitioned: false,
-    });
+    expect(state.invalidateAuthority).toHaveBeenCalledWith(state.queryClient);
     expect(state.refresh).toHaveBeenCalledTimes(1);
     expect(state.queryClient.invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['me', 'plan'],
