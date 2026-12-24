@@ -40,8 +40,7 @@ export function formatDateTime(isoString: string, locale: string): string {
  */
 export function timeUntil(isoString: string, now: number = Date.now()): string {
   const diff = new Date(isoString).getTime() - now;
-  if (diff <= 0) return '0s';
-  const totalSeconds = Math.ceil(diff / 1000);
+  const totalSeconds = Math.max(0, Math.ceil(diff / 1000));
   const days = Math.floor(totalSeconds / 86400);
   const hours = Math.floor((totalSeconds % 86400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
