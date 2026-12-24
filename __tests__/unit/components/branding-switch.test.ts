@@ -14,6 +14,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBrandingData } from '@/components/providers/BrandingProvider';
+import { OrgsProvider } from '@/components/providers/OrgsProvider';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPost } from '@/lib/api';
 import { brandingKeys } from '@/lib/query-keys';
@@ -60,7 +61,13 @@ beforeEach(() => {
 });
 
 function render(element: React.ReactElement): void {
-  renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, element));
+  renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(OrgsProvider, { children: element }),
+    ),
+  );
 }
 
 function painted(): BrandingSnapshot | null | undefined {
