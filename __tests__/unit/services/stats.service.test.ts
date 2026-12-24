@@ -1006,6 +1006,20 @@ describe('StatsService', () => {
   });
 
   describe('getWeakPoints scope (#1777)', () => {
+    it('lists no topic for an assignment whose topic is not readable', async () => {
+      mock = mockSupabaseClient();
+      const attempts = Array.from({ length: 5 }, () => ({ flashcard_id: 'c1', was_correct: true }));
+      mock.from
+        .mockReturnValueOnce(qb<unknown[]>(attempts))
+        .mockReturnValueOnce(qb<unknown[]>([]))
+        .mockReturnValueOnce(qb<unknown[]>([{ flashcard_id: 'c1', topic_id: 't1', topics: null }]));
+
+      const result = await new StatsService(() => Promise.resolve(mock)).getWeakPoints(ctx);
+
+      expectSuccess(result);
+      expect(result.data).toEqual({ weakDecks: [], weakTopics: [] });
+    });
+
     it('names only the personal rows of the caller while the scope is personal', async () => {
       mock = mockSupabaseClient();
 
