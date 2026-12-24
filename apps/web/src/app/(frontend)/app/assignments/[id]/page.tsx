@@ -5,11 +5,11 @@ import { Award, Clock, FileQuestion, Lock, Timer } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
+import { useCountdown } from '@/hooks/use-countdown';
 import { useMarkClassStep } from '@/hooks/use-class-steps';
 import { ApiError, apiPost } from '@/lib/api';
 import {
@@ -18,7 +18,6 @@ import {
   openAttempt,
   type StudentAssignmentAttemptState,
 } from '@/lib/assignment-attempts';
-import { timeUntil } from '@/lib/datetime';
 import { translateErrorCode } from '@/lib/error-messages';
 import { studentAssignmentKeys } from '@/lib/query-keys';
 
@@ -46,7 +45,6 @@ export default function StudentAssignmentDetailPage() {
   const router = useRouter();
   const locale = useLocale();
 
-  const [countdown, setCountdown] = useState('');
   useMarkClassStep('assignments');
 
   const { data: assignment, isLoading } = useApiQuery<AssignmentDetail>({
@@ -84,13 +82,7 @@ export default function StudentAssignmentDetailPage() {
     return new Date(dateStr).toLocaleDateString(locale);
   };
 
-  useEffect(() => {
-    if (!assignment?.start_time) return undefined;
-    const update = () => setCountdown(timeUntil(assignment.start_time!));
-    update();
-    const interval = setInterval(update, 10000);
-    return () => clearInterval(interval);
-  }, [assignment?.start_time]);
+  const countdown = useCountdown(assignment?.start_time);
 
   if (isLoading) {
     return (
