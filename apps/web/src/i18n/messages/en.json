@@ -3447,7 +3447,6 @@
   },
   "EduAssignmentsPage": {
     "title": "Assignments",
-    "subtitle": "Create and manage student assignments",
     "new_assignment": "New Assignment",
     "empty": "No assignments yet",
     "empty_desc": "Create your first assignment to get started",
@@ -3455,7 +3454,11 @@
     "draft": "Draft",
     "questions": "{count, plural, one {# question} other {# questions}}",
     "pts": "{count} pts",
-    "due": "Due: {date}"
+    "due": "Due: {date}",
+    "search_placeholder": "Search assignments...",
+    "clear_search": "Clear search",
+    "sort_label": "Sort",
+    "no_results_subject": "assignments"
   },
   "EduAssignmentDetailPage": {
     "not_found": "Assignment not found",
@@ -3809,7 +3812,6 @@
   },
   "AppAssignmentsPage": {
     "title": "My Assignments",
-    "subtitle": "Complete your assigned assignments",
     "empty": "No assignments",
     "empty_desc": "You have no pending assignments from your teachers",
     "pending": "Pending ({count})",
