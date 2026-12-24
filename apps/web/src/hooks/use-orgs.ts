@@ -15,11 +15,11 @@ import {
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
 import { type AutoSelectState, createAutoSelect } from '@/lib/org-auto-select';
 import {
+  applySwitchAnswer,
   fetchOrgs,
   type OrgsPayload,
   type SwitchOrgAnswer,
   switchScope,
-  withActiveOrg,
 } from '@/lib/orgs';
 import { fetchPermissions } from '@/lib/permissions';
 import { invalidateAuthority, invalidateScopeContent } from '@/lib/query-cache';
@@ -100,8 +100,7 @@ export function useOrgsState() {
       // so scope-keyed queries re-resolve on this tick instead of waiting for the
       // /api/v1/me/orgs refetch, which would leave the old scope's key observed
       // while the new cookie is already live.
-      queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) => withActiveOrg(previous, orgId));
-      void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+      applySwitchAnswer(queryClient, orgId, answer.branding);
 
       // Permission scopes, entitlements, the effective plan, the AI budget and
       // the report inbox are all resolved from the active scope on the server, so

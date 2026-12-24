@@ -6,6 +6,7 @@ export const FIRST_VISIT_HINTS = [
   'quizzes',
   'edu_assignments',
   'app_assignments',
+  'edu_reports',
 ] as const;
 
 export type FirstVisitHintId = (typeof FIRST_VISIT_HINTS)[number];

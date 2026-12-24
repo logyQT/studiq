@@ -54,7 +54,7 @@ const REPORTS_URL = '/api/v1/question-reports';
 /** Polish copy from `QuestionReports` (pl.json) and the reports screens. */
 const COPY = {
   title: 'Zgłoszenia',
-  description: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
+  hint: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
   open: 'Otwarte',
   unread: 'Nieprzeczytane',
   replyPlaceholder: 'Napisz odpowiedź...',
@@ -248,7 +248,10 @@ test.describe('@case:EDU-REP-02 @area:EDU @prio:P2 reply to a question report', 
 
     const main = content(page);
     await expect(main.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
-    await expect(main.getByText(COPY.description, { exact: true })).toBeVisible();
+    await expect(
+      main.getByRole('note').getByText(COPY.hint, { exact: true }),
+      'the teacher hint explains the list on first visit',
+    ).toBeVisible();
 
     // The report row carries the question, the reporter, the date and the unread mark.
     const reportRow = main.locator('[data-slot="table-row"]').filter({
