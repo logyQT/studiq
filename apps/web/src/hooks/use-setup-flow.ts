@@ -230,10 +230,7 @@ export function useSetupFlow() {
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
 
-  // A spent token cannot reopen the join form on the returning staff action
-  // step: the resolver answers the create/join action so the staff caller can
-  // leave `/setup`, and the URL handoff must not prefill the spent token or
-  // short-circuit the action step into the disabled join form (§4.13).
+  // A spent token must not reopen the join form on the returning staff action step (§4.13).
   const staffActionAfterSpentToken =
     inviteTokenState === 'spent' &&
     token !== null &&
