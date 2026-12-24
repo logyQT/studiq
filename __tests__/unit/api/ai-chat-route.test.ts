@@ -1680,6 +1680,7 @@ describe('POST /api/v1/ai/chat — Agent Q read tools (#1998)', () => {
   const READ_TOOLS = [
     'list_decks',
     'get_deck',
+    'list_topics',
     'list_flashcards',
     'get_flashcard',
     'list_question_banks',
@@ -1697,7 +1698,7 @@ describe('POST /api/v1/ai/chat — Agent Q read tools (#1998)', () => {
     getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
   });
 
-  it('registers all eight read tools on the chat tool set', async () => {
+  it('registers all nine read tools on the chat tool set', async () => {
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
     );
@@ -1731,12 +1732,12 @@ describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
     getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
   });
 
-  it('registers all fourteen write tools with needsApproval true', async () => {
+  it('registers all sixteen write tools with needsApproval true', async () => {
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
     );
 
-    expect(WRITE_TOOL_NAMES).toHaveLength(14);
+    expect(WRITE_TOOL_NAMES).toHaveLength(16);
     for (const name of WRITE_TOOL_NAMES) {
       const tool = capturedStreamConfig?.tools?.[name];
       expect(isRecord(tool) && tool.needsApproval === true, name).toBe(true);
@@ -1754,6 +1755,61 @@ describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
     for (const name of WRITE_TOOL_NAMES) {
       expect(capturedStreamConfig?.activeTools).not.toContain(name);
     }
+  });
+
+  it('traces only IDs, counts, operation and presence flags for topic writes', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    if (!capturedOnStepFinish) throw new Error('the route passed no onStepFinish');
+    vi.mocked(enqueueTrace).mockClear();
+
+    const topicName = 'SECRET TOPIC NAME';
+    const front = 'SECRET FRONT CONTENT';
+    const back = 'SECRET BACK CONTENT';
+    capturedOnStepFinish({
+      stepNumber: 1,
+      finishReason: 'tool-calls',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      toolCalls: [
+        { toolName: 'create_topic', input: { name: topicName } },
+        {
+          toolName: 'update_flashcard_topics',
+          input: {
+            flashcardIds: ['card-1', 'card-2'],
+            topicIds: ['topic-1', 'topic-2'],
+            operation: 'add',
+          },
+        },
+        {
+          toolName: 'update_flashcard',
+          input: { flashcardId: 'card-1', front, topicIds: ['topic-1'] },
+        },
+        {
+          toolName: 'add_flashcards',
+          input: {
+            deckId: 'deck-1',
+            cards: [{ front, back }],
+            topicIds: ['topic-1', 'topic-2', 'topic-3'],
+          },
+        },
+      ],
+    });
+
+    const traced = JSON.stringify(vi.mocked(enqueueTrace).mock.calls);
+    expect(traced).not.toContain(topicName);
+    expect(traced).not.toContain(front);
+    expect(traced).not.toContain(back);
+    const inputs = vi
+      .mocked(enqueueTrace)
+      .mock.calls.filter(([event]) => event.eventType === 'tool_call')
+      .map(([event]) => JSON.parse(String(event.data.toolInput)) as unknown);
+    expect(inputs).toEqual([
+      { hasName: true },
+      { count: 2, topicCount: 2, operation: 'add', hasTopicIds: true },
+      { flashcardId: 'card-1', hasFront: true, hasTopicIds: true },
+      { deckId: 'deck-1', count: 1, hasTopicIds: true },
+    ]);
   });
 
   it('redacts card text, deck names and deck descriptions from the step trace tool input', async () => {

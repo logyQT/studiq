@@ -29,9 +29,9 @@ The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStor
 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`            |
 | `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                       |
 | `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine generation and utility tools                                       |
-| `packages/server/src/agents/tools/read/*.tool.ts`        | The eight read tools for existing flashcards and questions                  |
+| `packages/server/src/agents/tools/read/*.tool.ts`        | The nine read tools for existing flashcards, topics and questions           |
 | `packages/server/src/agents/tools/read/shared.ts`        | Read-tool bounds, projection mapping and controller error mapping           |
-| `packages/server/src/agents/tools/write/*.tool.ts`       | The fourteen approved write tools for decks, cards and question content     |
+| `packages/server/src/agents/tools/write/*.tool.ts`       | The sixteen approved write tools for decks, topics, cards and questions     |
 | `packages/server/src/agents/tools/write/shared.ts`       | Write-tool batch caps, schemas, idempotency key, rejection hook and tracing |
 | `packages/server/src/agents/tools/write/names.ts`        | Pure write-tool names shared with the client                                |
 | `packages/server/src/agents/tools/shared.ts`             | Context, error and trace helpers shared by read and write tools             |
@@ -52,41 +52,44 @@ The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStor
 
 ## Tools
 
-The chat route registers thirty-one tools:
+The chat route registers thirty-four tools:
 
-| Tool                   | Behavior                                                                                      | Side effect       |
-| ---------------------- | --------------------------------------------------------------------------------------------- | ----------------- |
-| `ask_user`             | Returns a question object with optional options. Stops the stream.                            | Trace row         |
-| `fetch_material`       | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.                     | Nested LLM call   |
-| `webfetch`             | Fetches the URL through `safeFetchText()` (guarded, bounded).                                 | Outbound HTTP     |
-| `extract_concepts`     | Returns the `terms` array that the model supplies in the tool input.                          | Trace row         |
-| `evaluate_quality`     | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below).          | Nested LLM call   |
-| `generate_flashcards`  | Validates cards with `parseFlashcards()` and returns them.                                    | Trace row         |
-| `generate_notes`       | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).             | Trace row         |
-| `generate_questions`   | Validates each question with `TransferQuestionSchema` and returns the valid ones.             | Trace row         |
-| `list_decks`           | Lists or searches readable decks; one bounded page with IDs, names, card counts.              | Read only         |
-| `get_deck`             | Reads one readable deck by ID.                                                                | Read only         |
-| `list_flashcards`      | Lists or searches readable cards by text, deck or topic.                                      | Read only         |
-| `get_flashcard`        | Reads one readable card by ID.                                                                | Read only         |
-| `list_question_banks`  | Lists or searches readable question banks.                                                    | Read only         |
-| `list_questions`       | Lists or searches readable questions by text, bank or type.                                   | Read only         |
-| `get_question`         | Reads one readable question by ID.                                                            | Read only         |
-| `reveal_question`      | Reveals one question through the study-reveal path; records exposure.                         | Exposure row      |
-| `create_deck`          | Creates a personal deck with a name (1-128) and optional description (0-255). Needs approval. | Deck row          |
-| `update_deck`          | Updates a deck's name or description. Needs approval.                                         | Deck row          |
-| `delete_deck`          | Deletes a deck and its cards (cascade). Needs approval.                                       | Deck row          |
-| `add_flashcards`       | Adds 1-50 cards (front and back 1-5000) to a deck. Needs approval.                            | Flashcard rows    |
-| `update_flashcard`     | Updates one card's front or back. Needs approval.                                             | Flashcard row     |
-| `move_flashcards`      | Moves 1-50 cards to another deck. Needs approval.                                             | Flashcard rows    |
-| `delete_flashcards`    | Deletes 1-50 cards. Needs approval.                                                           | Flashcard rows    |
-| `create_question_bank` | Creates a personal bank with a name (1-128) and optional description (0-255). Needs approval. | Question bank row |
-| `update_question_bank` | Updates a bank's name or description. Needs approval.                                         | Question bank row |
-| `delete_question_bank` | Deletes a bank and its questions; refuses a published-assessment bank. Needs approval.        | Question bank row |
-| `add_questions`        | Adds 1-30 questions to a bank with the authoring rules. Needs approval.                       | Question rows     |
-| `update_question`      | Updates one question; type and answers travel together. Needs approval.                       | Question row      |
-| `move_question`        | Moves one question to another bank. Needs approval.                                           | Question row      |
-| `delete_questions`     | Deletes 1-50 questions and reports skipped entries. Needs approval.                           | Question rows     |
-| `finish`               | Returns chat text or the final flashcard list. Stops the stream.                              | Trace row         |
+| Tool                      | Behavior                                                                                               | Side effect       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------- |
+| `ask_user`                | Returns a question object with optional options. Stops the stream.                                     | Trace row         |
+| `fetch_material`          | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.                              | Nested LLM call   |
+| `webfetch`                | Fetches the URL through `safeFetchText()` (guarded, bounded).                                          | Outbound HTTP     |
+| `extract_concepts`        | Returns the `terms` array that the model supplies in the tool input.                                   | Trace row         |
+| `evaluate_quality`        | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below).                   | Nested LLM call   |
+| `generate_flashcards`     | Validates cards with `parseFlashcards()` and returns them.                                             | Trace row         |
+| `generate_notes`          | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).                      | Trace row         |
+| `generate_questions`      | Validates each question with `TransferQuestionSchema` and returns the valid ones.                      | Trace row         |
+| `list_decks`              | Lists or searches readable decks; one bounded page with IDs, names, card counts.                       | Read only         |
+| `get_deck`                | Reads one readable deck by ID.                                                                         | Read only         |
+| `list_topics`             | Lists or searches readable topics; one bounded page with ID, name, card count and visibility.          | Read only         |
+| `list_flashcards`         | Lists or searches readable cards by text, deck IDs, topic IDs or untagged; supports sorting.           | Read only         |
+| `get_flashcard`           | Reads one readable card by ID.                                                                         | Read only         |
+| `list_question_banks`     | Lists or searches readable question banks.                                                             | Read only         |
+| `list_questions`          | Lists or searches readable questions by text, bank or type.                                            | Read only         |
+| `get_question`            | Reads one readable question by ID.                                                                     | Read only         |
+| `reveal_question`         | Reveals one question through the study-reveal path; records exposure.                                  | Exposure row      |
+| `create_deck`             | Creates a personal deck with a name (1-128) and optional description (0-255). Needs approval.          | Deck row          |
+| `update_deck`             | Updates a deck's name or description. Needs approval.                                                  | Deck row          |
+| `delete_deck`             | Deletes a deck and its cards (cascade). Needs approval.                                                | Deck row          |
+| `create_topic`            | Creates a personal topic with a name (1-64). Needs approval.                                           | Topic row         |
+| `add_flashcards`          | Adds 1-50 cards (front and back 1-5000) to a deck, optionally with up to 50 topic IDs. Needs approval. | Flashcard rows    |
+| `update_flashcard`        | Updates one card's front, back or topic IDs. Needs approval.                                           | Flashcard row     |
+| `update_flashcard_topics` | Adds, removes or replaces topics on 1-50 cards with up to 50 topic IDs. Needs approval.                | Flashcard links   |
+| `move_flashcards`         | Moves 1-50 cards to another deck. Needs approval.                                                      | Flashcard rows    |
+| `delete_flashcards`       | Deletes 1-50 cards. Needs approval.                                                                    | Flashcard rows    |
+| `create_question_bank`    | Creates a personal bank with a name (1-128) and optional description (0-255). Needs approval.          | Question bank row |
+| `update_question_bank`    | Updates a bank's name or description. Needs approval.                                                  | Question bank row |
+| `delete_question_bank`    | Deletes a bank and its questions; refuses a published-assessment bank. Needs approval.                 | Question bank row |
+| `add_questions`           | Adds 1-30 questions to a bank with the authoring rules. Needs approval.                                | Question rows     |
+| `update_question`         | Updates one question; type and answers travel together. Needs approval.                                | Question row      |
+| `move_question`           | Moves one question to another bank. Needs approval.                                                    | Question row      |
+| `delete_questions`        | Deletes 1-50 questions and reports skipped entries. Needs approval.                                    | Question rows     |
+| `finish`                  | Returns chat text or the final flashcard list. Stops the stream.                                       | Trace row         |
 
 `fetch_material` caps its nested call at the request's remaining hold; a hold that cannot pay returns the
 `NESTED_SKIPPED_NOTE` note and calls no model, and a generation cut by its cap ends with the budget marker.
@@ -141,16 +144,17 @@ The tool answers `{ type: 'questions', questions, dropped, issues }` with the qu
 The read tools in `packages/server/src/agents/tools/read/` let Agent Q look up the caller's existing
 flashcard and question content before answering about it or acting on it:
 
-| Tool                  | Input (optional unless noted)                    | Output                                                                                                                      |
-| --------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `list_decks`          | `query`, `cursor`                                | `deck_list`: `decks[{id, name, description, cardCount, visibility}]`, `hasMore`, `nextCursor`, `total`                      |
-| `get_deck`            | `deckId` (required)                              | `deck`: `{id, name, description, cardCount, visibility}`                                                                    |
-| `list_flashcards`     | `query`, `deckId`, `topicId`, `cursor`           | `flashcard_list`: `flashcards[{id, front, back, deckId, deckName, topics[{id, name}]}]`, `hasMore`, `nextCursor`            |
-| `get_flashcard`       | `flashcardId` (required)                         | `flashcard`: one card in the same shape                                                                                     |
-| `list_question_banks` | `query`, `cursor`                                | `question_bank_list`: `questionBanks[{id, name, description, questionCount, visibility}]`, `hasMore`, `nextCursor`, `total` |
-| `list_questions`      | `query`, `bankId`, `type`, `page`                | `question_list`: `questions[]`, `page`, `hasMore`, `total`                                                                  |
-| `get_question`        | `questionId` (required)                          | `question`: one question                                                                                                    |
-| `reveal_question`     | `questionId` (required), `includeCorrectOptions` | `question_answer`: `questionId`, `questionType`, `explanation`, `modelAnswer`, `correctOptionIds`                           |
+| Tool                  | Input (optional unless noted)                                               | Output                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `list_decks`          | `query`, `cursor`                                                           | `deck_list`: `decks[{id, name, description, cardCount, visibility}]`, `hasMore`, `nextCursor`, `total`                      |
+| `get_deck`            | `deckId` (required)                                                         | `deck`: `{id, name, description, cardCount, visibility}`                                                                    |
+| `list_topics`         | `query`, `cursor`                                                           | `topic_list`: `topics[{id, name, flashcardCount, visibility}]`, `hasMore`, `nextCursor`, `total`                            |
+| `list_flashcards`     | `query`, `deckIds`, `topicIds`, `untagged`, `sortBy`, `sortOrder`, `cursor` | `flashcard_list`: `flashcards[{id, front, back, deckId, deckName, topics[{id, name}]}]`, `hasMore`, `nextCursor`            |
+| `get_flashcard`       | `flashcardId` (required)                                                    | `flashcard`: one card in the same shape                                                                                     |
+| `list_question_banks` | `query`, `cursor`                                                           | `question_bank_list`: `questionBanks[{id, name, description, questionCount, visibility}]`, `hasMore`, `nextCursor`, `total` |
+| `list_questions`      | `query`, `bankId`, `type`, `page`                                           | `question_list`: `questions[]`, `page`, `hasMore`, `total`                                                                  |
+| `get_question`        | `questionId` (required)                                                     | `question`: one question                                                                                                    |
+| `reveal_question`     | `questionId` (required), `includeCorrectOptions`                            | `question_answer`: `questionId`, `questionType`, `explanation`, `modelAnswer`, `correctOptionIds`                           |
 
 Every list asks the existing controller for at most `READ_PAGE_SIZE` (20) rows and cuts the answer to
 20 again, so a controller that returns more cannot flood the model context. Cursor lists answer
@@ -180,26 +184,33 @@ the user asks to see an answer.
 
 ### Acting on existing flashcard content (#1999)
 
-Seven write tools in `packages/server/src/agents/tools/write/` let Agent Q change the caller's
-existing decks and cards. Every tool declares `needsApproval: true`, calls the existing controller
+Nine write tools in `packages/server/src/agents/tools/write/` let Agent Q change the caller's
+existing decks, topics and cards. Every tool declares `needsApproval: true`, calls the existing controller
 with the caller's `RequestContext` from `conversationStorage`, and answers one discriminated output
 or `{ type: 'error', error: <AppErrorCode> }`:
 
-| Tool                | Input                                                                                    | Output                                                               |
-| ------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `create_deck`       | `name` (trimmed, 1-128), optional `description` (0-255)                                  | `deck_created`: `deck{id, name, description, cardCount, visibility}` |
-| `update_deck`       | `deckId`, optional `name` (trimmed, 1-128), optional `description` (0-255); at least one | `deck_updated`: `deck`                                               |
-| `delete_deck`       | `deckId`                                                                                 | `deck_deleted`: `deckId`                                             |
-| `add_flashcards`    | `deckId`, `cards[{front, back}]` 1-50, text 1-5000                                       | `cards_added`: `deckId`, `added`, `flashcardIds`                     |
-| `update_flashcard`  | `flashcardId`, optional `front`/`back` 1-5000; at least one                              | `flashcard_updated`: `flashcardId`, `front`, `back`                  |
-| `move_flashcards`   | `sourceDeckId`, `targetDeckId`, `flashcardIds` 1-50                                      | `cards_moved`: `moved`, `sourceDeckId`, `targetDeckId`               |
-| `delete_flashcards` | `flashcardIds` 1-50                                                                      | `cards_deleted`: `deleted`                                           |
+| Tool                      | Input                                                                                    | Output                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `create_deck`             | `name` (trimmed, 1-128), optional `description` (0-255)                                  | `deck_created`: `deck{id, name, description, cardCount, visibility}` |
+| `update_deck`             | `deckId`, optional `name` (trimmed, 1-128), optional `description` (0-255); at least one | `deck_updated`: `deck`                                               |
+| `delete_deck`             | `deckId`                                                                                 | `deck_deleted`: `deckId`                                             |
+| `create_topic`            | `name` (trimmed, 1-64)                                                                   | `topic_created`: `topic{id, name}`                                   |
+| `add_flashcards`          | `deckId`, `cards[{front, back}]` 1-50, text 1-5000, optional `topicIds` 0-50             | `cards_added`: `deckId`, `added`, `flashcardIds`                     |
+| `update_flashcard`        | `flashcardId`, optional `front`/`back` 1-5000, optional `topicIds` 0-50; at least one    | `flashcard_updated`: `flashcardId`, `front`, `back`                  |
+| `update_flashcard_topics` | `flashcardIds` 1-50, `topicIds` 0-50, `operation` `add`/`remove`/`set`                   | `flashcard_topics_updated`: `updated`, `operation`                   |
+| `move_flashcards`         | `sourceDeckId`, `targetDeckId`, `flashcardIds` 1-50                                      | `cards_moved`: `moved`, `sourceDeckId`, `targetDeckId`               |
+| `delete_flashcards`       | `flashcardIds` 1-50                                                                      | `cards_deleted`: `deleted`                                           |
 
 `create_deck` never sends visibility or group links, so the new deck is always personal.
-`delete_deck` uses the existing controller delete path: the deck's cards delete by the existing
-cascade and every existing guard stays in place. `move_flashcards` sends `sourceDeckId` and
-`targetDeckId` to `batchMove`; the existing service moves any listed updatable card, the same as
-the HTTP route.
+`create_topic` sends `visibility: personal` explicitly, so a teacher's group scope cannot share the
+new topic with a class; the system prompt tells the model to call `list_topics` first and reuse an
+existing topic when it fits. `delete_deck` uses the existing controller delete path: the deck's cards
+delete by the existing cascade and every existing guard stays in place. `move_flashcards` sends
+`sourceDeckId` and `targetDeckId` to `batchMove`; the existing service moves any listed updatable
+card, the same as the HTTP route. `update_flashcard` with only `topicIds` reaches the service's
+topic-only update path, which replaces the card's topic links and skips the empty scalar card update.
+`update_flashcard_topics` calls `flashcardController.batchTopics`; a `set` with `topicIds: []` clears
+the selected cards' topics, and the service checks `flashcard.update` on every listed card.
 
 **Approval flow.** The first stream emits `tool-approval-request` and does not call `execute`. The
 chat UI shows Approve and Reject controls from `ToolApprovalBlock` with the action summary. The
@@ -213,26 +224,30 @@ cancelled. A write error keeps its existing code (for example `FORBIDDEN`, `NOT_
 throw becomes `INTERNAL_SERVER` with no message text. `TUTOR_TOOLS` stays
 `['ask_user', 'evaluate_quality']`, so tutor mode cannot write.
 
-**Batch cap and idempotency.** `add_flashcards`, `move_flashcards` and `delete_flashcards` cap
-their list at `WRITE_BATCH_MAX` (50) in both the input schema and the `execute` guard. A count
-outside 1-50 returns `UNPROCESSABLE_ENTITY` before any controller call, so no partial write happens;
+**Batch cap and idempotency.** `add_flashcards`, `update_flashcard_topics`, `move_flashcards`,
+`delete_flashcards` and `delete_questions` cap their card lists at `WRITE_BATCH_MAX` (50) in both
+the input schema and the `execute` guard. `add_flashcards`, `update_flashcard` and
+`update_flashcard_topics` also cap `topicIds` at 50 before any controller call. A count outside
+the cap returns `UNPROCESSABLE_ENTITY` before any controller call, so no partial write happens;
 the model splits a larger request into batches. `add_flashcards` derives a UUID-shaped idempotency
 key from a SHA-256 of `userId:toolCallId` and passes it to `bulkCreate`; a retry of the same
 approved tool call uses the same `flashcard_batch_keys` entry and writes the batch once, while a
 new model call gets a new key.
 
 **Data access.** Write tool modules import no Supabase client and call no table or RPC. They call
-the existing flashcard and deck controllers with the stored `RequestContext`, which re-checks RBAC,
+the existing flashcard, topic, deck and question controllers with the stored `RequestContext`, which re-checks RBAC,
 organisation scope and plan limits at execution time. No tool input accepts a user or organisation
 identity. The chat route's `onStepFinish` `tool_call` trace for a write tool carries only IDs,
-counts and field-presence flags, never card text, deck names or descriptions. The
+counts, operation and field-presence flags (`hasTopicIds` included), never card text, topic names,
+deck names or descriptions. The
 `experimental_onStepStart` step trace keeps its existing `promptPreview` of the last message.
 
 **Cache invalidation.** `successfulWriteCallIds` in `apps/web/src/lib/ai-mutation-tools.ts` finds
 write-tool parts with `output-available` and a non-error output. On a new ID, `useAiChat`
-invalidates `flashcardKeys.all` (`['flashcards']`), `questionKeys.all` (`['questions']`) and
-`usageKeys.all` (`['me', 'usage']`). Denied, failed and error-coded calls invalidate nothing. The
-existing `aiKeys.usage` invalidation on finish stays unchanged.
+invalidates `flashcardKeys.all` (`['flashcards']`), `topicKeys.all` (`['topics']`),
+`questionKeys.all` (`['questions']`) and `usageKeys.all` (`['me', 'usage']`). Denied, failed and
+error-coded calls invalidate nothing. The existing `aiKeys.usage` invalidation on finish stays
+unchanged.
 
 ### Acting on existing question banks and questions (#2000)
 
