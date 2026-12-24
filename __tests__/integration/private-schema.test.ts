@@ -1,6 +1,7 @@
 /**
  * The `private` schema holds what is not a client RPC (#1947, ADR-0021): the signed-in and
- * server roles may use it, `anon` may not, and the API does not serve it.
+ * server roles may use it, `anon` may not, and the API does not serve it. The schema and its
+ * grants come from `20261219220000_practice_read_scope_and_cards_page.sql`.
  *
  * The privilege check needs `SUPABASE_DB_URL`, which the `integration` job exports.
  */
