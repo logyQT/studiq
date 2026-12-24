@@ -181,12 +181,51 @@ describe('resolveSetupState', () => {
       ).toMatchObject({ step: 'done', destination: '/edu' });
     });
 
-    it('sends a completed educator without a space to /edu', () => {
+    it('gives a completed educator without a space the action step', () => {
       expect(
         resolveSetupState(
-          input({ accountType: AccountType.EDUCATOR, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+          input({
+            accountType: AccountType.EDUCATOR,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            origin: 'returning',
+          }),
+        ),
+      ).toMatchObject({
+        step: 'action',
+        persona: AccountType.EDUCATOR,
+        actions: ['create', 'join'],
+        origin: 'returning',
+      });
+    });
+
+    it('sends a completed educator with a space to /edu', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+          }),
         ),
       ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+
+    it('gives a completed educator with a spent token and no space the action step', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            intent: 'join',
+            token: 'spent-token',
+            inviteTokenState: 'spent',
+          }),
+        ),
+      ).toMatchObject({
+        step: 'action',
+        persona: AccountType.EDUCATOR,
+        actions: ['create', 'join'],
+      });
     });
   });
 
@@ -205,12 +244,21 @@ describe('resolveSetupState', () => {
       ).toMatchObject({ step: 'done', destination: '/manage' });
     });
 
-    it('sends a completed manager without a space to /manage', () => {
+    it('gives a completed manager without a space the action step', () => {
       expect(
         resolveSetupState(
-          input({ accountType: AccountType.MANAGER, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+          input({
+            accountType: AccountType.MANAGER,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            origin: 'returning',
+          }),
         ),
-      ).toMatchObject({ step: 'done', destination: '/manage' });
+      ).toMatchObject({
+        step: 'action',
+        persona: AccountType.MANAGER,
+        actions: ['create', 'join'],
+        origin: 'returning',
+      });
     });
   });
 
@@ -357,6 +405,20 @@ describe('resolveSetupProgress', () => {
     ).toBeNull();
   });
 
+  it('returns no count on the returning action step of a completed staff account', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            origin: 'returning',
+          }),
+        ),
+      ),
+    ).toBeNull();
+  });
+
   it('returns no count once setup is complete during a join intent', () => {
     expect(
       resolveSetupProgress(
@@ -470,6 +532,7 @@ describe('the row and the claim (ADR-0016 §4.3)', () => {
         input({
           accountType: AccountType.EDUCATOR,
           rowAccountType: null,
+          orgsCount: 1,
           setupCompletedAt: '2026-12-12T10:00:00Z',
           origin: 'returning',
         }),

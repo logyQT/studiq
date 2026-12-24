@@ -285,3 +285,8 @@ Metric labels must stay bounded. **Never** use `user_id` or `trace_id` as a
 metric label. Allowed: `http.method`, `http.route`, `http.status_code`,
 `service.name`, `code.function`, `account_type`. `trace_id` belongs on spans
 and logs only.
+
+## Setup funnel
+
+The first-run setup funnel definitions and its Loki/Tempo queries live in
+[`docs/setup-funnel.md`](./setup-funnel.md).

@@ -2,12 +2,15 @@
 
 import type { useTranslations } from 'next-intl';
 import { type ReactNode, useState } from 'react';
+import { AssignmentStatusFilter } from '@/components/assignments/assignment-status-filter';
 import { CollectionPageHeader } from '@/components/shared/collection-page-header';
 import { NoResultsState } from '@/components/shared/empty-state';
 import { PageToolbar } from '@/components/shared/page-toolbar';
 import { SortSelect } from '@/components/shared/sort-select';
+import { usePersistedState } from '@/hooks/use-persisted-state';
 import type { SortOption } from '@/lib/content-sort-options';
 import type { ListEmptyView } from '@/lib/list-empty-view';
+import type { AssignmentStatusOption } from '@/lib/student-assignment-list';
 
 interface AssignmentListHeaderProps {
   title: string;
@@ -19,16 +22,32 @@ export function AssignmentListHeader({ title, action }: AssignmentListHeaderProp
   return <CollectionPageHeader title={title} trailing={action} />;
 }
 
-/** Search and sort state for one assignment list, kept on the client. */
-export function useAssignmentListState(defaultSort: string) {
+interface AssignmentStatusStateOptions<TStatus extends string> {
+  storageKey: string;
+  defaultValue: TStatus;
+  parse: (value: unknown) => TStatus;
+}
+
+/** Search, sort and persisted status state for one assignment list, kept on the client. */
+export function useAssignmentListState<TStatus extends string>(
+  defaultSort: string,
+  statusOptions: AssignmentStatusStateOptions<TStatus>,
+) {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState(defaultSort);
+  const [status, setStatus] = usePersistedState<TStatus>(
+    statusOptions.storageKey,
+    statusOptions.defaultValue,
+    statusOptions.parse,
+  );
 
   return {
     search,
     sort,
+    status,
     onSearchChange: setSearch,
     onSortChange: (sortBy: string, sortOrder: string) => setSort(`${sortBy}:${sortOrder}`),
+    onStatusChange: (value: string) => setStatus(statusOptions.parse(value)),
   };
 }
 
@@ -37,18 +56,26 @@ interface AssignmentListToolbarProps {
   onSearchChange: (value: string) => void;
   searchPlaceholder: string;
   clearSearchLabel: string;
+  status: string;
+  onStatusChange: (value: string) => void;
+  statusOptions: AssignmentStatusOption[];
+  statusLabel: string;
   sort: string;
   onSortChange: (sortBy: string, sortOrder: string) => void;
   sortOptions: SortOption[];
   sortLabel: string;
 }
 
-/** The shared second row: the growing search field followed by the sort control. */
+/** The shared second row: the growing search field, the status filter and the sort control. */
 export function AssignmentListToolbar({
   search,
   onSearchChange,
   searchPlaceholder,
   clearSearchLabel,
+  status,
+  onStatusChange,
+  statusOptions,
+  statusLabel,
   sort,
   onSortChange,
   sortOptions,
@@ -66,7 +93,14 @@ export function AssignmentListToolbar({
         clearLabel: clearSearchLabel,
       }}
       growSearch
+      alwaysVisible
     >
+      <AssignmentStatusFilter
+        value={status}
+        onChange={onStatusChange}
+        options={statusOptions}
+        ariaLabel={statusLabel}
+      />
       <SortSelect
         sortBy={sortBy}
         sortOrder={sortOrder}
@@ -83,6 +117,11 @@ interface AssignmentListFrameProps {
   t: ReturnType<typeof useTranslations>;
   search: string;
   onSearchChange: (value: string) => void;
+  status: string;
+  onStatusChange: (value: string) => void;
+  statusOptions: AssignmentStatusOption[];
+  statusLabel: string;
+  onClearFilters: () => void;
   sort: string;
   onSortChange: (sortBy: string, sortOrder: string) => void;
   sortOptions: SortOption[];
@@ -90,11 +129,16 @@ interface AssignmentListFrameProps {
   children: ReactNode;
 }
 
-/** Toolbar over the list body, with the shared no-results state when a search hid every row. */
+/** Toolbar over the list body, with the shared no-results state when a filter hid every row. */
 export function AssignmentListFrame({
   t,
   search,
   onSearchChange,
+  status,
+  onStatusChange,
+  statusOptions,
+  statusLabel,
+  onClearFilters,
   sort,
   onSortChange,
   sortOptions,
@@ -108,6 +152,10 @@ export function AssignmentListFrame({
         onSearchChange={onSearchChange}
         searchPlaceholder={t('search_placeholder')}
         clearSearchLabel={t('clear_search')}
+        status={status}
+        onStatusChange={onStatusChange}
+        statusOptions={statusOptions}
+        statusLabel={statusLabel}
         sort={sort}
         onSortChange={onSortChange}
         sortOptions={sortOptions}
@@ -118,7 +166,7 @@ export function AssignmentListFrame({
         <NoResultsState
           query={emptyView.query}
           subject={t('no_results_subject')}
-          onClear={() => onSearchChange('')}
+          onClear={onClearFilters}
         />
       ) : (
         children
@@ -132,11 +180,12 @@ export function AssignmentListGrid({ children }: { children: ReactNode }) {
   return <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{children}</div>;
 }
 
-/** Loading placeholder aligned with the shared growing toolbar. */
+/** Loading placeholder aligned with the visible toolbar controls. */
 export function AssignmentListToolbarSkeleton() {
   return (
-    <div className="flex flex-wrap items-center gap-3 max-sm:hidden" aria-hidden>
+    <div className="flex flex-wrap items-center gap-3" aria-hidden>
       <div className="h-9 min-w-0 flex-1 basis-full rounded-md bg-muted animate-pulse lg:basis-0" />
+      <div className="h-9 w-32 rounded-md bg-muted animate-pulse" />
       <div className="h-9 w-48 rounded-md bg-muted animate-pulse" />
     </div>
   );

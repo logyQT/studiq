@@ -77,6 +77,26 @@ export function clearsInviteHandoff(input: {
 }
 
 /**
+ * Bounded reason for a failed join or create event (ADR-0016 §4.11). The
+ * class-invitation refusal is not a wrong code and gets its own reason; a
+ * transport failure maps to `network`, and every other server failure to
+ * `server`. Every kind is mapped so the event schema can never receive a raw
+ * server code or free text.
+ */
+export type SetupEventFailureReason =
+  'invalid-code' | 'expired-code' | 'class-invite' | 'org-full' | 'server' | 'network';
+
+export function setupFailureReason(error: SetupSubmitError): SetupEventFailureReason {
+  if (error.kind === 'server') {
+    return error.code === 'NETWORK_ERROR' ? 'network' : 'server';
+  }
+  if (error.kind === 'already-used') return 'expired-code';
+  if (error.kind === 'class-invite') return 'class-invite';
+  if (error.kind === 'org-full') return 'org-full';
+  return 'invalid-code';
+}
+
+/**
  * The completion fact, server first. `profiles.setup_completed_at` is written by
  * the finalize packet and reported by `/setup/state`; the local value only
  * covers a read that has not landed yet, so a remount or a reload keeps the
