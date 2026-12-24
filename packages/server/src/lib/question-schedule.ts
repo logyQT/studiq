@@ -51,7 +51,7 @@ export function transition(
   state: QuestionScheduleState | null,
   { correct, questionVersion, now }: SubmittedAnswer,
 ): QuestionScheduleState {
-  const stored = state ?? freshState(questionVersion, now);
+  const stored = state === null ? freshState(questionVersion, now) : state;
   // An edited question is a different question: its history no longer describes it.
   const current =
     stored.questionVersion === questionVersion ? stored : { ...stored, stage: 0, ...NO_ANSWER };
