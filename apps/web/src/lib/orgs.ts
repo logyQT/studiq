@@ -1,4 +1,5 @@
 import type { ActiveScope } from '@studiq/authz';
+import type { BrandingSnapshot } from '@studiq/palette';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '@/lib/api';
 import {
@@ -7,6 +8,7 @@ import {
   settleChosenAutoSelect,
   supersedeAutoSelect,
 } from '@/lib/org-auto-select';
+import { brandingKeys, entitlementKeys } from '@/lib/query-keys';
 
 export interface OrgMembership {
   id: string;
@@ -60,6 +62,32 @@ export function withActiveOrg(
 export interface SwitchOrgAnswer {
   scope: 'org' | 'personal';
   orgId: string | null;
+  /** What the target organization paints; null for personal scope and without the entitlement. */
+  branding: BrandingSnapshot | null;
+}
+
+/**
+ * Put a switch answer into the cache. The branding goes in first, so no render
+ * sees the new organization without it. Only the latest switch is kept: an
+ * older snapshot must not paint when its organization is entered another way.
+ *
+ * Entitlements cached from an earlier visit to the target are dropped for the
+ * same reason: they predate this answer and would outrank it until the refetch.
+ * An entry on screen belongs to the organization already active and stays.
+ */
+export function applySwitchAnswer(
+  queryClient: QueryClient,
+  orgId: string | null,
+  branding: BrandingSnapshot | null,
+): void {
+  queryClient.removeQueries({ queryKey: brandingKeys.all });
+  queryClient.removeQueries({
+    queryKey: entitlementKeys.org(orgId),
+    type: 'inactive',
+  });
+  if (orgId) queryClient.setQueryData(brandingKeys.switched(orgId), branding);
+  queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) => withActiveOrg(previous, orgId));
+  void queryClient.invalidateQueries({ queryKey: ['orgs'] });
 }
 
 /**
@@ -91,7 +119,6 @@ export async function switchScope(
     if (answer.scope === 'personal') resetAutoSelect(userId);
     else settleChosenAutoSelect(userId);
   }
-  queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) => withActiveOrg(previous, orgId));
-  void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+  applySwitchAnswer(queryClient, orgId, answer.branding);
   return answer;
 }

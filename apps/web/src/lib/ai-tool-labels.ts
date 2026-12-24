@@ -17,6 +17,7 @@ const TOOL_USE_KEYS: Record<string, string> = {
   generate_questions: 'tool_use_generate_questions',
   list_decks: 'tool_use_list_decks',
   get_deck: 'tool_use_get_deck',
+  list_topics: 'tool_use_list_topics',
   list_flashcards: 'tool_use_list_flashcards',
   get_flashcard: 'tool_use_get_flashcard',
   list_question_banks: 'tool_use_list_question_banks',
@@ -26,8 +27,10 @@ const TOOL_USE_KEYS: Record<string, string> = {
   create_deck: 'tool_use_create_deck',
   update_deck: 'tool_use_update_deck',
   delete_deck: 'tool_use_delete_deck',
+  create_topic: 'tool_use_create_topic',
   add_flashcards: 'tool_use_add_flashcards',
   update_flashcard: 'tool_use_update_flashcard',
+  update_flashcard_topics: 'tool_use_update_flashcard_topics',
   move_flashcards: 'tool_use_move_flashcards',
   delete_flashcards: 'tool_use_delete_flashcards',
   create_question_bank: 'tool_use_create_question_bank',
@@ -45,6 +48,7 @@ const TOOL_ERROR_KEYS: Record<string, string> = {
   generate_questions: 'tool_error_generate_questions',
   list_decks: 'tool_error_list_decks',
   get_deck: 'tool_error_get_deck',
+  list_topics: 'tool_error_list_topics',
   list_flashcards: 'tool_error_list_flashcards',
   get_flashcard: 'tool_error_get_flashcard',
   list_question_banks: 'tool_error_list_question_banks',
@@ -54,8 +58,10 @@ const TOOL_ERROR_KEYS: Record<string, string> = {
   create_deck: 'tool_error_create_deck',
   update_deck: 'tool_error_update_deck',
   delete_deck: 'tool_error_delete_deck',
+  create_topic: 'tool_error_create_topic',
   add_flashcards: 'tool_error_add_flashcards',
   update_flashcard: 'tool_error_update_flashcard',
+  update_flashcard_topics: 'tool_error_update_flashcard_topics',
   move_flashcards: 'tool_error_move_flashcards',
   delete_flashcards: 'tool_error_delete_flashcards',
   create_question_bank: 'tool_error_create_question_bank',
@@ -127,6 +133,11 @@ export function toolResultLabel(
         ? t('tool_result_get_deck_named', { name: deck.name })
         : t('tool_result_get_deck_unnamed');
     }
+    case 'list_topics':
+      return t('tool_result_list_topics', {
+        count: countOf(o?.topics),
+        hasMore: hasMoreValue(o),
+      });
     case 'list_flashcards':
       return t('tool_result_list_flashcards', {
         count: countOf(o?.flashcards),
@@ -162,12 +173,18 @@ export function toolResultLabel(
     }
     case 'delete_deck':
       return t('tool_result_delete_deck');
+    case 'create_topic':
+      return t('tool_result_create_topic');
     case 'add_flashcards':
       return t('tool_result_add_flashcards', {
         count: typeof o?.added === 'number' ? o.added : 0,
       });
     case 'update_flashcard':
       return t('tool_result_update_flashcard');
+    case 'update_flashcard_topics':
+      return t('tool_result_update_flashcard_topics', {
+        count: typeof o?.updated === 'number' ? o.updated : 0,
+      });
     case 'move_flashcards':
       return t('tool_result_move_flashcards', {
         count: typeof o?.moved === 'number' ? o.moved : 0,
@@ -253,6 +270,8 @@ export function toolApprovalSummary(
       return withFields(t('approval_summary_update_deck', { deckId }), nameDescriptionFields(o, t));
     case 'delete_deck':
       return t('approval_summary_delete_deck', { deckId });
+    case 'create_topic':
+      return t('approval_summary_create_topic', { name: boundedText(o.name) });
     case 'add_flashcards': {
       const count = listLength(o.cards);
       const cards = recordsOf(o.cards);
@@ -264,6 +283,9 @@ export function toolApprovalSummary(
       );
       const more = count - preview.length;
       if (more > 0) preview.push(t('approval_cards_more', { count: more }));
+      if (Array.isArray(o.topicIds)) {
+        preview.push(t('approval_field_topics', { count: o.topicIds.length }));
+      }
       return withFields(t('approval_summary_add_flashcards', { count, deckId }), preview);
     }
     case 'update_flashcard': {
@@ -272,8 +294,15 @@ export function toolApprovalSummary(
       if (front) fields.push(t('approval_field_front', { value: front }));
       const back = boundedText(o.back);
       if (back) fields.push(t('approval_field_back', { value: back }));
+      if (Array.isArray(o.topicIds)) {
+        fields.push(t('approval_field_topics', { count: o.topicIds.length }));
+      }
       const flashcardId = typeof o.flashcardId === 'string' ? o.flashcardId : '?';
       return withFields(t('approval_summary_update_flashcard', { flashcardId }), fields);
+    }
+    case 'update_flashcard_topics': {
+      const count = listLength(o.flashcardIds);
+      return t('approval_summary_update_flashcard_topics', { count });
     }
     case 'move_flashcards': {
       const count = listLength(o.flashcardIds);
