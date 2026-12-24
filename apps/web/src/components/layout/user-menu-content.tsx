@@ -1,6 +1,6 @@
 'use client';
 
-import { guardedLeave } from '@/lib/leave-guard';
+import { guardedLeave, leaveDocument } from '@/lib/leave-guard';
 import { DropdownMenuItem, DropdownMenuSeparator, UserAvatar } from '@studiq/ui';
 import {
   ArrowRight,
@@ -71,9 +71,9 @@ async function handleLogout(userId: string | null) {
   try {
     const res = await fetch('/api/v1/auth/logout', { method: 'POST' });
     if (!res.ok) throw new Error('Logout failed');
-    window.location.href = '/login';
+    leaveDocument('/login');
   } catch {
-    window.location.href = '/login';
+    leaveDocument('/login');
   }
 }
 
@@ -163,7 +163,8 @@ export function UserMenuLogout({
     <MenuEntry
       variant={variant}
       onSelect={() => {
-        void handleLogout(user?.id ?? null);
+        // Asked before the request: the session is gone once it is posted.
+        guardedLeave(() => void handleLogout(user?.id ?? null));
         onItemClick?.();
       }}
       destructive

@@ -110,5 +110,6 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
   `member.manage`), co nie wpływa na listy treści.
 - Strona roli otwiera się też z linku i po odświeżeniu. „Zapisz uprawnienia” jest nieaktywne,
   dopóki nic nie zmieniono. Zmieniony szkic ostrzega przed wyjściem („Wyjść bez
-  zapisywania?”: „Zostań” / „Wyjdź”). Nieznany identyfikator roli pokazuje kartę „Nie
+  zapisywania?”: „Zostań” / „Wyjdź”), także po nieudanym zapisie, przy „Wstecz”, skrócie
+  „g h” i „Wyloguj się”. Przeładowanie strony pyta oknem przeglądarki. Nieznany identyfikator roli pokazuje kartę „Nie
   znaleziono roli”.

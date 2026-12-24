@@ -19,6 +19,15 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 }
 
 /**
+ * A full page load for a navigation the caller has already let go, so the browser does not ask
+ * a second time.
+ */
+export function leaveDocument(href: string): void {
+  window.removeEventListener('beforeunload', onBeforeUnload);
+  window.location.href = href;
+}
+
+/**
  * Holds back every way out of a page with a changed draft until the returned function is called.
  * `hold` gets the navigation that was stopped; `push` is the router's, for a clicked link.
  *

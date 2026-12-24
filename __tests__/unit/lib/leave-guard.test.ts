@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { armLeaveGuard, guardedLeave, type Proceed } from '@/lib/leave-guard';
+import { armLeaveGuard, guardedLeave, leaveDocument, type Proceed } from '@/lib/leave-guard';
 
 class FakeElement {
   target = '';
@@ -72,6 +72,26 @@ function traverse(key: string, navigationType = 'traverse'): Event {
 describe('armLeaveGuard', () => {
   it('asks the browser to prompt on a reload or a closed tab', () => {
     expect(unload().defaultPrevented).toBe(true);
+  });
+
+  it('asks older WebKit too, which reads only `returnValue`', () => {
+    const event = Object.assign(new Event('beforeunload'), { preventDefault: vi.fn() });
+    const written: unknown[] = [];
+    Object.defineProperty(event, 'returnValue', {
+      set: (value: unknown) => void written.push(value),
+    });
+
+    windowTarget.dispatchEvent(event);
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(written).toEqual(['']);
+  });
+
+  it('leaves the document without a second prompt', () => {
+    leaveDocument('http://localhost/login');
+
+    expect(unload().defaultPrevented).toBe(false);
+    expect(window.location.href).toStrictEqual('http://localhost/login');
   });
 
   it('holds a link to another page and pushes it on leave', () => {

@@ -56,6 +56,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    sections on the API the pages call and on the user's own content pages.
  * 4. Changing the scope replaces the previous one (own → group → organization), so the
  *    saved permissions are live, not a one-off snapshot.
+ * 5. A changed draft warns before it is lost (#1820): the back control, a reload, a
+ *    failed save, the Back button, the „g h” shortcut and logout.
  */
 
 const CASE = 'MGR-ROL-03';
@@ -818,5 +820,20 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     // An id that names no role shows the not-found card, not a broken editor.
     await page.goto('/manage/roles/00000000-0000-4000-8000-000000000000');
     await expect(page.getByRole('heading', { name: 'Nie znaleziono roli' })).toBeVisible();
+
+    // Logout is asked before the session ends, and „Wyjdź” brings no second browser prompt.
+    await page.goto(`/manage/roles/${roleId}`);
+    await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
+    const logOut = async () => {
+      await page.locator('[data-sidebar="footer"] button').click();
+      await page.getByRole('menuitem', { name: 'Wyloguj się', exact: true }).click();
+    };
+    await logOut();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    expect((await page.request.get('/api/v1/me/orgs')).status(), 'still signed in').toBe(200);
+    await logOut();
+    await warning.getByRole('button', { name: 'Wyjdź' }).click();
+    await expect(page).toHaveURL(/\/login(\?|$)/);
   });
 });
