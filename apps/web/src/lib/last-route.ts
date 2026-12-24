@@ -1,3 +1,4 @@
+import { browserStorage } from '@/lib/browser-storage';
 import { parseStoredRoute, type StoredRoute } from '@/lib/launch-target';
 
 /**
@@ -9,19 +10,9 @@ export function lastRouteStorageKey(userId: string): string {
   return `studiq:last-route:${userId}`;
 }
 
-/** `localStorage`, or `null` on the server and when the browser refuses it. */
-function storage(): Storage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 export function readLastRoute(userId: string): StoredRoute | null {
   try {
-    return parseStoredRoute(storage()?.getItem(lastRouteStorageKey(userId)) ?? null);
+    return parseStoredRoute(browserStorage()?.getItem(lastRouteStorageKey(userId)) ?? null);
   } catch {
     return null;
   }
@@ -33,7 +24,7 @@ export function readLastRoute(userId: string): StoredRoute | null {
  */
 export function writeLastRoute(userId: string, value: StoredRoute): void {
   try {
-    storage()?.setItem(lastRouteStorageKey(userId), JSON.stringify(value));
+    browserStorage()?.setItem(lastRouteStorageKey(userId), JSON.stringify(value));
   } catch {
     // Ignored by design (see above).
   }
@@ -41,7 +32,7 @@ export function writeLastRoute(userId: string, value: StoredRoute): void {
 
 export function clearLastRoute(userId: string): void {
   try {
-    storage()?.removeItem(lastRouteStorageKey(userId));
+    browserStorage()?.removeItem(lastRouteStorageKey(userId));
   } catch {
     // Ignored by design (see above).
   }

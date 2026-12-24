@@ -3,10 +3,11 @@
 import type { EntitlementProfile } from '@studiq/authz';
 import { Badge } from '@studiq/ui';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlements } from '@/hooks/use-entitlements';
+import { browserStorage } from '@/lib/browser-storage';
 import { newGrantableKeys, seenKeysStorageKey, takeSeenKeys } from '@/lib/new-grantable-keys';
 import { getFeatureLabel } from '@/lib/pricing-features';
 
@@ -32,10 +33,14 @@ export function NewEntitlementsNotice({
   const [visit, setVisit] = useState<{ key: string; seen: string[] | null } | null>(null);
 
   // Read once per role: the marker is rewritten on read, and the notice must stay for the visit.
+  // A ref, not the state: Strict Mode runs the effect again before the state is applied.
+  const readKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!storageKey || !ceiling || visit?.key === storageKey) return;
-    setVisit({ key: storageKey, seen: takeSeenKeys(window.localStorage, storageKey, ceiling) });
-  }, [storageKey, ceiling, visit?.key]);
+    const storage = browserStorage();
+    if (!storage || !storageKey || !ceiling || readKey.current === storageKey) return;
+    readKey.current = storageKey;
+    setVisit({ key: storageKey, seen: takeSeenKeys(storage, storageKey, ceiling) });
+  }, [storageKey, ceiling]);
 
   if (!ceiling || visit?.key !== storageKey) return null;
   const added = newGrantableKeys({ ceiling, profile, seen: visit.seen });

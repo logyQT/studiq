@@ -28,6 +28,10 @@ function memory() {
   };
 }
 
+function refuse(): never {
+  throw new Error('SecurityError');
+}
+
 describe('takeSeenKeys', () => {
   it('returns the previous visit and records this one', () => {
     const storage = memory();
@@ -44,13 +48,18 @@ describe('takeSeenKeys', () => {
     expect(takeSeenKeys(storage, 'k', ceiling)).toEqual(['quiz']);
   });
 
-  it('reads a damaged or blocked marker as a first visit', () => {
+  it('reads a damaged marker as a first visit', () => {
     const storage = memory();
     storage.setItem('k', '{');
 
     expect(takeSeenKeys(storage, 'k', ceiling)).toBeNull();
+    expect(storage.getItem('k')).toBe(JSON.stringify(ceiling));
     storage.setItem('k', '"quiz"');
     expect(takeSeenKeys(storage, 'k', ceiling)).toBeNull();
+  });
+
+  it('reads blocked storage as a first visit', () => {
+    expect(takeSeenKeys({ getItem: refuse, setItem: refuse }, 'k', ceiling)).toBeNull();
   });
 
   it('keeps one marker per admin and role', () => {

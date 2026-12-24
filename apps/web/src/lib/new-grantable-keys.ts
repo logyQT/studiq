@@ -25,15 +25,19 @@ export function seenKeysStorageKey(userId: string, roleId: string): string {
   return `studiq:role-seen-entitlements:${userId}:${roleId}`;
 }
 
-/** Returns what the last visit saw and records this one. Blocked storage reports nothing. */
+/**
+ * Returns what the last visit saw and records this one. Blocked storage reports nothing, and a
+ * damaged marker is replaced.
+ */
 export function takeSeenKeys(
   storage: FlagStorage,
   key: string,
   ceiling: readonly string[],
 ): string[] | null {
   try {
-    const stored: unknown = JSON.parse(String(storage.getItem(key)));
+    const raw = storage.getItem(key);
     storage.setItem(key, JSON.stringify(ceiling));
+    const stored: unknown = JSON.parse(String(raw));
     return Array.isArray(stored) ? stored.filter((item) => typeof item === 'string') : null;
   } catch {
     return null;

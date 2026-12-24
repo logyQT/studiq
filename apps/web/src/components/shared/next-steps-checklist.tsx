@@ -12,6 +12,7 @@ import { useEntitlements } from '@/hooks/use-entitlements';
 import { useGroupOptions } from '@/hooks/use-group-options';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPost } from '@/lib/api';
+import { browserStorage } from '@/lib/browser-storage';
 import { DEFAULT_COLLECTION_FILTERS } from '@/lib/collection-filters';
 import { ORG_MEMBERS_URL } from '@/lib/nav-prefetch';
 import {
@@ -52,15 +53,6 @@ interface OrganizationBranding {
 
 /** Every read is fresh on each mount, so a step ticks when the caller comes back (#347). */
 const FRESH = { staleTime: 0, refetchOnWindowFocus: false } as const;
-
-function browserStorage(): FlagStorage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 /** The one "Next steps" card of `/app`, `/edu` and `/manage` (ADR-0016 §4.10). */
 export function NextStepsChecklist({ persona }: { persona: AccountType }) {
