@@ -134,8 +134,9 @@ Rules:
 
 **Personas are global; roles are per-org. A role never overrides a persona.**
 
-- One persona per user, set at signup. Switching the active org does **not**
-  change it. There is no per-org persona.
+- One persona per user, set during first-run setup. Switching the active org does **not**
+  change it. There is no per-org persona. The account page (`/app/account`,
+  `/edu/account`, `/manage/account`) lets the user change it later (ADR-0016 §4.12).
 - An org role grants authority **inside that org only**. It cannot turn a user
   into a different persona, and a persona cannot grant org authority.
 - A persona is **not a ceiling** either: a `student` persona can hold the Admin
@@ -149,8 +150,8 @@ Rules:
   Admin, class creator gets Teacher — but that is an editable default, not an
   override.
 - A user who teaches in one org and studies in another holds `Teacher` in the
-  first and `Member` in the second; their persona stays whatever they signed up
-  as. That is precisely what roles are for.
+  first and `Member` in the second; their persona stays what they chose during
+  first-run setup. That is precisely what roles are for.
 - A persona change is a **global account change** (audited, support/self-service),
   never an org-scoped operation.
 

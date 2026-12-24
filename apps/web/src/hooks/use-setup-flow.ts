@@ -13,6 +13,7 @@ import {
   clearsInviteHandoff,
   resolveCompletionFact,
   resolveInviteTokenState,
+  setupFailureReason,
   type SetupSubmitError,
 } from '@/lib/setup-flow';
 import {
@@ -166,9 +167,15 @@ export function useSetupFlow() {
   const responsePersona = resolvePersonaFromDestination(responseDestination);
   const effectivePersona = claim ?? responsePersona ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
-  // A completion fact outranks the org read: a returning (or just-finished) run
-  // is Done even when that read is still settling or failed (ADR-0016 §4.1).
+  // A completion fact outranks the org read for a student: a returning (or
+  // just-finished) run is Done even when that read is still settling or failed
+  // (ADR-0016 §4.1). A completed staff caller still needs the settled org read
+  // because a staff account without an organisation gets the action step
+  // (§4.13), so the read decides between action and Done.
   const completed = setupCompletedAt !== null;
+  const staff =
+    effectivePersona === AccountType.EDUCATOR || effectivePersona === AccountType.MANAGER;
+  const skipOrgRead = !(completed && staff) && (isLocalChoice || completed);
 
   const origin: SetupOrigin = setupCompletedAt
     ? 'returning'
@@ -185,11 +192,11 @@ export function useSetupFlow() {
         // An untyped caller cannot read `/me/orgs`; once a local persona is
         // chosen, that 401 belongs to the untyped claim, not to this step. The
         // row read is session-only, so it answers for every caller.
-        isRowPending: isLocalChoice || completed ? false : stateQuery.isPending,
+        isRowPending: skipOrgRead ? false : stateQuery.isPending,
         orgsCount: orgs.length,
-        isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
-        isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
-        isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
+        isPending: skipOrgRead ? false : stateQuery.isPending || orgsPending,
+        isFetching: skipOrgRead ? false : stateQuery.isFetching || orgsFetching,
+        isError: skipOrgRead ? false : stateQuery.isError || orgsError,
         // The untyped join branch of the resolver is the invite handoff: the
         // accept writes the persona from the invitation row, so the token is
         // enough and no local persona is needed (ADR-0016 §4.1, §4.5).
@@ -204,8 +211,7 @@ export function useSetupFlow() {
       effectivePersona,
       authLoading,
       rowAccountType,
-      isLocalChoice,
-      completed,
+      skipOrgRead,
       orgs.length,
       stateQuery.isPending,
       stateQuery.isFetching,
@@ -224,16 +230,34 @@ export function useSetupFlow() {
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
 
+  // A spent token must not reopen the join form on the returning staff action step (§4.13).
+  const staffActionAfterSpentToken =
+    inviteTokenState === 'spent' &&
+    token !== null &&
+    state.step === 'action' &&
+    state.actions.includes('create');
+  const clearSpentHandoff =
+    inviteTokenState === 'spent' &&
+    token !== null &&
+    (state.step === 'done' || staffActionAfterSpentToken);
+  const effectiveSelectedAction = staffActionAfterSpentToken ? null : selectedAction;
+  const effectiveFormOpen = staffActionAfterSpentToken ? false : formOpen;
+
   // A reload into a spent token from an old tab has no packet to clear the URL.
   // The clear is the completed answer's, and only a spent token produces it: an
   // incomplete account keeps the handoff (the join step is where its bounded
   // "already used" message belongs), and a usable token keeps the join step
   // (#1877, D-R2-1, R3-B1).
   useEffect(() => {
-    if (state.step !== 'done' || inviteTokenState !== 'spent' || !token) return;
+    if (!clearSpentHandoff) return;
     setHandoff({ intent: null, token: null });
+    if (staffActionAfterSpentToken) {
+      setSelectedAction(null);
+      setFormOpen(false);
+      setSubmitError(null);
+    }
     dropHandoffFromUrl();
-  }, [inviteTokenState, state.step, token]);
+  }, [clearSpentHandoff, staffActionAfterSpentToken]);
 
   const emit = useCallback((event: string, extra?: Record<string, string>) => {
     void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
@@ -286,13 +310,13 @@ export function useSetupFlow() {
   }, []);
 
   const back = useCallback(() => {
-    if (formOpen) {
+    if (effectiveFormOpen) {
       setFormOpen(false);
       setSubmitError(null);
       return;
     }
     if (claim === null) backToType();
-  }, [claim, formOpen, backToType]);
+  }, [claim, effectiveFormOpen, backToType]);
 
   const chooseAction = useCallback(
     (action: SetupAction) => {
@@ -319,8 +343,8 @@ export function useSetupFlow() {
 
   const next = useCallback(() => {
     const primary: SetupAction = effectivePersona === AccountType.STUDENT ? 'join' : 'create';
-    chooseAction(selectedAction ?? preselectedAction ?? primary);
-  }, [chooseAction, effectivePersona, preselectedAction, selectedAction]);
+    chooseAction(effectiveSelectedAction ?? preselectedAction ?? primary);
+  }, [chooseAction, effectivePersona, preselectedAction, effectiveSelectedAction]);
 
   const submit = useCallback(
     async (action: SetupAction, payload: { token?: string; name?: string }) => {
@@ -401,9 +425,25 @@ export function useSetupFlow() {
           });
         }
 
+        if (action === 'join') {
+          emit('setup.join_completed', {
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        } else if (action === 'create') {
+          emit('setup.create_completed', {
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        }
+
         return response;
       } catch (error) {
-        setSubmitError(classifySetupError(error));
+        const failure = classifySetupError(error);
+        setSubmitError(failure);
+        if (action === 'join') {
+          emit('setup.join_failed', { reason: setupFailureReason(failure) });
+        } else if (action === 'create') {
+          emit('setup.create_failed', { reason: setupFailureReason(failure) });
+        }
         return false;
       } finally {
         setIsSubmitting(false);
@@ -463,8 +503,8 @@ export function useSetupFlow() {
     destination,
     claim,
     persona: effectivePersona,
-    selectedAction,
-    formOpen,
+    selectedAction: effectiveSelectedAction,
+    formOpen: effectiveFormOpen,
     submitError,
     isSubmitting,
     selectPersona,
