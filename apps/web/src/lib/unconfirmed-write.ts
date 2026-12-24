@@ -34,7 +34,7 @@ export function deckAttemptKey(orgId: string | undefined, data: ContentFormValue
   return JSON.stringify([
     orgId,
     data.name.trim(),
-    data.description?.trim() ?? '',
+    (data.description || '').trim(),
     data.visibility,
     data.groupIds?.toSorted(),
   ]);
