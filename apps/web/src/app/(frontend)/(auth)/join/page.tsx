@@ -33,7 +33,7 @@ function JoinSkeleton() {
   const t = useTranslations('RegisterPage');
 
   return (
-    <Card className="w-full max-w-md mx-auto shadow-lg border-sidebar-border bg-sidebar">
+    <Card className="w-full max-w-md mx-auto shadow-lg border-border bg-card">
       <CardHeader className="space-y-2">
         <Skeleton className="h-6 w-1/2" />
         <Skeleton className="h-4 w-3/4" />
@@ -148,7 +148,7 @@ function JoinContent() {
   }
 
   return (
-    <Card className="w-full max-w-md mx-auto shadow-lg border-sidebar-border bg-sidebar">
+    <Card className="w-full max-w-md mx-auto shadow-lg border-border bg-card">
       <CardHeader>
         <CardTitle>{t('join_title')}</CardTitle>
         <CardDescription>{t('join_desc')}</CardDescription>

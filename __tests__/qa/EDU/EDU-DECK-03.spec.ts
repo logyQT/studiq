@@ -37,10 +37,11 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    sees it read-only (the case says „Podgląd”, the product renders „Przeglądaj”,
  *    a P3 copy difference — the test asserts the read-only entry point, not the
  *    wording).
- * 2. „Edytuj” → „Tylko ja” → „Aktualizuj” answers „Talia zaktualizowana”, stores
- *    `visibility: 'personal'` and **clears the share links** (`groupIds: []`, no
- *    group badge): the student loses the deck — gone from the list, deck detail 404.
- * 3. „Edytuj” → „Grupy” requires at least one group again (submit disabled,
+ * 2. Card menu → „Udostępnij” → „Wybierz grupy…” → „Tylko ja” → „Zapisz udostępnianie”
+ *    stores `visibility: 'personal'` and **clears the share links** (`groupIds: []`,
+ *    no shared-group avatar): the student loses the deck — gone from the list, deck
+ *    detail 404.
+ * 3. Share dialog → „Grupy” requires at least one group again (save disabled,
  *    „Wybierz co najmniej jedną grupę”); picking `O1G1` + `O1G2` restores the share
  *    with both groups, and the student sees the deck again.
  * 4. The group picker lists only groups of the **active** organization: `O1G1`,
@@ -56,19 +57,22 @@ const DECK_NAME = 'Matematyka – klasa 1';
 const COPY = {
   newDeck: 'Nowa talia',
   createTitle: 'Utwórz talię',
-  editTitle: 'Edytuj talię',
   namePlaceholder: 'np. Biologia Rozdział 1',
   personalVisibility: 'Tylko ja',
   groupVisibility: 'Grupy',
   groupsRequired: 'Wybierz co najmniej jedną grupę',
   create: 'Utwórz',
-  update: 'Aktualizuj',
   created: 'Talia utworzona',
-  updated: 'Talia zaktualizowana',
   manage: 'Zarządzaj',
   view: 'Przeglądaj',
-  edit: 'Edytuj',
-  noDecks: '0 talii',
+  share: 'Udostępnij',
+  chooseGroups: 'Wybierz grupy…',
+  shareTitle: 'Udostępnij talię',
+  saveShare: 'Zapisz udostępnianie',
+  personalAccess: 'Tylko ja',
+  groupAccess: 'Grupy',
+  searchGroups: 'Szukaj grup...',
+  noDecks: 'Nic tutaj jeszcze nie ma, stwórz swoją pierwszą talię!',
 };
 
 interface TenantUser {
@@ -178,14 +182,16 @@ function deckCard(page: Page, name: string): Locator {
     .filter({ has: page.getByRole('heading', { name, exact: true }) });
 }
 
-/**
- * A group badge on a card. Each card renders a mobile and a desktop copy, so the
- * locator is pinned to the one the current breakpoint shows.
- */
-function groupBadge(card: Locator, groupName: string): Locator {
-  return card
-    .locator('[data-slot="badge"]:visible')
-    .filter({ hasText: new RegExp(`^${groupName}$`) });
+/** The unshare trigger on an editable deck card for one shared group. */
+function unshareAvatar(card: Locator, groupName: string): Locator {
+  return card.getByRole('button', {
+    name: `Usuń udostępnianie: ${DECK_NAME} — grupa ${groupName}`,
+  });
+}
+
+/** The static labelled avatar a read-only viewer sees for one shared group. */
+function sharedAvatar(card: Locator, groupName: string): Locator {
+  return card.getByRole('img', { name: `Udostępniono grupie ${groupName}` });
 }
 
 async function getData<T>(page: Page, url: string): Promise<T> {
@@ -220,17 +226,33 @@ async function expectVisibleGroupOptions(page: Page, names: string[]): Promise<v
   ).toHaveCount(0);
 }
 
-/** Open the edit dialog of the deck through the card's own context menu. */
-async function openEditDialog(page: Page): Promise<Locator> {
+/** Open the dedicated Share dialog through the card's nested Share submenu. */
+async function openShareDialog(page: Page): Promise<Locator> {
   const card = deckCard(page, DECK_NAME);
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: `Więcej akcji: ${DECK_NAME}` }).click();
-  await page.getByRole('menuitem', { name: COPY.edit, exact: true }).click();
+  const shareTrigger = page.getByRole('menuitem', { name: COPY.share, exact: true });
+  await shareTrigger.hover();
+  await page.getByRole('menuitem', { name: COPY.chooseGroups, exact: true }).click();
 
   const dialog = page.locator('[data-slot="dialog-content"]');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: COPY.editTitle })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: COPY.shareTitle })).toBeVisible();
   return dialog;
+}
+
+/** Poll the deck API until the share write made through the dialog is visible. */
+async function expectDeckShare(
+  page: Page,
+  visibility: 'personal' | 'group',
+  groupIds: string[],
+): Promise<void> {
+  await expect
+    .poll(async () => {
+      const deck = await findDeck(page, DECK_NAME);
+      return { visibility: deck.visibility, groupIds: deck.groupIds.toSorted() };
+    })
+    .toEqual({ visibility, groupIds: groupIds.toSorted() });
 }
 
 /**
@@ -411,7 +433,7 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
 
     const teacherCard = deckCard(page, DECK_NAME);
     await expect(teacherCard).toBeVisible();
-    await expect(groupBadge(teacherCard, GROUP_NAME)).toHaveText(GROUP_NAME);
+    await expect(unshareAvatar(teacherCard, GROUP_NAME)).toBeVisible();
     await expect(teacherCard.getByRole('button', { name: COPY.manage })).toBeVisible();
 
     const created = await findDeck(page, DECK_NAME);
@@ -429,33 +451,34 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
 
       const studentCard = deckCard(studentPage, DECK_NAME);
       await expect(studentCard).toBeVisible();
-      await expect(groupBadge(studentCard, GROUP_NAME)).toHaveText(GROUP_NAME);
+      await expect(sharedAvatar(studentCard, GROUP_NAME)).toBeVisible();
+      await expect(unshareAvatar(studentCard, GROUP_NAME)).toHaveCount(0);
       await expect(studentCard.getByRole('button', { name: COPY.view })).toBeVisible();
       await expect(studentCard.getByRole('button', { name: COPY.manage })).toHaveCount(0);
       const visibleDetail = await studentPage.request.get(`/api/v1/flashcards/decks/${deckId}`);
       expect(visibleDetail.status(), 'the student may open the shared deck').toBe(200);
 
-      // ── Step 1: „Tylko ja” ──────────────────────────────────────────────
-      const editDialog = await openEditDialog(page);
-      await expect(editDialog.locator('#visibility-group')).toHaveAttribute('aria-checked', 'true');
-      await expect(editDialog.getByRole('combobox')).toContainText(GROUP_NAME);
-
-      await editDialog.locator('label[for="visibility-personal"]').click();
+      // ── Step 1: „Tylko ja” in the Share dialog ──────────────────────────
+      const shareDialog = await openShareDialog(page);
       await expect(
-        editDialog.getByRole('combobox'),
-        'no group picker on a personal deck',
-      ).toHaveCount(0);
-      await editDialog.getByRole('button', { name: COPY.update }).click();
+        shareDialog.getByRole('radio', { name: new RegExp(COPY.groupAccess) }),
+      ).toHaveAttribute('aria-checked', 'true');
 
-      await expect(page.getByText(COPY.updated, { exact: true }).first()).toBeVisible();
+      await shareDialog.getByRole('radio', { name: new RegExp(COPY.personalAccess) }).click();
+      await expect(
+        shareDialog.getByPlaceholder(COPY.searchGroups),
+        'the group picker disappears for a personal deck',
+      ).toHaveCount(0);
+      await shareDialog.getByRole('button', { name: COPY.saveShare }).click();
+
       await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
-      await expect(page.getByRole('heading', { name: DECK_NAME, exact: true })).toBeVisible();
+      await expect.poll(async () => (await findDeck(page, DECK_NAME)).visibility).toBe('personal');
 
       const personal = await findDeck(page, DECK_NAME);
       expect(personal.id).toBe(deckId);
       expect(personal.visibility, 'deck visibility after „Tylko ja”').toBe('personal');
       expect(personal.groupIds, 'the share links are cleared, not just hidden').toEqual([]);
-      await expect(groupBadge(deckCard(page, DECK_NAME), GROUP_NAME)).toHaveCount(0);
+      await expect(unshareAvatar(deckCard(page, DECK_NAME), GROUP_NAME)).toHaveCount(0);
 
       // ── Step 2: the student loses access ────────────────────────────────
       await studentPage.goto('/app/flashcards');
@@ -467,37 +490,39 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
       const hiddenDetail = await studentPage.request.get(`/api/v1/flashcards/decks/${deckId}`);
       expect(hiddenDetail.status(), 'a personal deck is invisible to the group student').toBe(404);
 
-      // ── Step 3: „Grupy” again, now with both groups ─────────────────────
-      const restoreDialog = await openEditDialog(page);
-      await expect(restoreDialog.locator('#visibility-personal')).toHaveAttribute(
-        'aria-checked',
-        'true',
-      );
-      await restoreDialog.locator('label[for="visibility-group"]').click();
+      // ── Step 3: „Grupy” again in the Share dialog, now with both groups ──
+      const restoreDialog = await openShareDialog(page);
+      await expect(
+        restoreDialog.getByRole('radio', { name: new RegExp(COPY.personalAccess) }),
+      ).toHaveAttribute('aria-checked', 'true');
+      await restoreDialog.getByRole('radio', { name: new RegExp(COPY.groupAccess) }).click();
       await expect(
         restoreDialog.getByText(COPY.groupsRequired, { exact: true }),
         'a group deck must select at least one group again',
       ).toBeVisible();
-      await expect(restoreDialog.getByRole('button', { name: COPY.update })).toBeDisabled();
+      await expect(restoreDialog.getByRole('button', { name: COPY.saveShare })).toBeDisabled();
 
-      await restoreDialog.getByRole('combobox').click();
-      await expectVisibleGroupOptions(page, [GROUP_NAME, SECOND_GROUP_NAME]);
-      await page.getByRole('option', { name: GROUP_NAME, exact: true }).click();
-      await page.getByRole('option', { name: SECOND_GROUP_NAME, exact: true }).click();
-      await restoreDialog.getByRole('heading', { name: COPY.editTitle }).click();
-      await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(0);
-      await expect(restoreDialog.getByRole('combobox')).toContainText(SECOND_GROUP_NAME);
+      // 4. The picker offers the active org's groups only — org B's group is hidden.
+      await expect(
+        restoreDialog.getByRole('button', { name: GROUP_NAME, exact: true }),
+      ).toBeVisible();
+      await expect(
+        restoreDialog.getByRole('button', { name: SECOND_GROUP_NAME, exact: true }),
+      ).toBeVisible();
+      await expect(
+        restoreDialog.getByRole('button', { name: OTHER_ORG_GROUP_NAME, exact: true }),
+      ).toHaveCount(0);
+      await restoreDialog.getByRole('button', { name: GROUP_NAME, exact: true }).click();
+      await restoreDialog.getByRole('button', { name: SECOND_GROUP_NAME, exact: true }).click();
+      await expect(restoreDialog.getByRole('button', { name: COPY.saveShare })).toBeEnabled();
+      await restoreDialog.getByRole('button', { name: COPY.saveShare }).click();
 
-      const update = restoreDialog.getByRole('button', { name: COPY.update });
-      await expect(update).toBeEnabled();
-      await update.click();
-
-      await expect(page.getByText(COPY.updated, { exact: true }).first()).toBeVisible();
       await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
+      await expectDeckShare(page, 'group', [groups.group1, groups.group2]);
 
       const restoredCard = deckCard(page, DECK_NAME);
-      await expect(groupBadge(restoredCard, GROUP_NAME)).toHaveText(GROUP_NAME);
-      await expect(groupBadge(restoredCard, SECOND_GROUP_NAME)).toHaveText(SECOND_GROUP_NAME);
+      await expect(unshareAvatar(restoredCard, GROUP_NAME)).toBeVisible();
+      await expect(unshareAvatar(restoredCard, SECOND_GROUP_NAME)).toBeVisible();
 
       const restored = await findDeck(page, DECK_NAME);
       expect(restored.id).toBe(deckId);
@@ -512,9 +537,12 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
       await studentPage.goto('/app/flashcards');
       const restoredStudentCard = deckCard(studentPage, DECK_NAME);
       await expect(restoredStudentCard).toBeVisible();
-      // The student only knows the default group; the second badge is not part of
+      // The student only knows the default group; the second avatar is not part of
       // its group map.
-      await expect(groupBadge(restoredStudentCard, GROUP_NAME)).toHaveText(GROUP_NAME);
+      await expect(sharedAvatar(restoredStudentCard, GROUP_NAME)).toBeVisible();
+      await expect(
+        restoredStudentCard.locator('[data-slot="shared-group-stack"] [role="img"]:visible'),
+      ).toHaveCount(1);
       await expect(
         studentPage.getByText(COPY.noDecks, { exact: true }),
         'the student list is no longer empty',

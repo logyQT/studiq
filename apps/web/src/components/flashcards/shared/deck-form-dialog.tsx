@@ -42,7 +42,9 @@ function FormBody({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields = true,
   error,
+  submitting,
 }: FormBodyProps) {
   const [formData, setFormData] = useState(
     initialValues ?? { name: '', description: '', visibility: 'personal' as const, groupIds: [] },
@@ -118,6 +120,7 @@ function FormBody({
             groupsEmptyText,
             groupsRequiredText,
           })}
+          showShareFields={showShareFields}
           error={error}
         />
       </ContentFormBody>
@@ -125,7 +128,8 @@ function FormBody({
         cancelLabel={cancelLabel}
         submitLabel={submitLabel}
         onCancel={onCancel}
-        submitDisabled={groupsMissing}
+        submitDisabled={groupsMissing || submitting}
+        cancelDisabled={submitting}
         onSubmit={() =>
           onSubmit(contentFormPayload(initialValues, { ...formData, visibility, groupIds }))
         }
@@ -154,8 +158,10 @@ export function DeckFormDialog({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields,
   error,
   bodyKey,
+  submitting,
 }: DeckFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
 
@@ -185,7 +191,9 @@ export function DeckFormDialog({
         groupsPlaceholder={groupsPlaceholder}
         groupsEmptyText={groupsEmptyText}
         groupsRequiredText={groupsRequiredText}
+        showShareFields={showShareFields}
         error={error}
+        submitting={submitting}
       />
     </ContentFormDialogShell>
   );

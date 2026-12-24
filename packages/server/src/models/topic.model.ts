@@ -77,6 +77,7 @@ export interface Topic {
   created_by: string;
   organization_id?: string | null;
   created_at?: string;
+  updated_at?: string;
   visibility?: 'personal' | 'group';
   groupIds?: string[];
 }

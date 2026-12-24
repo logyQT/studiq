@@ -324,19 +324,13 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
    * empty view in its own namespace. A key that exists in one locale only would
    * print the raw key on that locale's page.
    */
-  it('translates the quiz library toolbar, count and empty copy in both locales', () => {
+  it('translates the quiz library toolbar and empty copy in both locales', () => {
     for (const localeMessages of Object.values(locales)) {
       const copy = localeMessages.EduQuizzesPage as Record<string, string>;
 
       for (const key of [
         'search_placeholder',
         'owner_mine',
-        'sort_newest',
-        'sort_recent',
-        'sort_oldest',
-        'sort_name_asc',
-        'sort_name_desc',
-        'quizzes_count',
         'no_results_subject',
         'delete_title',
         'delete_desc',
@@ -346,7 +340,28 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
         expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
         expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
       }
-      expect(copy.quizzes_count, 'EduQuizzesPage.quizzes_count').toContain('{count');
+    }
+  });
+
+  it('keeps the shared content sort copy in Common only', () => {
+    const keys = ['sort_newest', 'sort_recent', 'sort_oldest', 'sort_name_asc', 'sort_name_desc'];
+
+    for (const localeMessages of Object.values(locales)) {
+      const common = localeMessages.Common as Record<string, string>;
+      for (const key of keys) {
+        expect(common[key], `Common.${key}`).toBeTypeOf('string');
+        expect(common[key], `Common.${key}`).not.toHaveLength(0);
+      }
+
+      for (const [namespace, group] of Object.entries(localeMessages)) {
+        if (namespace === 'Common') continue;
+        for (const key of keys) {
+          expect(
+            Object.prototype.hasOwnProperty.call(group, key),
+            `${namespace}.${key} overrides Common.${key}`,
+          ).toBe(false);
+        }
+      }
     }
   });
 
@@ -1016,6 +1031,18 @@ describe('language switcher copy (#634)', () => {
   it('drops the unused DashboardLayout.language key', () => {
     expect(en.DashboardLayout).not.toHaveProperty('language');
     expect(pl.DashboardLayout).not.toHaveProperty('language');
+  });
+});
+
+describe('branding preview controls', () => {
+  it('names the top-bar discard action differently from the settings form button', () => {
+    for (const [locale, messages] of Object.entries(locales)) {
+      expect(messages.BrandingPreview.discard, locale).toBeTruthy();
+      expect(messages.ManageSettingsPage.discard_changes, locale).toBeTruthy();
+      expect(messages.BrandingPreview.discard, locale).not.toBe(
+        messages.ManageSettingsPage.discard_changes,
+      );
+    }
   });
 });
 

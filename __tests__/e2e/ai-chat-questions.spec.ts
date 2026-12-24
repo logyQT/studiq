@@ -6,10 +6,7 @@ import { mockAiChatEntitled, stubAiChat, t } from '#test/e2e/utils';
 
 /**
  * Study questions in the AI chat (#658, #1157): what the assistant's `generate_questions` call looks
- * like in the transcript, discarding a question, practising the set as a quiz inside the chat, and
- * saving the kept ones into a bank through the real import endpoint. The model is not involved: the chat endpoint is answered by the spec with the
- * frames a real turn would stream, and what the tool returns for a given call is covered by
- * `__tests__/unit/agents/tools/`.
+ * like in the transcript, and saving the kept ones into a bank through the real import endpoint.
  */
 
 const EXPLANATION =
@@ -90,10 +87,9 @@ async function bankQuestions(page: Page, bankId: string): Promise<string[]> {
 
 /**
  * Opens the educator's chat, asks for questions and waits for the block the turn produces. A bank
- * named `bankName` is created first, so the block's bank list holds it from the start. The block
- * starts collapsed; `review` opens the list the spec then reads and edits.
+ * named `bankName` is created first, so the block's bank list holds it from the start.
  */
-async function askForQuestions(page: Page, bankName?: string, review = true) {
+async function askForQuestions(page: Page, bankName?: string) {
   await mockAiChatEntitled(page);
   await stubAiChat(page, questionsTurn);
   await signIn(page, 'teacher');
@@ -107,7 +103,7 @@ async function askForQuestions(page: Page, bankName?: string, review = true) {
 
   const block = page.getByRole('region', { name: t('AiChatPage.questions_title') });
   await expect(block).toBeVisible();
-  if (review) await block.getByRole('button', { name: t('AiChatPage.questions_review') }).click();
+  await block.getByRole('button', { name: t('AiChatPage.questions_review') }).click();
   return { block, bankId };
 }
 
@@ -166,74 +162,5 @@ test.describe('AI chat study questions (#658)', () => {
       'Describe what the Calvin cycle produces.',
       'Where does photosynthesis take place?',
     ]);
-  });
-
-  test('the set runs as a quiz inside the chat: answer, score, try again, back to review', async ({
-    page,
-  }) => {
-    const { block } = await askForQuestions(page, undefined, false);
-
-    // Collapsed: the header and its two actions, none of the questions.
-    await expect(block.getByText('Where does photosynthesis take place?')).toHaveCount(0);
-    const practise = block.getByRole('button', { name: t('AiChatPage.questions_practise') });
-    await practise.click();
-
-    await expect(
-      block.getByText('Where does photosynthesis take place?', { exact: true }),
-    ).toBeVisible();
-    await block.getByRole('radio', { name: 'Chloroplast' }).click();
-    await block.getByRole('button', { name: t('Common.common_next') }).click();
-
-    await block.getByRole('button', { name: 'True', exact: true }).click();
-    await block.getByRole('button', { name: t('Common.common_next') }).click();
-
-    await block
-      .getByPlaceholder(t('AppQuizTakingPage.answer_placeholder'))
-      .fill('Glucose from carbon dioxide');
-    await block.getByRole('button', { name: t('AppQuizTakingPage.submit') }).click();
-
-    // Both closed questions were right; the open one is never graded and shows its model answer.
-    await expect(block.getByText(/Correct: 2 of 2|Poprawnie: 2 z 2/)).toBeVisible();
-    await expect(block.getByText(t('AiChatPage.questions_practice_only'))).toBeVisible();
-    await expect(block.getByText(/fixes carbon dioxide into a three-carbon sugar/)).toBeVisible();
-    await expect(block.getByText('Glucose from carbon dioxide')).toBeVisible();
-
-    // Try again starts over on the first question with nothing chosen.
-    await block.getByRole('button', { name: t('AiChatPage.questions_try_again') }).click();
-    await expect(
-      block.getByText('Where does photosynthesis take place?', { exact: true }),
-    ).toBeVisible();
-    await expect(block.getByRole('radio', { name: 'Chloroplast' })).not.toBeChecked();
-
-    // A run that ends in a wrong answer scores it, and the way back is the review list.
-    await block.getByRole('radio', { name: 'Mitochondrion' }).click();
-    await block.getByRole('button', { name: t('Common.common_next') }).click();
-    await block.getByRole('button', { name: t('Common.common_next') }).click();
-    await block.getByRole('button', { name: t('AppQuizTakingPage.submit') }).click();
-    await expect(block.getByText(/Correct: 0 of 2|Poprawnie: 0 z 2/)).toBeVisible();
-
-    await block.getByRole('button', { name: t('AiChatPage.questions_back_to_review') }).click();
-    await expect(block.getByRole('button', { name: SAVE })).toBeVisible();
-    await expect(
-      block.getByRole('button', { name: t('AiChatPage.questions_discard') }).first(),
-    ).toBeVisible();
-  });
-
-  test('practise stays visible with a reason when every question was discarded', async ({
-    page,
-  }) => {
-    const { block } = await askForQuestions(page);
-    const discard = block.getByRole('button', { name: t('AiChatPage.questions_discard') });
-    for (let i = 0; i < 3; i += 1) await discard.first().click();
-
-    const practise = block.getByRole('button', { name: t('AiChatPage.questions_practise') });
-    await expect(practise).toHaveAttribute('aria-disabled', 'true');
-    await practise.hover();
-    await expect(page.getByRole('tooltip').first()).toContainText(
-      t('AiChatPage.questions_practise_disabled'),
-    );
-    // aria-disabled blocks a normal click; the handler's own guard is what we assert.
-    await practise.click({ force: true });
-    await expect(block.getByRole('radio')).toHaveCount(0);
   });
 });

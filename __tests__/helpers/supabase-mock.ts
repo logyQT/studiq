@@ -19,6 +19,7 @@ export type MockSupabaseClient = SupabaseClient & {
     resetPasswordForEmail: Mock;
     updateUser: Mock;
     getClaims: Mock;
+    getSession: Mock;
     exchangeCodeForSession: Mock;
     verifyOtp: Mock;
     refreshSession: Mock;
@@ -54,6 +55,7 @@ export function mockSupabaseClient(): MockSupabaseClient {
       resetPasswordForEmail: vi.fn(),
       updateUser: vi.fn(),
       getClaims: vi.fn(),
+      getSession: vi.fn(),
       exchangeCodeForSession: vi.fn(),
       verifyOtp: vi.fn(),
       refreshSession: vi.fn(),

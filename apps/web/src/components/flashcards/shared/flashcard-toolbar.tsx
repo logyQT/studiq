@@ -69,21 +69,20 @@ export function FlashcardToolbar({
         </>
       }
     >
-      {topics.length > 0 && (
-        <Select value={topicFilter} onValueChange={onTopicFilterChange}>
-          <SelectTrigger className="w-40 truncate">
-            <SelectValue placeholder={t('topic_all')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('topic_all')}</SelectItem>
-            {topics.map((topic) => (
-              <SelectItem key={topic.id} value={topic.id}>
-                {topic.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
+      <Select value={topicFilter} onValueChange={onTopicFilterChange}>
+        <SelectTrigger className="w-40 truncate">
+          <SelectValue placeholder={t('topic_all')} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('topic_all')}</SelectItem>
+          {topics.map((topic) => (
+            <SelectItem key={topic.id} value={topic.id}>
+              {topic.name}
+            </SelectItem>
+          ))}
+          <SelectItem value="untagged">{t('topic_untagged')}</SelectItem>
+        </SelectContent>
+      </Select>
       <SortSelect
         sortBy={sortBy}
         sortOrder={sortOrder}

@@ -204,6 +204,20 @@ describe('list_decks', () => {
     });
   });
 
+  it('keeps an empty deck description as empty text, not null', async () => {
+    mocks.deckList.mockResolvedValue(
+      ok({
+        items: [{ ...deckRow, description: '' }],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+
+    const result = await withContext(contextA, () => listDecksTool.execute({}, options));
+
+    expect(result).toMatchObject({ decks: [{ id: 'deck-1', description: '' }] });
+  });
+
   it('cuts a page to 20 rows and keeps hasMore true when the controller sends more', async () => {
     const items = Array.from({ length: 25 }, (_, index) => ({
       ...deckRow,
@@ -283,7 +297,7 @@ describe('list_flashcards', () => {
 
     const result = await withContext(contextA, () =>
       listFlashcardsTool.execute(
-        { query: 'cell', deckId: 'deck-1', topicId: 'topic-1', cursor: 'c-1' },
+        { query: 'cell', deckIds: ['deck-1'], topicIds: ['topic-1'], cursor: 'c-1' },
         options,
       ),
     );
@@ -807,7 +821,7 @@ describe('read tool data access', () => {
   it('contains no Supabase client, table query or RPC call in the tool modules', () => {
     const dir = join(process.cwd(), 'packages/server/src/agents/tools/read');
     const files = readdirSync(dir).filter((file) => file.endsWith('.ts'));
-    expect(files.length).toBeGreaterThanOrEqual(9);
+    expect(files.length).toBeGreaterThanOrEqual(10);
     const forbidden = [
       '@studiq/server/lib/supabase',
       'createClient',
@@ -826,7 +840,8 @@ describe('read tool data access', () => {
   it('tells the model about the read path and the data-access rule', () => {
     expect(systemPrompt).toContain('Resolve a name to an ID first');
     expect(systemPrompt).toContain('list_decks with query then get_deck');
-    expect(systemPrompt).toContain('list_flashcards with query or deckId then get_flashcard');
+    expect(systemPrompt).toContain('list_flashcards with query, deckIds, topicIds or untagged');
+    expect(systemPrompt).toContain('list_topics with query');
     expect(systemPrompt).toContain('list_question_banks with query then list_questions');
     expect(systemPrompt).toContain('Never invent an ID, a card, a question or an option');
     expect(systemPrompt).toContain("Every read runs with the user's own account");

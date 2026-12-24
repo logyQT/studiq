@@ -17,6 +17,7 @@ const TOOL_USE_KEYS: Record<string, string> = {
   generate_questions: 'tool_use_generate_questions',
   list_decks: 'tool_use_list_decks',
   get_deck: 'tool_use_get_deck',
+  list_topics: 'tool_use_list_topics',
   list_flashcards: 'tool_use_list_flashcards',
   get_flashcard: 'tool_use_get_flashcard',
   list_question_banks: 'tool_use_list_question_banks',
@@ -26,10 +27,19 @@ const TOOL_USE_KEYS: Record<string, string> = {
   create_deck: 'tool_use_create_deck',
   update_deck: 'tool_use_update_deck',
   delete_deck: 'tool_use_delete_deck',
+  create_topic: 'tool_use_create_topic',
   add_flashcards: 'tool_use_add_flashcards',
   update_flashcard: 'tool_use_update_flashcard',
+  update_flashcard_topics: 'tool_use_update_flashcard_topics',
   move_flashcards: 'tool_use_move_flashcards',
   delete_flashcards: 'tool_use_delete_flashcards',
+  create_question_bank: 'tool_use_create_question_bank',
+  update_question_bank: 'tool_use_update_question_bank',
+  delete_question_bank: 'tool_use_delete_question_bank',
+  add_questions: 'tool_use_add_questions',
+  update_question: 'tool_use_update_question',
+  move_question: 'tool_use_move_question',
+  delete_questions: 'tool_use_delete_questions',
   finish: 'tool_use_finish',
 };
 
@@ -38,6 +48,7 @@ const TOOL_ERROR_KEYS: Record<string, string> = {
   generate_questions: 'tool_error_generate_questions',
   list_decks: 'tool_error_list_decks',
   get_deck: 'tool_error_get_deck',
+  list_topics: 'tool_error_list_topics',
   list_flashcards: 'tool_error_list_flashcards',
   get_flashcard: 'tool_error_get_flashcard',
   list_question_banks: 'tool_error_list_question_banks',
@@ -47,10 +58,19 @@ const TOOL_ERROR_KEYS: Record<string, string> = {
   create_deck: 'tool_error_create_deck',
   update_deck: 'tool_error_update_deck',
   delete_deck: 'tool_error_delete_deck',
+  create_topic: 'tool_error_create_topic',
   add_flashcards: 'tool_error_add_flashcards',
   update_flashcard: 'tool_error_update_flashcard',
+  update_flashcard_topics: 'tool_error_update_flashcard_topics',
   move_flashcards: 'tool_error_move_flashcards',
   delete_flashcards: 'tool_error_delete_flashcards',
+  create_question_bank: 'tool_error_create_question_bank',
+  update_question_bank: 'tool_error_update_question_bank',
+  delete_question_bank: 'tool_error_delete_question_bank',
+  add_questions: 'tool_error_add_questions',
+  update_question: 'tool_error_update_question',
+  move_question: 'tool_error_move_question',
+  delete_questions: 'tool_error_delete_questions',
 };
 
 /** A running tool's label. */
@@ -113,6 +133,11 @@ export function toolResultLabel(
         ? t('tool_result_get_deck_named', { name: deck.name })
         : t('tool_result_get_deck_unnamed');
     }
+    case 'list_topics':
+      return t('tool_result_list_topics', {
+        count: countOf(o?.topics),
+        hasMore: hasMoreValue(o),
+      });
     case 'list_flashcards':
       return t('tool_result_list_flashcards', {
         count: countOf(o?.flashcards),
@@ -148,18 +173,50 @@ export function toolResultLabel(
     }
     case 'delete_deck':
       return t('tool_result_delete_deck');
+    case 'create_topic':
+      return t('tool_result_create_topic');
     case 'add_flashcards':
       return t('tool_result_add_flashcards', {
         count: typeof o?.added === 'number' ? o.added : 0,
       });
     case 'update_flashcard':
       return t('tool_result_update_flashcard');
+    case 'update_flashcard_topics':
+      return t('tool_result_update_flashcard_topics', {
+        count: typeof o?.updated === 'number' ? o.updated : 0,
+      });
     case 'move_flashcards':
       return t('tool_result_move_flashcards', {
         count: typeof o?.moved === 'number' ? o.moved : 0,
       });
     case 'delete_flashcards':
       return t('tool_result_delete_flashcards', {
+        count: typeof o?.deleted === 'number' ? o.deleted : 0,
+      });
+    case 'create_question_bank': {
+      const bank = isRecord(o?.bank) ? o.bank : undefined;
+      return typeof bank?.name === 'string'
+        ? t('tool_result_create_question_bank_named', { name: bank.name })
+        : t('tool_result_create_question_bank_unnamed');
+    }
+    case 'update_question_bank': {
+      const bank = isRecord(o?.bank) ? o.bank : undefined;
+      return typeof bank?.name === 'string'
+        ? t('tool_result_update_question_bank_named', { name: bank.name })
+        : t('tool_result_update_question_bank_unnamed');
+    }
+    case 'delete_question_bank':
+      return t('tool_result_delete_question_bank');
+    case 'add_questions':
+      return t('tool_result_add_questions', {
+        count: typeof o?.added === 'number' ? o.added : 0,
+      });
+    case 'update_question':
+      return t('tool_result_update_question');
+    case 'move_question':
+      return t('tool_result_move_question');
+    case 'delete_questions':
+      return t('tool_result_delete_questions', {
         count: typeof o?.deleted === 'number' ? o.deleted : 0,
       });
     default:
@@ -187,6 +244,17 @@ function withFields(base: string, fields: string[]): string {
   return fields.length > 0 ? `${base}: ${fields.join('; ')}` : base;
 }
 
+function nameDescriptionFields(o: Record<string, unknown>, t: ToolMessageTranslator): string[] {
+  const fields: string[] = [];
+  const name = boundedText(o.name);
+  if (name) fields.push(t('approval_field_name', { value: name }));
+  const description = boundedText(o.description);
+  if (description) {
+    fields.push(t('approval_field_description', { value: description }));
+  }
+  return fields;
+}
+
 /** A short label for a write-tool approval card, built from the tool input only. */
 export function toolApprovalSummary(
   toolName: string,
@@ -198,18 +266,12 @@ export function toolApprovalSummary(
   switch (toolName) {
     case 'create_deck':
       return t('approval_summary_create_deck', { name: boundedText(o.name) });
-    case 'update_deck': {
-      const fields: string[] = [];
-      const name = boundedText(o.name);
-      if (name) fields.push(t('approval_field_name', { value: name }));
-      const description = boundedText(o.description);
-      if (description) {
-        fields.push(t('approval_field_description', { value: description }));
-      }
-      return withFields(t('approval_summary_update_deck', { deckId }), fields);
-    }
+    case 'update_deck':
+      return withFields(t('approval_summary_update_deck', { deckId }), nameDescriptionFields(o, t));
     case 'delete_deck':
       return t('approval_summary_delete_deck', { deckId });
+    case 'create_topic':
+      return t('approval_summary_create_topic', { name: boundedText(o.name) });
     case 'add_flashcards': {
       const count = listLength(o.cards);
       const cards = recordsOf(o.cards);
@@ -221,6 +283,9 @@ export function toolApprovalSummary(
       );
       const more = count - preview.length;
       if (more > 0) preview.push(t('approval_cards_more', { count: more }));
+      if (Array.isArray(o.topicIds)) {
+        preview.push(t('approval_field_topics', { count: o.topicIds.length }));
+      }
       return withFields(t('approval_summary_add_flashcards', { count, deckId }), preview);
     }
     case 'update_flashcard': {
@@ -229,8 +294,15 @@ export function toolApprovalSummary(
       if (front) fields.push(t('approval_field_front', { value: front }));
       const back = boundedText(o.back);
       if (back) fields.push(t('approval_field_back', { value: back }));
+      if (Array.isArray(o.topicIds)) {
+        fields.push(t('approval_field_topics', { count: o.topicIds.length }));
+      }
       const flashcardId = typeof o.flashcardId === 'string' ? o.flashcardId : '?';
       return withFields(t('approval_summary_update_flashcard', { flashcardId }), fields);
+    }
+    case 'update_flashcard_topics': {
+      const count = listLength(o.flashcardIds);
+      return t('approval_summary_update_flashcard_topics', { count });
     }
     case 'move_flashcards': {
       const count = listLength(o.flashcardIds);
@@ -240,6 +312,53 @@ export function toolApprovalSummary(
     case 'delete_flashcards': {
       const count = listLength(o.flashcardIds);
       return t('approval_summary_delete_flashcards', { count });
+    }
+    case 'create_question_bank':
+      return t('approval_summary_create_question_bank', { name: boundedText(o.name) });
+    case 'update_question_bank': {
+      const bankId = typeof o.bankId === 'string' ? o.bankId : '?';
+      return withFields(
+        t('approval_summary_update_question_bank', { bankId }),
+        nameDescriptionFields(o, t),
+      );
+    }
+    case 'delete_question_bank': {
+      const bankId = typeof o.bankId === 'string' ? o.bankId : '?';
+      return t('approval_summary_delete_question_bank', { bankId });
+    }
+    case 'add_questions': {
+      const count = listLength(o.questions);
+      const questions = recordsOf(o.questions);
+      const preview = questions
+        .slice(0, APPROVAL_CARD_PREVIEW)
+        .map((question) =>
+          t('approval_question_preview', { content: boundedText(question.content) }),
+        );
+      const more = count - preview.length;
+      if (more > 0) preview.push(t('approval_questions_more', { count: more }));
+      const bankId = typeof o.bankId === 'string' ? o.bankId : '?';
+      return withFields(t('approval_summary_add_questions', { count, bankId }), preview);
+    }
+    case 'update_question': {
+      const questionId = typeof o.questionId === 'string' ? o.questionId : '?';
+      const fields: string[] = [];
+      const type = boundedText(o.type);
+      if (type) fields.push(t('approval_field_type', { value: type }));
+      const content = boundedText(o.content);
+      if (content) fields.push(t('approval_field_content', { value: content }));
+      if (Array.isArray(o.answers)) {
+        fields.push(t('approval_field_answers', { count: o.answers.length }));
+      }
+      return withFields(t('approval_summary_update_question', { questionId }), fields);
+    }
+    case 'move_question': {
+      const targetBankId = typeof o.targetBankId === 'string' ? o.targetBankId : '?';
+      const questionId = typeof o.questionId === 'string' ? o.questionId : '?';
+      return t('approval_summary_move_question', { questionId, targetBankId });
+    }
+    case 'delete_questions': {
+      const count = listLength(o.questionIds);
+      return t('approval_summary_delete_questions', { count });
     }
     default:
       return toolName;

@@ -31,10 +31,10 @@ import { expect, loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtu
  *    disabled and „Wybierz co najmniej jedną grupę” is shown until the tenant group
  *    is picked.
  * 2. „Utwórz” answers the toast „Talia utworzona”; the teacher's card carries the
- *    group badge and the „Zarządzaj” affordance; the API stores the deck with
+ *    group avatar and the „Zarządzaj” affordance; the API stores the deck with
  *    `visibility: 'group'` and exactly the selected `groupIds`.
- * 3. The group's student sees the same deck in /app/flashcards with the group
- *    badge and a read-only affordance — the case says „Podgląd”, the product
+ * 3. The group's student sees the same deck in /app/flashcards with a static
+ *    group avatar and a read-only affordance — the case says „Podgląd”, the product
  *    renders `Common.common_view` („Przeglądaj”), a P3 copy difference, so the
  *    test asserts the read-only behaviour (no edit/delete entry point) instead of
  *    freezing the wording.
@@ -108,7 +108,7 @@ const COPY = {
   view: 'Przeglądaj',
   edit: 'Edytuj',
   deleteItem: 'Usuń',
-  noDecks: '0 talii',
+  noDecks: 'Nic tutaj jeszcze nie ma, stwórz swoją pierwszą talię!',
 };
 
 /** A deck card in the grid, addressed by its own heading so no sibling matches. */
@@ -119,12 +119,18 @@ function deckCard(page: Page, name: string) {
     .first();
 }
 
-/**
- * The shared-group badge inside a card. Each card renders a mobile and a desktop
- * copy, so the locator is pinned to the one the current breakpoint shows.
- */
-function groupBadge(page: Page, groupName: string) {
-  return deckCard(page, DECK_NAME).locator('[data-slot="badge"]:visible', { hasText: groupName });
+/** The unshare trigger shown on the editable card for a shared group. */
+function unshareAvatar(page: Page, groupName: string) {
+  return deckCard(page, DECK_NAME).getByRole('button', {
+    name: `Usuń udostępnianie: ${DECK_NAME} — grupa ${groupName}`,
+  });
+}
+
+/** The static labelled avatar shown to a read-only viewer for a shared group. */
+function sharedAvatar(page: Page, groupName: string) {
+  return deckCard(page, DECK_NAME).getByRole('img', {
+    name: `Udostępniono grupie ${groupName}`,
+  });
 }
 
 test.describe('@case:EDU-DECK-02 @area:EDU @prio:P1 group deck', () => {
@@ -175,7 +181,7 @@ test.describe('@case:EDU-DECK-02 @area:EDU @prio:P1 group deck', () => {
 
     const teacherCard = deckCard(page, DECK_NAME);
     await expect(teacherCard).toBeVisible();
-    await expect(groupBadge(page, GROUP_NAME)).toHaveText(GROUP_NAME);
+    await expect(unshareAvatar(page, GROUP_NAME)).toBeVisible();
     await expect(teacherCard.getByRole('button', { name: COPY.manage })).toBeVisible();
 
     // The stored deck is group-visible and shared with exactly this group.
@@ -199,7 +205,8 @@ test.describe('@case:EDU-DECK-02 @area:EDU @prio:P1 group deck', () => {
 
       const studentCard = deckCard(studentPage, DECK_NAME);
       await expect(studentCard).toBeVisible();
-      await expect(groupBadge(studentPage, GROUP_NAME)).toHaveText(GROUP_NAME);
+      await expect(sharedAvatar(studentPage, GROUP_NAME)).toBeVisible();
+      await expect(unshareAvatar(studentPage, GROUP_NAME)).toHaveCount(0);
       // 3. Read-only affordance, and no edit/delete entry point anywhere on the card.
       await expect(studentCard.getByRole('button', { name: COPY.view })).toBeVisible();
       await expect(studentCard.getByRole('button', { name: COPY.manage })).toHaveCount(0);

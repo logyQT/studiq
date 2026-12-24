@@ -37,8 +37,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    „Zgłoś nieprawidłowość” dialog calls, whose toast was confirmed in the walk.
  *
  * Acceptance points (walked on the shared app, worker qa-env-4, before writing):
- * 1. `/edu/reports` renders the heading „Zgłoszenia” and the description
- *    „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.”
+ * 1. `/edu/reports` renders the heading „Zgłoszenia” and, on first visit, the
+ *    hint „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.”
  * 2. The list holds one row with the reported question's content, the student as
  *    author and the date of the last activity, plus the status badge „Otwarte” and
  *    the unread marker „Nieprzeczytane”.
@@ -55,8 +55,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * 2. The status filter `Rozwiązane` alone draws „Nie znaleziono zgłoszeń dla
  *    wybranych filtrów” / `No reports found for the selected filters`.
  * 3. „Wyczyść filtry” / `Clear filters` restores the row, empties the box and returns
- *    the status to „Wszystkie” / `All`; the status is persisted, so a reload proves
- *    the write.
+ *    the status to the default „Otwarte” / `Open`; the status is persisted, so a reload
+ *    proves the write.
  * 4. The educator with no reports keeps „Brak zgłoszeń” + „Tu pojawią się zgłoszenia
  *    nieprawidłowości pytań.” / `No reports` + `Question issue reports will show up
  *    here.` and offers no reset.
@@ -80,14 +80,15 @@ const BANK_NAME = 'EDU-REP-01 bank';
 const QUESTION_CONTENT = 'EDU-REP-01: Ile wynosi 2+2?';
 const REPORT_MESSAGE = 'Odpowiedź jest błędna';
 
-/** Polish copy from `EduReportsPage` / `ReportsListScreen` (pl.json `QuestionReports`). */
+/** Polish copy from `QuestionReports` and `EmptyStates` (pl.json). */
 const COPY = {
   title: 'Zgłoszenia',
-  description: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
+  hint: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
   statusOpen: 'Otwarte',
   unread: 'Nieprzeczytane',
+  openReportedObject: 'Przejdź do zgłoszonego obiektu',
+  showConversation: 'Pokaż rozmowę',
   searchPlaceholder: 'Szukaj po treści pytania lub nazwie grupy',
-  allStatuses: 'Wszystkie',
   resolvedStatus: 'Rozwiązane',
   noResultsQuery: 'Nie znaleziono zgłoszeń dla „zz”',
   noResultsFilters: 'Nie znaleziono zgłoszeń dla wybranych filtrów',
@@ -101,6 +102,7 @@ const COPY = {
 /** The English render of the same states, for the second-locale pass. */
 const EN = {
   searchPlaceholder: 'Search question content or group name',
+  openStatus: 'Open',
   resolvedStatus: 'Resolved',
   noResultsQuery: 'No reports found for "zz"',
   noResultsFilters: 'No reports found for the selected filters',
@@ -305,9 +307,9 @@ async function prepareTenant(page: Page, tenant: QaTenant): Promise<QuestionRow>
   return question;
 }
 
-/** A report card in the list; the skeleton cards carry no reported question. */
+/** A report row in the table; skeleton rows carry no reported question. */
 function reportRow(page: Page) {
-  return page.locator('main [data-slot="card"]').filter({ hasText: QUESTION_CONTENT });
+  return page.locator('main [data-slot="table-row"]').filter({ hasText: QUESTION_CONTENT });
 }
 
 /** The status filter, named by its label so the sort select never matches. */
@@ -353,20 +355,35 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
       page.locator('[data-slot="breadcrumb"]').getByText(COPY.title, { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
-    await expect(page.getByText(COPY.description, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('note').getByText(COPY.hint, { exact: true }),
+      'the teacher hint explains the list on first visit',
+    ).toBeVisible();
 
     // The single row carries the reported question, its author, the date and the
     // status, and is marked unread (the case's "status przeczytania").
     const author = report.reporter?.full_name ?? report.reporter?.email;
     if (!author) throw new Error(`${CASE} the report carries no author`);
 
-    const row = page.locator('main [data-slot="card"]').filter({ hasText: QUESTION_CONTENT });
+    const row = reportRow(page);
     await expect(row, 'the report row').toHaveCount(1);
     await expect(row.getByText(QUESTION_CONTENT, { exact: true })).toBeVisible();
     await expect(row.getByText(author, { exact: true })).toBeVisible();
     await expect(row.getByText(COPY.statusOpen, { exact: true })).toBeVisible();
     await expect(row.getByText(COPY.unread, { exact: true })).toHaveCount(1);
     await expect(row.locator('span[aria-hidden="true"].bg-red-500')).toBeVisible();
+
+    const openObject = row.getByRole('link', { name: COPY.openReportedObject });
+    await expect(openObject, 'the row links to the reported question').toHaveAttribute(
+      'href',
+      /^\/edu\/questions\/[^?]+\?search=/,
+    );
+    const conversation = row.getByRole('link', { name: COPY.showConversation });
+    await expect(conversation).toHaveAttribute('href', `/edu/reports/${report.id}`);
+    await conversation.hover();
+    await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
+      COPY.showConversation,
+    );
 
     const time = row.locator('time');
     await expect(time, 'the row timestamp is the report activity time').toHaveAttribute(
@@ -456,9 +473,10 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
     await clear.click();
     await expect(row, 'the reset restores the report').toHaveCount(1);
     await expect(search).toHaveValue('');
-    await expect(statusFilter(page), 'the reset also clears the status filter').toContainText(
-      COPY.allStatuses,
-    );
+    await expect(
+      statusFilter(page),
+      'the reset returns the status filter to the default Open',
+    ).toContainText(COPY.statusOpen);
     // The status filter persists, so a reload proves the reset was written.
     await page.reload();
     await expect(row, 'the cleared status survives the reload').toHaveCount(1);
@@ -491,6 +509,10 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
 
     await page.getByRole('button', { name: EN.clearFilters }).click();
     await expect(row).toHaveCount(1);
+    await expect(
+      statusFilter(page),
+      'the reset returns the status filter to the default Open in en',
+    ).toContainText(EN.openStatus);
     await statusFilter(page).click();
     await page.getByRole('option', { name: EN.resolvedStatus, exact: true }).click();
     await expect(page.getByText(EN.noResultsFilters, { exact: true })).toBeVisible();

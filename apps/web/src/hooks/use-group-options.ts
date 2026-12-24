@@ -33,7 +33,7 @@ export function useGroupOptions(enabled = true) {
     url: '/api/v1/organization/groups',
     enabled: enabled && !!activeOrg?.id && managesGroups,
   });
-  const myGroupsQuery = useApiQuery<Array<GroupOption & { organizationId: string }>>({
+  const myGroupsQuery = useApiQuery<Array<GroupOption & { organizationId: string; role: string }>>({
     queryKey: groupKeys.my,
     url: '/api/v1/me/groups',
     enabled,
@@ -53,6 +53,16 @@ export function useGroupOptions(enabled = true) {
     return [...byId.values()];
   }, [myGroupsInOrg, groupsData]);
 
+  // Content sharing requires a teacher membership in the target group, so the
+  // share flow offers exactly those groups and never a group the save would refuse.
+  const shareableOptions = useMemo(() => {
+    const byId = new Map<string, GroupOption>();
+    for (const group of myGroupsInOrg) {
+      if (group.role === 'teacher') byId.set(group.id, { id: group.id, name: group.name });
+    }
+    return [...byId.values()];
+  }, [myGroupsInOrg]);
+
   const myGroupIds = useMemo(() => myGroupsInOrg.map((g) => g.id), [myGroupsInOrg]);
   const groupNameMap = useMemo(
     () => new Map(options.map((g) => [g.id, g.name] as const)),
@@ -64,5 +74,5 @@ export function useGroupOptions(enabled = true) {
     (myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched));
   const isError = myGroupsQuery.isError;
 
-  return { groupsData, options, myGroupIds, groupNameMap, ready, isError };
+  return { groupsData, options, shareableOptions, myGroupIds, groupNameMap, ready, isError };
 }

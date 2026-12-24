@@ -6,9 +6,13 @@ import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { firstCall } from '#test/mocks/recorded';
 import { readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
+import { sealFor } from '@studiq/server/lib/question-seal';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
-import type { QuestionSnapshot } from '@studiq/server/lib/assignment-snapshot';
+import {
+  readAttemptQuestions,
+  type QuestionSnapshot,
+} from '@studiq/server/lib/assignment-snapshot';
 
 type AttemptRef = { id: string; assignment_id: string | null };
 
@@ -49,8 +53,7 @@ const assignmentPoints = vi.hoisted(() => ({
 }));
 
 // The practice-review seal intersects the caller's seal with the ids the attempt was served
-// (#1595); a fixture that names an answer also serves that item.
-const servedQuestionIds = vi.hoisted(() => new Set<string>());
+// (#1595); the fixture rows below carry those ids so the held branch stays out.
 
 // `readAssignmentSnapshots` also reads with the service role now; each assignment test declares
 // the frozen items it serves here.
@@ -77,11 +80,8 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
     readAssignmentSnapshots: vi.fn(() =>
       Promise.resolve({ success: true as const, data: new Map(assignmentSnapshots.rows) }),
     ),
-    // The practice-review seal intersects the caller's seal with these ids; an unheld fixture
-    // serves exactly the items its question rows name, so the held branch stays out.
-    readServedQuestionIds: vi.fn(() =>
-      Promise.resolve({ success: true as const, data: new Set(servedQuestionIds) }),
-    ),
+    // The practice-review seal intersects the caller's seal with the ids the attempt was served.
+    readServedQuestionIds: vi.fn(() => Promise.reject(new Error('duplicate served read'))),
     readAssignmentPoints: vi.fn(() =>
       Promise.resolve(
         assignmentPoints.fail
@@ -283,6 +283,45 @@ function qb(data: unknown, error: unknown = null) {
 
 type AttemptQuestionFixture = { id: string; type?: string; options?: string[] };
 
+interface ConcurrencyTracker {
+  active: number;
+  max: number;
+}
+
+/** A query builder whose `then` records how many reads overlap on a shared tracker. */
+function trackedQb(data: unknown, tracker: ConcurrencyTracker) {
+  const b = qb(data);
+  const result: QueryResult = { data: data ?? null, error: null };
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the test needs the builder's `then` hook to observe overlap
+  b.then = ((
+    onFulfilled?: (value: QueryResult) => unknown,
+    onRejected?: (reason: unknown) => unknown,
+  ) => {
+    tracker.active += 1;
+    tracker.max = Math.max(tracker.max, tracker.active);
+    return Promise.resolve(result).then((value) => {
+      tracker.active -= 1;
+      return onFulfilled ? onFulfilled(value) : value;
+    }, onRejected);
+  }) as QueryChain['then'];
+  return b;
+}
+
+/** A promise-like result whose `then` records overlap on the same tracker. */
+function trackedResult<T>(value: T, tracker: ConcurrencyTracker): Promise<T> {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a thenable that reports when a pending read overlaps another
+  return {
+    then(onFulfilled?: (resolved: T) => unknown, onRejected?: (reason: unknown) => unknown) {
+      tracker.active += 1;
+      tracker.max = Math.max(tracker.max, tracker.active);
+      return Promise.resolve(value).then((resolved) => {
+        tracker.active -= 1;
+        return onFulfilled ? onFulfilled(resolved) : resolved;
+      }, onRejected);
+    },
+  } as unknown as Promise<T>;
+}
+
 /** The atomic submit RPC answers the attempt it completed; `[]` means another submit won (#1064). */
 const rpcCompleted = (data: unknown = [{ completed_attempt_id: 'a-1' }]) => ({ data, error: null });
 
@@ -416,7 +455,6 @@ describe('QuizAttemptService', () => {
     assignmentPoints.points = new Map();
     assignmentPoints.fail = false;
     assignmentSnapshots.rows = [];
-    servedQuestionIds.clear();
     mock = mockSupabaseClient();
     serviceClient.current = mock;
     service = new QuizAttemptService(() => Promise.resolve(mock));
@@ -1125,15 +1163,17 @@ describe('QuizAttemptService', () => {
         },
       ];
 
+      const answersBuilder = qb(answers);
       mock.from.mockReturnValueOnce(qb(attempt));
       mock.from.mockReturnValueOnce(qb(attemptQuestions));
-      mock.from.mockReturnValueOnce(qb(answers));
+      mock.from.mockReturnValueOnce(answersBuilder);
 
       const result = await service.getById('a-1', ctx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result).questions).toBeDefined();
       expect(expectSuccess(result).answers).toBeDefined();
+      expect(answersBuilder.eq).toHaveBeenCalledWith('attempt_id', 'a-1');
     });
 
     it('returns NOT_FOUND when attempt does not exist', async () => {
@@ -1170,6 +1210,8 @@ describe('QuizAttemptService', () => {
       expect(projection).toContain(
         'question_answers:question_options(id, content, order_index, match_group, match_side)',
       );
+      expect(questionsBuilder.eq).toHaveBeenCalledWith('attempt_id', 'a-1');
+      expect(questionsBuilder.order).toHaveBeenCalledWith('order_index', { ascending: true });
       // The key reader is not consulted before submission.
       expect(questionKeys.size).toBe(0);
       expect(expectSuccess(result).questions).toEqual([
@@ -1266,8 +1308,6 @@ describe('QuizAttemptService', () => {
         ]),
       );
       mock.from.mockReturnValueOnce(qb([]));
-      servedQuestionIds.add('q-1');
-      servedQuestionIds.add('q-2');
 
       const result = await service.getById('a-1', ctx);
 
@@ -1305,7 +1345,6 @@ describe('QuizAttemptService', () => {
         ]),
       );
       mock.from.mockReturnValueOnce(qb([]));
-      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -1345,7 +1384,6 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
-      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -1382,7 +1420,6 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
-      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -1593,7 +1630,6 @@ describe('QuizAttemptService', () => {
 
     it('restores checked answers and their verdict while an immediate-feedback attempt runs', async () => {
       questionAcceptedAnswers.set('q-spell', ['dom', 'house']);
-      servedQuestionIds.add('q-spell');
       mock.from.mockReturnValueOnce(
         qb({
           id: 'a-1',
@@ -1647,7 +1683,6 @@ describe('QuizAttemptService', () => {
     });
 
     it('does not restore a checked answer whose question this read hides', async () => {
-      servedQuestionIds.add('q-held');
       mock.from.mockReturnValueOnce(
         qb({
           id: 'a-1',
@@ -1669,6 +1704,162 @@ describe('QuizAttemptService', () => {
       expect(expectSuccess(result).checkedAnswers).toBeUndefined();
       expect(expectSuccess(result).answers).toEqual({});
       expect(recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('reads the practice questions and served ids in one query and reports a hidden item as held', async () => {
+      vi.mocked(sealFor).mockResolvedValueOnce({
+        success: true,
+        data: {
+          ids: new Set(['q-hidden']),
+          bankId: new Map([['q-hidden', 'bank-1']]),
+          closesAt: new Map([['q-hidden', null]]),
+        },
+      });
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [] },
+          },
+          { order_index: 1, question_id: 'q-hidden', questions: null },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.getById('a-1', ctx);
+      const data = expectSuccess(result);
+
+      expect(data.questions).toEqual([{ id: 'q-1', question_answers: [] }]);
+      expect(data.heldCount).toBe(1);
+      expect(data.heldUntil).toBeNull();
+      // The served id came from the same read as the rendered questions.
+      const questionReads = mock.from.mock.calls.filter(
+        (call: unknown[]) => call[0] === 'quiz_attempt_questions',
+      );
+      expect(questionReads).toHaveLength(1);
+    });
+
+    it('maps a practice question read failure to INTERNAL_SERVER', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    });
+
+    it('maps a stored answers read failure to INTERNAL_SERVER', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    });
+
+    it('returns the question-read failure before an answers read rejection', async () => {
+      const rejecting = qb(null);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a rejecting thenable answers the stored-answers query
+      rejecting.then = ((
+        onFulfilled?: (value: QueryResult) => unknown,
+        onRejected?: (reason: unknown) => unknown,
+      ) =>
+        Promise.reject(new Error('answers read failed')).then(
+          onFulfilled,
+          onRejected,
+        )) as QueryChain['then'];
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(qb(null, { code: '23505', message: 'duplicate' }));
+      mock.from.mockReturnValueOnce(rejecting);
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result).toEqual({ success: false, error: 'CONFLICT' });
+    });
+
+    it('starts the practice question and stored-answer reads concurrently', async () => {
+      const tracker: ConcurrencyTracker = { active: 0, max: 0 };
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'a-1', user_id: ctx.userId, assignment_id: null, completed_at: null }),
+      );
+      mock.from.mockReturnValueOnce(
+        trackedQb(
+          [
+            {
+              order_index: 0,
+              question_id: 'q-1',
+              questions: { id: 'q-1', question_answers: [] },
+            },
+          ],
+          tracker,
+        ),
+      );
+      mock.from.mockReturnValueOnce(trackedQb([], tracker));
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(tracker.max).toBe(2);
+    });
+
+    it('starts the assignment question and stored-answer reads concurrently', async () => {
+      const tracker: ConcurrencyTracker = { active: 0, max: 0 };
+      vi.mocked(readAttemptQuestions).mockReturnValueOnce(
+        trackedResult({ success: true as const, data: [] as QuestionSnapshot[] }, tracker),
+      );
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          assignment_id: 'assignment-1',
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(trackedQb([], tracker));
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(tracker.max).toBe(2);
+    });
+  });
+
+  describe('readAttemptQuestions practice branch', () => {
+    it('returns the live questions from the shared practice read', async () => {
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [] },
+          },
+        ]),
+      );
+
+      const result = await readAttemptQuestions(mock, { id: 'a-1', assignment_id: null });
+
+      expect(expectSuccess(result)).toEqual([{ id: 'q-1', question_answers: [] }]);
+    });
+
+    it('returns the read failure unchanged', async () => {
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+      const result = await readAttemptQuestions(mock, { id: 'a-1', assignment_id: null });
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
     });
   });
 

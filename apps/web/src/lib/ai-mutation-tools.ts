@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { isWriteToolName } from '@studiq/server/agents/tools/write/names';
-import { flashcardKeys, usageKeys } from '@/lib/query-keys';
+import { flashcardKeys, questionKeys, topicKeys, usageKeys } from '@/lib/query-keys';
 import { isRecord } from '@/lib/unknown-value';
 
 export interface MutationPart {
@@ -37,5 +37,7 @@ export function successfulWriteCallIds(messages: readonly MutationMessage[]): st
 /** Refreshes every affected list and plan counter after a successful write. */
 export function invalidateAiMutationQueries(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: flashcardKeys.all });
+  void queryClient.invalidateQueries({ queryKey: topicKeys.all });
+  void queryClient.invalidateQueries({ queryKey: questionKeys.all });
   void queryClient.invalidateQueries({ queryKey: usageKeys.all });
 }

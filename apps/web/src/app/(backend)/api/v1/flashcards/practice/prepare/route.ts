@@ -8,7 +8,12 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const deckIds = searchParams.get('deckIds')?.split(',').filter(Boolean);
     const topicIds = searchParams.get('topicIds')?.split(',').filter(Boolean);
+    const cursor = searchParams.get('cursor') ?? undefined;
+    const rawLimit = searchParams.get('limit');
+    const limit = rawLimit ? Number(rawLimit) : undefined;
 
-    return toNextResponse(await flashcardPracticeController.prepare(ctx, { deckIds, topicIds }));
+    return toNextResponse(
+      await flashcardPracticeController.prepare(ctx, { deckIds, topicIds, cursor, limit }),
+    );
   });
 }

@@ -49,15 +49,15 @@ they are another author's banks — the student owns neither.
 
 ## Expected result
 
-- Widoczne banki „Historia” i „Geografia i Nauka” (grupowe) z licznikiem „N pytań” (4 i 6).
+- Widoczne banki „Historia” i „Geografia i Nauka” (grupowe) ze statycznym awatarem grupy; liczba pytań (4 i 6) jest weryfikowana przez API `question_count` (karty nie pokazują liczników).
 - Wiersz „Grupy” w przycisku „Filtry” zaznacza wszystkie grupy studenta, a pojedyncza grupa wybrana w panelu obok listy zawęża ją do banków udostępnionych tej grupie; brak osobnego selecta zakresu.
 - Etykieta „Podgląd banku” dla banków nauczyciela.
 
 ## Observations from the walk (shared app, Polish UI, 2026-10-29)
 
-- Both group banks render on `/app/questions` with the counters as Polish plurals —
-  „4 pytania” and „6 pytań” — and the group badge (`G1` in the tenant, `Classroom Group`
-  in the legacy seed).
+- Both group banks render on `/app/questions` with a static group avatar („Udostępniono
+  grupie G1” in the tenant); their question counts (4 and 6) are asserted through the
+  API `question_count`, since cards show no counters.
 - The student does not own those banks, so the card's primary action is „Podgląd banku”
   (read-only). A bank the student owns shows „Zarządzaj” instead.
 - The filters live behind one button, „Filtry”; its rows are the dimensions „Moje”
@@ -71,8 +71,8 @@ they are another author's banks — the student owns neither.
 - The „Grupy” row selects every group the student belongs to — the trigger then shows a
   „Grupy” chip — while the groups themselves open in a panel beside the list, where a
   single group can be ticked to narrow the list to the banks shared with it.
-- Sorting: „Najnowsze” (default), „Ostatnio zmienione”, „Najstarsze”, „Nazwa A-Z”,
-  „Nazwa Z-A”. Name ordering is case-insensitive enough for the assertions here
-  (Geografia → Historia → Moje notatki STU-31 ascending).
+- Sorting: „Od najnowszych” (default), „Ostatnio edytowane”, „Od najstarszych”,
+  „Nazwa (A-Z)”, „Nazwa (Z-A)”. Name ordering is case-insensitive enough for the assertions
+  here (Geografia → Historia → Moje notatki STU-31 ascending).
 - The case's „Szukaj banków…” uses a typographic ellipsis; the shipped placeholder uses
   three periods. Cosmetic only — the spec asserts the shipped text.

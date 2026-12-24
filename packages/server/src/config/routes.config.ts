@@ -25,6 +25,11 @@ export type RouteRule = {
  * absent on purpose: the proxy returns for every `/api/*` request before these
  * rules are consulted, so a handler is protected only by its own `withAuth()`.
  */
+/*
+ * Any new requireAuth product route must also be added to `APP_ROUTE_PREFIXES`
+ * in `apps/web/src/lib/surface.ts`; that classifier decides whether org
+ * branding and an enforced scheme apply (public pages never receive either).
+ */
 export const routeRules: RouteRule[] = [
   // --- AUTH ROUTES ---
   // A signed-in visitor gets a neutral landing page, never an area: which of

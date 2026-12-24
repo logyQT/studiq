@@ -42,7 +42,7 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
-import { saveFailureMessage } from '@/lib/error-messages';
+import { failureWithReason, saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
 import { observeBackToTop, resolveScrollContainer } from '@/lib/scroll-container';
@@ -95,6 +95,25 @@ interface DeckDetailScreenProps {
   practiceHref?: string;
 }
 
+/** Builds the deck view flashcard filters from the selected topic option. */
+export function deckFlashcardFilters(options: {
+  deckId: string;
+  query: string;
+  topicFilter: string;
+  sortBy: string;
+  sortOrder: string;
+}): Record<string, string | undefined> {
+  const untagged = options.topicFilter === 'untagged';
+  return {
+    deckIds: options.deckId,
+    q: options.query || undefined,
+    topicIds: options.topicFilter !== 'all' && !untagged ? options.topicFilter : undefined,
+    untagged: untagged ? 'true' : undefined,
+    sortBy: options.sortBy,
+    sortOrder: options.sortOrder,
+  };
+}
+
 export function DeckDetailScreen({
   deckId,
   basePath,
@@ -143,13 +162,13 @@ export function DeckDetailScreen({
   } = useCursorPagination<Flashcard>({
     queryKey: ['flashcards', deckId, debouncedSearch, topicFilter, sortBy, sortOrder],
     url: '/api/v1/flashcards',
-    filters: {
-      deckIds: deckId,
-      q: debouncedSearch || undefined,
-      topicIds: topicFilter !== 'all' ? topicFilter : undefined,
+    filters: deckFlashcardFilters({
+      deckId,
+      query: debouncedSearch,
+      topicFilter,
       sortBy,
       sortOrder,
-    },
+    }),
     limit: 30,
     enabled: !!deckId,
   });
@@ -396,8 +415,8 @@ export function DeckDetailScreen({
       });
       setD((prev) => ({ ...prev, moveOpen: false, moveTargetDeckId: null }));
       toast.success(t('flashcard_moved'));
-    } catch {
-      toast.error(t('move_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('move_failed'), tErr));
     }
   }
 
@@ -413,8 +432,8 @@ export function DeckDetailScreen({
         copyResult: { id: copy.id, deckId: d.copyTargetDeckId! },
       }));
       toast.success(t('flashcard_copied'));
-    } catch {
-      toast.error(t('copy_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('copy_failed'), tErr));
     }
   }
 
@@ -491,8 +510,8 @@ export function DeckDetailScreen({
       selection.handleClearSelection();
       setD((prev) => ({ ...prev, bulkMoveOpen: false, bulkMoveTargetDeckId: null }));
       toast.success(t('bulk_moved', { count: ids.length }));
-    } catch {
-      toast.error(t('move_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('move_failed'), tErr));
     }
   }
 
@@ -505,8 +524,8 @@ export function DeckDetailScreen({
       selection.handleClearSelection();
       setD((prev) => ({ ...prev, bulkCopyOpen: false, bulkCopyTargetDeckId: null }));
       toast.success(t('bulk_copied', { count: ids.length }));
-    } catch {
-      toast.error(t('copy_failed'));
+    } catch (error) {
+      toast.error(failureWithReason(error, t('copy_failed'), tErr));
     }
   }
 

@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl';
 import { QuizCard, type QuizRow } from '@/components/quizzes/quiz-card';
 import { CollectionScreen, useCollectionScreen } from '@/components/shared/collection-screen';
 import { CollectionCardSkeleton, PageGrid } from '@/components/shared/page-grid';
+import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
@@ -45,6 +46,7 @@ function QuizzesLibrary({ canTemplates }: { canTemplates: boolean }) {
     <CollectionScreen<QuizRow>
       t={t}
       screen={screen}
+      title={t('title')}
       actions={
         <Button asChild>
           <Link href="/edu/quizzes/new">
@@ -53,7 +55,7 @@ function QuizzesLibrary({ canTemplates }: { canTemplates: boolean }) {
         </Button>
       }
       searchPlaceholder={t('search_placeholder')}
-      countLabel={(total) => t('quizzes_count', { count: total })}
+      hint={<FirstVisitHint id="quizzes" />}
       skeleton={<CollectionCardSkeleton />}
       skeletonCount={12}
       emptyIcon={<ScrollText className="h-10 w-10 text-muted-foreground" />}

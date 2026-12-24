@@ -3,8 +3,10 @@ export const FIRST_VISIT_HINTS = [
   'decks',
   'topics',
   'question_banks',
+  'quizzes',
   'edu_assignments',
   'app_assignments',
+  'edu_reports',
 ] as const;
 
 export type FirstVisitHintId = (typeof FIRST_VISIT_HINTS)[number];

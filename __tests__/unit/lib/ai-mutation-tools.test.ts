@@ -4,7 +4,7 @@ import {
   successfulWriteCallIds,
   type MutationMessage,
 } from '@/lib/ai-mutation-tools';
-import { flashcardKeys, usageKeys } from '@/lib/query-keys';
+import { flashcardKeys, questionKeys, topicKeys, usageKeys } from '@/lib/query-keys';
 import { describe, expect, it, vi } from 'vitest';
 
 function messages(parts: MutationMessage['parts']): MutationMessage[] {
@@ -25,6 +25,27 @@ describe('successfulWriteCallIds', () => {
     );
 
     expect(ids).toEqual(['call-1']);
+  });
+
+  it('accepts question write outputs', () => {
+    const ids = successfulWriteCallIds(
+      messages([
+        {
+          type: 'tool-add_questions',
+          toolCallId: 'call-q1',
+          state: 'output-available',
+          output: { type: 'questions_added', added: 2 },
+        },
+        {
+          type: 'tool-create_question_bank',
+          toolCallId: 'call-q2',
+          state: 'output-available',
+          output: { type: 'question_bank_created' },
+        },
+      ]),
+    );
+
+    expect(ids).toEqual(['call-q1', 'call-q2']);
   });
 
   it('ignores read tools, non-complete write states and error outputs', () => {
@@ -96,17 +117,40 @@ describe('successfulWriteCallIds', () => {
 
     expect(ids).toEqual(['call-1', 'call-2']);
   });
+
+  it('accepts topic write outputs', () => {
+    const ids = successfulWriteCallIds(
+      messages([
+        {
+          type: 'tool-create_topic',
+          toolCallId: 'call-t1',
+          state: 'output-available',
+          output: { type: 'topic_created', topic: { id: 'topic-1', name: 'Cells' } },
+        },
+        {
+          type: 'tool-update_flashcard_topics',
+          toolCallId: 'call-t2',
+          state: 'output-available',
+          output: { type: 'flashcard_topics_updated', updated: 2, operation: 'add' },
+        },
+      ]),
+    );
+
+    expect(ids).toEqual(['call-t1', 'call-t2']);
+  });
 });
 
 describe('invalidateAiMutationQueries', () => {
-  it('invalidates the flashcard root and the plan usage counters', () => {
+  it('invalidates the flashcard root, the topic root, the question root and the plan usage counters', () => {
     const client = new QueryClient();
     const invalidate = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
 
     invalidateAiMutationQueries(client);
 
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(4);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: flashcardKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: topicKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: questionKeys.all });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: usageKeys.all });
   });
 });

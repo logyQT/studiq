@@ -1,32 +1,26 @@
 'use client';
 
 import type { QuestionBank } from '@studiq/server/models/question-bank.model';
-import { Badge, Card } from '@studiq/ui';
+import { Card } from '@studiq/ui';
 import { useRouter } from 'next/navigation';
-import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
 import {
   CardActionMenu,
   type CardActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
-import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardFooter } from '@/components/shared/card-footer';
 import { CardPanel } from '@/components/shared/card-panel';
 import { CardRow } from '@/components/shared/card-row';
-import { GroupNameBadges } from '@/components/shared/group-name-badges';
+import {
+  ShareMenuSubmenu,
+  SharedGroupAvatars,
+  sameShareCardState,
+  type CollectionCardBaseProps,
+} from '@/components/sharing/share-card-controls';
 
-interface QuestionBankCardProps {
+interface QuestionBankCardProps extends CollectionCardBaseProps {
   bank: QuestionBank;
-  isSelecting: boolean;
-  isSelected: boolean;
-  onToggleSelect: () => void;
   basePath: string;
-  t: ReturnType<typeof useTranslations>;
-  canUpdate: boolean;
-  canDelete: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-  onSelect: () => void;
-  groupNames?: string[];
 }
 
 export const QuestionBankCard = memo(
@@ -40,9 +34,10 @@ export const QuestionBankCard = memo(
     canUpdate,
     canDelete,
     onEdit,
+    share,
+    onStats,
     onDelete,
     onSelect,
-    groupNames,
   }: QuestionBankCardProps) {
     const router = useRouter();
     const bankHref = `${basePath}/${bank.id}`;
@@ -53,11 +48,31 @@ export const QuestionBankCard = memo(
       onToggleSelect,
       selectKey: 'select_banks',
       edit: canUpdate ? onEdit : undefined,
+      shareSubmenu: canUpdate ? (
+        <ShareMenuSubmenu
+          onOpenShare={share.onOpenShare}
+          recentGroups={share.recentGroups}
+          sharedGroupIds={bank.groupIds}
+          onShareGroup={share.onShareGroup}
+          pendingGroupId={share.quickSharingGroupId}
+        />
+      ) : undefined,
+      stats: onStats,
       open: canUpdate
         ? { mode: 'manage', onSelect: () => router.push(bankHref) }
         : { mode: 'view', label: t('view_bank'), onSelect: () => router.push(bankHref) },
       onDelete: canDelete ? onDelete : undefined,
     };
+
+    const sharedAvatars =
+      share.sharedGroups.length > 0 ? (
+        <SharedGroupAvatars
+          targetName={bank.name}
+          groups={share.sharedGroups}
+          onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+          unshareableGroupIds={share.unshareableGroupIds}
+        />
+      ) : null;
 
     return (
       <Card
@@ -78,10 +93,10 @@ export const QuestionBankCard = memo(
           title={bank.name}
           count={t('n_questions', { count: bank.question_count })}
           glyph="bank"
-          extras={<GroupNameBadges names={groupNames} size="row" />}
           isSelecting={isSelecting}
           isSelected={isSelected}
           onToggleSelect={onToggleSelect}
+          extras={sharedAvatars}
           menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
         />
 
@@ -103,24 +118,16 @@ export const QuestionBankCard = memo(
             )}
           </div>
 
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <Badge
-                variant="secondary"
-                className="bg-secondary/50 text-secondary-foreground hover:bg-secondary/70 border-transparent shadow-none font-medium px-2.5 py-0.5"
-              >
-                {t('n_questions', { count: bank.question_count })}
-              </Badge>
-              <GroupNameBadges names={groupNames} size="card" />
-            </div>
-
-            <CardOpenButton
-              canUpdate={canUpdate}
-              manageLabel={t('common_manage')}
-              readLabel={t('view_bank')}
-              onOpen={() => router.push(`${basePath}/${bank.id}`)}
-            />
-          </div>
+          <CardFooter
+            count={t('n_questions', { count: bank.question_count })}
+            meta={sharedAvatars}
+            open={{
+              canUpdate,
+              manageLabel: t('common_manage'),
+              readLabel: t('view_bank'),
+              onOpen: () => router.push(`${basePath}/${bank.id}`),
+            }}
+          />
         </CardPanel>
       </Card>
     );
@@ -131,11 +138,13 @@ export const QuestionBankCard = memo(
       prev.bank.question_count === next.bank.question_count &&
       prev.bank.name === next.bank.name &&
       prev.bank.description === next.bank.description &&
+      prev.bank.visibility === next.bank.visibility &&
+      prev.bank.groupIds?.join(',') === next.bank.groupIds?.join(',') &&
       prev.isSelecting === next.isSelecting &&
       prev.isSelected === next.isSelected &&
       prev.canUpdate === next.canUpdate &&
       prev.canDelete === next.canDelete &&
-      prev.groupNames?.join(',') === next.groupNames?.join(',') &&
+      sameShareCardState(prev.share, next.share) &&
       // A new translator means the locale changed: re-render the copy (#634).
       prev.t === next.t
     );

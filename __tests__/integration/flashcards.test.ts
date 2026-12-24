@@ -44,7 +44,7 @@ interface StatusBody {
 /** `GET /api/v1/flashcards` list body. */
 interface ListBody {
   success: boolean;
-  data: { items: FlashcardItem[] };
+  data: { items: FlashcardItem[]; nextCursor?: string | null; hasMore?: boolean };
 }
 
 /** A single flashcard (`POST`, `GET /:id`, `PUT`). */
@@ -276,6 +276,30 @@ describe(`Flashcards Integration`, () => {
       expect(response.status).toBe(200);
       expect(body.data.items.length).toBe(1);
       expect(body.data.items[0]?.front).toBe(`fc-${suiteId}-Filtered Card`);
+    });
+
+    it('filters to untagged cards and rejects untagged combined with topicIds', async () => {
+      mockUser(teacher.user);
+      const prefix = `fc-${suiteId}-untagged`;
+      expect((await createWithTopics(`${prefix}-a`, deckId, [])).ok).toBe(true);
+      expect((await createWithTopics(`${prefix}-b`, deckId, [topicId])).ok).toBe(true);
+
+      const request = createNextRequest(
+        `http://localhost/api/v1/flashcards?q=${encodeURIComponent(prefix)}&untagged=true`,
+      );
+      const response = await GET(request);
+      const body = await json<ListBody>(response);
+
+      expect(response.status).toBe(200);
+      expect(body.data.items.map((card) => card.front)).toEqual([`${prefix}-a`]);
+      expect(Object.keys(body.data).toSorted()).toEqual(['hasMore', 'items', 'nextCursor']);
+
+      const refused = await GET(
+        createNextRequest(`http://localhost/api/v1/flashcards?untagged=true&topicIds=${topicId}`),
+      );
+      const refusedBody = await json<StatusBody>(refused);
+      expect(refused.status).toBe(422);
+      expect(refusedBody.success).toBe(false);
     });
 
     it('returns only own flashcards for student', async () => {
@@ -620,6 +644,34 @@ describe(`Flashcards Integration`, () => {
 
       expect(response.status).toBe(200);
       expect(body.data.front).toBe('Updated');
+    });
+
+    it('replaces and clears topics with a topicIds-only PUT', async () => {
+      await mockSignedInUser(teacher.user);
+      const front = `fc-${suiteId}-topic-only-put`;
+      expect((await createWithTopics(front, deckId, [])).ok).toBe(true);
+      const [card] = await listCards(front);
+      if (!card) throw new Error('the card was not created');
+
+      async function putTopics(topicIds: string[]) {
+        const { request, params } = createNextRequestWithParams(
+          `http://localhost/api/v1/flashcards/${card?.id}`,
+          { id: card?.id ?? '' },
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topicIds }),
+          },
+        );
+        const response = await update(request, { params });
+        expect(response.status, await response.clone().text()).toBe(200);
+        return json<CardBody>(response);
+      }
+
+      const tagged = await putTopics([topicId]);
+      expect(tagged.data.flashcard_topic_assignments).toEqual([{ topic_id: topicId }]);
+      const cleared = await putTopics([]);
+      expect(cleared.data.flashcard_topic_assignments).toEqual([]);
     });
 
     it('returns 403 when updating another user flashcard', async () => {

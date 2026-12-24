@@ -77,6 +77,7 @@ const COPY = {
   pageDescription: 'Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.',
   statusOpen: 'Otwarte',
   unread: 'Nieprzeczytane',
+  showConversation: 'Pokaż rozmowę',
   viewDeck: 'Przeglądaj',
 } as const;
 
@@ -418,7 +419,9 @@ test.describe('@case:STU-39 @area:STU @prio:P2 report a wrong flashcard', () => 
     const author = listed!.teacher?.full_name ?? listed!.teacher?.email;
     expect(author, 'the row carries the counterpart').toBeTruthy();
 
-    const row = page.locator(`a[href="/app/reports/${report.id}"]`);
+    const row = page.locator('[data-slot="table-row"]').filter({
+      has: page.locator(`a[href="/app/reports/${report.id}"]`),
+    });
     await expect(row, 'the report row').toHaveCount(1);
     await expect(row.getByText(author!, { exact: true })).toBeVisible();
     await expect(row.getByText(QUESTION_CONTENT, { exact: true })).toBeVisible();
@@ -498,7 +501,7 @@ test.describe('@case:STU-39 @area:STU @prio:P2 report a wrong flashcard', () => 
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname === `${REPORTS_URL}/${report.id}/read`,
     );
-    await row.click();
+    await row.getByRole('link', { name: COPY.showConversation }).click();
     await expect(page).toHaveURL(new RegExp(`/app/reports/${report.id}$`));
     await expect(
       page.getByText(REPORT_MESSAGE, { exact: true }),

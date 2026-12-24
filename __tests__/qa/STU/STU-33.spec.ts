@@ -290,7 +290,6 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     await expect(page).toHaveURL(/\/app\/questions$/);
     const card = bankCard(page, BANK_NAME);
     await expect(card, 'the seeded bank is in the student list').toBeVisible();
-    await expect(card).toContainText('2 pytania');
     await card.getByRole('button', { name: COPY.manage, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/app/questions/${bank.id}$`));
     await expect(page.getByRole('heading', { name: BANK_NAME, exact: true })).toBeVisible();
@@ -298,7 +297,7 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     // --- Step 1: edit the question (content + answers) and save ------------
     const row = questionRow(page, SEED.edited.content);
     await expect(row, 'the question to edit is in the table').toBeVisible();
-    await expect(row.locator('td').nth(3), 'it starts with two answers').toHaveText('2');
+    await expect(row.locator('td').nth(4), 'it starts with two answers').toHaveText('2');
     await chooseRowAction(page, row, COPY.edit);
 
     const editForm = dialog(page);
@@ -337,7 +336,7 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
 
     const editedRow = questionRow(page, SEED.edited.editedContent);
     await expect(editedRow, 'the table shows the new content').toBeVisible();
-    await expect(editedRow.locator('td').nth(3), 'the two answers are kept').toHaveText('2');
+    await expect(editedRow.locator('td').nth(4), 'the two answers are kept').toHaveText('2');
     await expect(questionRow(page, SEED.edited.content), 'the old content is gone').toHaveCount(0);
 
     const stored = await getQuestion(page, edited.id);

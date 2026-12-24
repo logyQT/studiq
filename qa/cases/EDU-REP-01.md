@@ -60,8 +60,9 @@ own tenant and never the legacy accounts.
 
 ## Observed during the suite walk (shared app 3010 / DB 54421, worker qa-env-4, pl)
 
-- `/edu/reports` renders the heading „Zgłoszenia” with the description „Zgłoszenia
-  nieprawidłowości od studentów dotyczące Twoich pytań.” (the case's wording, verbatim).
+- `/edu/reports` renders the heading „Zgłoszenia” with the first-visit hint
+  „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.” (the case's
+  wording, verbatim, shown once and dismissible).
 - The list row shows the counterpart's name (`QA student`), the reported question's
   content, the status badge „Otwarte” and the last-activity date (`29.10.2026` in `pl`),
   plus the unread marker (red dot + „Nieprzeczytane” for screen readers).
@@ -86,7 +87,9 @@ own tenant and never the legacy accounts.
 
 ## Expected result
 
-- Opis „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.” i lista zgłoszeń z treścią, autorem, datą.
+- Pierwsza wizyta pokazuje wskazówkę „Zgłoszenia nieprawidłowości od studentów
+  dotyczące Twoich pytań.” (można ją ukryć) oraz listę zgłoszeń z treścią, autorem,
+  datą.
 - Plakietka nieprzeczytanych przy „Zgłoszenia” w menu.
 - Krok 2 (asercja rozstrzygająca): lista jest pusta, a zamiast kopii zbioru widnieje
   „Nie znaleziono zgłoszeń dla „zz”” z przyciskiem „Wyczyść filtry”. Wyszukiwanie nie
@@ -100,8 +103,8 @@ own tenant and never the legacy accounts.
 - Krok 5 (asercja rozstrzygająca): gdy działają oba warunki, kopia nazywa
   wyszukiwanie — „Nie znaleziono zgłoszeń dla „zz””.
 - Krok 6: jedno „Wyczyść filtry” zeruje wyszukiwanie i filtr statusu (wraca
-  „Wszystkie”), wiersz wraca, a odświeżenie pokazuje ten sam stan — filtr statusu
-  jest zapisywany.
+  domyślny filtr „Otwarte”), wiersz wraca, a odświeżenie pokazuje ten sam stan — filtr
+  statusu jest zapisywany.
 - Krok 7 (kontrola): konto bez zgłoszeń zachowuje kopię zbioru — „Brak zgłoszeń”
   i „Tu pojawią się zgłoszenia nieprawidłowości pytań.” — i nie daje „Wyczyść
   filtry”.
