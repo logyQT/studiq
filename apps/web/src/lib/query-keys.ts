@@ -102,6 +102,12 @@ export const entitlementKeys = {
   org: (orgId: string | null | undefined) => ['entitlements', orgId ?? 'personal'] as const,
 };
 
+export const brandingKeys = {
+  all: ['branding'] as const,
+  /** The snapshot a switch answered with, until the org's entitlements answer. */
+  switched: (orgId: string | undefined) => ['branding', 'switch', orgId] as const,
+};
+
 export const aiKeys = {
   all: ['ai'] as const,
   usage: ['ai', 'usage'] as const,
