@@ -1,4 +1,4 @@
-import { browserStorage } from '@/lib/browser-storage';
+import { browserStorage as storage } from '@/lib/browser-storage';
 import { parseStoredRoute, type StoredRoute } from '@/lib/launch-target';
 
 /**
@@ -12,7 +12,7 @@ export function lastRouteStorageKey(userId: string): string {
 
 export function readLastRoute(userId: string): StoredRoute | null {
   try {
-    return parseStoredRoute(browserStorage()?.getItem(lastRouteStorageKey(userId)) ?? null);
+    return parseStoredRoute(storage()?.getItem(lastRouteStorageKey(userId)) ?? null);
   } catch {
     return null;
   }
@@ -24,7 +24,7 @@ export function readLastRoute(userId: string): StoredRoute | null {
  */
 export function writeLastRoute(userId: string, value: StoredRoute): void {
   try {
-    browserStorage()?.setItem(lastRouteStorageKey(userId), JSON.stringify(value));
+    storage()?.setItem(lastRouteStorageKey(userId), JSON.stringify(value));
   } catch {
     // Ignored by design (see above).
   }
@@ -32,7 +32,7 @@ export function writeLastRoute(userId: string, value: StoredRoute): void {
 
 export function clearLastRoute(userId: string): void {
   try {
-    browserStorage()?.removeItem(lastRouteStorageKey(userId));
+    storage()?.removeItem(lastRouteStorageKey(userId));
   } catch {
     // Ignored by design (see above).
   }
