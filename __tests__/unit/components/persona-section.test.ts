@@ -357,4 +357,24 @@ describe('PersonaSection', () => {
     state.claimed = null;
     expect(render()).toBe('');
   });
+
+  it('shows the metadata persona when the claim is absent', () => {
+    state.persona = 'educator';
+    state.claimed = null;
+
+    expect(render()).toContain('I teach classes');
+  });
+
+  it('shows the generic failure message when the switch is refused for another reason', async () => {
+    render();
+    select('educator');
+    render();
+    state.apiPost.mockRejectedValueOnce(new ApiError('BAD_REQUEST', 400));
+    button('Confirm switch').onClick?.();
+    await flush();
+    const markup = render();
+
+    expect(markup).toContain('Could not switch persona. Try again.');
+    expect(markup).not.toContain('Your persona is now');
+  });
 });
