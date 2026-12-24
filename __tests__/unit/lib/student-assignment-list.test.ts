@@ -343,6 +343,9 @@ describe('teacher status classification and filter', () => {
     expect(teacherAssignmentState({ status: 'published', start_time: 'not-a-date' }, now)).toBe(
       'published',
     );
+    expect(teacherAssignmentState({ status: 'cancelled', start_time: future }, now)).toBe(
+      'published',
+    );
   });
 
   it('filters teacher rows by draft, scheduled and published buckets', () => {
