@@ -75,6 +75,19 @@ function dueBreakdown(total: number) {
   return { data: { total, nextReviewAt: null, byTopic: [], byDeck: [] }, error: null };
 }
 
+/** The `is` filters `getWeakPoints` puts on its card and topic reads. */
+async function weakPointFilters(mock: ReturnType<typeof mockSupabaseClient>, ctx: RequestContext) {
+  const cards = qb<unknown[]>([]);
+  const topics = qb<unknown[]>([]);
+  mock.from
+    .mockReturnValueOnce(qb<unknown[]>([]))
+    .mockReturnValueOnce(cards)
+    .mockReturnValueOnce(topics);
+
+  expectSuccess(await new StatsService(() => Promise.resolve(mock)).getWeakPoints(ctx));
+  return { cards: cards.is.mock.calls, topics: topics.is.mock.calls };
+}
+
 describe('StatsService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const ctx: RequestContext = {
@@ -986,6 +999,29 @@ describe('StatsService', () => {
 
       expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
       expect(mock.from).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getWeakPoints scope (#1777)', () => {
+    it('names personal rows only while the scope is personal', async () => {
+      mock = mockSupabaseClient();
+
+      await expect(weakPointFilters(mock, ctx)).resolves.toEqual({
+        cards: [['organization_id', null]],
+        topics: [
+          ['topics.organization_id', null],
+          ['flashcards.organization_id', null],
+        ],
+      });
+    });
+
+    it('adds no filter under an organization', async () => {
+      mock = mockSupabaseClient();
+
+      await expect(weakPointFilters(mock, { ...ctx, activeOrgId: 'org-1' })).resolves.toEqual({
+        cards: [],
+        topics: [],
+      });
     });
   });
 });
