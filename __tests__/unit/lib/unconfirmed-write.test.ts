@@ -110,6 +110,12 @@ describe('deckAttemptKey', () => {
     expect(deckAttemptKey('org', { ...sent, ...over })).not.toBe(deckAttemptKey('org', sent));
   });
 
+  it('reads an absent description as an empty one', () => {
+    const bare = { ...sent, description: undefined };
+
+    expect(deckAttemptKey('org', bare)).toBe(deckAttemptKey('org', { ...sent, description: '' }));
+  });
+
   it('tells apart another organization', () => {
     expect(deckAttemptKey('other', sent)).not.toBe(deckAttemptKey('org', sent));
   });
