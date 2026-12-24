@@ -140,7 +140,7 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <ReportsToolbar
         searchInput={searchInput}
         onSearchChange={setSearchInput}

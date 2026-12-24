@@ -79,6 +79,7 @@
     "hint_quizzes": "A quiz is a reusable set of questions. Build it from bank questions, then use it to create assignments.",
     "hint_edu_assignments": "An assignment is a test for chosen groups with a deadline and a time limit. Build it from bank questions, publish it, and the results show up here.",
     "hint_app_assignments": "Quizzes and tests from your teachers show up here. Start them before the deadline: after it they can no longer be submitted.",
+    "hint_edu_reports": "Issue reports from students about your questions.",
     "hint_topics": "A topic groups flashcards and questions about one subject. Create a topic, assign material to it, then filter your lists by topic."
   },
   "A11y": {
@@ -3288,7 +3289,6 @@
     "empty_description": "Question issue reports will show up here.",
     "page_title": "Reports",
     "page_description_student": "Your question issue reports and teacher replies.",
-    "page_description_teacher": "Issue reports from students about your questions.",
     "page_description_manager": "Reports about questions and groups in your organisation.",
     "table_label": "Reports",
     "col_reporter": "Reporter",

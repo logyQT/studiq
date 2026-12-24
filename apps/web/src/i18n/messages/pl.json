@@ -79,6 +79,7 @@
     "hint_quizzes": "Quiz to zestaw pytań do wielokrotnego użytku. Zbuduj go z pytań z banku, a potem użyj do utworzenia kartkówki.",
     "hint_edu_assignments": "Kartkówka to test dla wybranych grup z terminem i limitem czasu. Zbuduj ją z pytań z banku, opublikuj, a wyniki zobaczysz w tym miejscu.",
     "hint_app_assignments": "Tutaj pojawią się kartkówki i sprawdziany od Twoich nauczycieli. Zacznij je przed terminem, bo po jego upływie nie będzie można ich oddać.",
+    "hint_edu_reports": "Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.",
     "hint_topics": "Temat grupuje fiszki i pytania z jednego zagadnienia. Utwórz temat, przypisz do niego materiał, a potem filtruj listy po temacie."
   },
   "A11y": {
@@ -3288,7 +3289,6 @@
     "empty_description": "Tu pojawią się zgłoszenia nieprawidłowości pytań.",
     "page_title": "Zgłoszenia",
     "page_description_student": "Twoje zgłoszenia nieprawidłowości pytań i odpowiedzi wykładowców.",
-    "page_description_teacher": "Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.",
     "page_description_manager": "Zgłoszenia dotyczące pytań i grup w Twojej organizacji.",
     "table_label": "Zgłoszenia",
     "col_reporter": "Zgłaszający",
