@@ -17,11 +17,20 @@ import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { useApiQuery } from '@/hooks/use-api';
 import { assignmentKeys } from '@/lib/query-keys';
-import { DEFAULT_TEACHER_ASSIGNMENT_SORT } from '@/lib/student-assignment-list';
+import {
+  DEFAULT_TEACHER_ASSIGNMENT_SORT,
+  DEFAULT_TEACHER_ASSIGNMENT_STATUS,
+  parseTeacherAssignmentStatus,
+  TEACHER_ASSIGNMENT_STATUS_STORAGE_KEY,
+} from '@/lib/student-assignment-list';
 
 export default function EduAssignmentsClient() {
   const t = useTranslations('EduAssignmentsPage');
-  const listState = useAssignmentListState(DEFAULT_TEACHER_ASSIGNMENT_SORT);
+  const listState = useAssignmentListState(DEFAULT_TEACHER_ASSIGNMENT_SORT, {
+    storageKey: TEACHER_ASSIGNMENT_STATUS_STORAGE_KEY,
+    defaultValue: DEFAULT_TEACHER_ASSIGNMENT_STATUS,
+    parse: parseTeacherAssignmentStatus,
+  });
 
   const {
     data: assignments,
