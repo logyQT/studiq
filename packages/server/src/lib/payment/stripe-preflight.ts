@@ -5,6 +5,8 @@
  * the script fetches the rows and prints the issues without ever printing key
  * material.
  */
+import { BOOTSTRAP_TAX_BEHAVIOR } from '@studiq/server/lib/payment/stripe-bootstrap';
+
 export interface PreflightPlan {
   key: string;
   priceMonthly: number;
@@ -119,5 +121,56 @@ export function validatePortalConfiguration(
       `the Billing Portal configuration livemode=${portal.livemode} does not match the key mode ${livemode}`,
     );
   }
+  return issues;
+}
+
+/** The fields of a Stripe Price the preflight reads. */
+export interface PreflightStripePrice {
+  active: boolean;
+  currency: string;
+  unit_amount: number | null;
+  recurring: { interval: string; interval_count: number } | null;
+  tax_behavior: string | null;
+}
+
+/**
+ * Each mapping checkout can sell (active, in the key's mode) must point at a Price that Stripe
+ * still agrees with: the table alone cannot show an archived, edited or tax-exclusive Price.
+ * `prices` is keyed by Price id; an id Stripe did not return has no entry.
+ */
+export function validateStripePrices(input: {
+  rows: readonly PreflightPriceRow[];
+  prices: ReadonlyMap<string, PreflightStripePrice>;
+  livemode: boolean;
+}): string[] {
+  const issues: string[] = [];
+
+  for (const row of input.rows) {
+    if (!row.active || row.livemode !== input.livemode) continue;
+    const price = input.prices.get(row.stripePriceId);
+
+    if (!price) {
+      issues.push(`${row.planKey}: Stripe Price ${row.stripePriceId} could not be read`);
+      continue;
+    }
+
+    const interval = price.recurring
+      ? `${price.recurring.interval_count} ${price.recurring.interval}`
+      : 'one-off';
+    const checks: [string, string, string][] = [
+      ['active', String(price.active), 'true'],
+      ['currency', price.currency.toUpperCase(), row.currency.toUpperCase()],
+      ['amount', String(price.unit_amount), String(row.unitAmount)],
+      ['interval', interval, `1 ${row.interval}`],
+      ['tax_behavior', String(price.tax_behavior), BOOTSTRAP_TAX_BEHAVIOR],
+    ];
+
+    for (const [field, actual, expected] of checks) {
+      if (actual !== expected) {
+        issues.push(`${row.planKey}: Stripe Price ${field} is ${actual}, expected ${expected}`);
+      }
+    }
+  }
+
   return issues;
 }

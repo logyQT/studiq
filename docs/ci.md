@@ -288,7 +288,7 @@ statement line itself:
 ```
 
 A function in any other explicit schema needs none: put helpers in a non-exposed
-schema (`private`), which is the follow-up in #1947. The check judges the added
+schema (`private`). The check judges the added
 lines, and reads the line above a finding so an existing marker counts; history
 is not judged otherwise. It is a review aid, not a proof: a `create`
 whose keyword and name are not on the added line, a name assembled by `format()`,
