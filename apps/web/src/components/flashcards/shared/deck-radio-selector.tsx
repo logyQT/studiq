@@ -11,7 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@studiq/ui';
-import { useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { usePathname } from 'next/navigation';
+import { useDeckOptions } from '@/hooks/use-deck-options';
+import { failureWithReason } from '@/lib/error-messages';
 import { NewDeckInPicker } from '@/components/flashcards/shared/new-deck-in-picker';
 
 interface DeckRadioSelectorProps {
@@ -43,9 +46,12 @@ export function DeckRadioSelector({
   emptyLabel,
   countLabel,
 }: DeckRadioSelectorProps) {
-  // Shown from the create response until the refetched list carries the deck.
-  const [created, setCreated] = useState<Deck[]>([]);
-  const choices = [...decks, ...created.filter((deck) => !decks.some((d) => d.id === deck.id))];
+  const t = useTranslations(
+    usePathname().startsWith('/edu') ? 'EduFlashcardDecksPage' : 'AppFlashcardDecksPage',
+  );
+  const tErr = useTranslations('Errors');
+  // A failed read must not look like an organization without other decks.
+  const { error } = useDeckOptions();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -55,7 +61,7 @@ export function DeckRadioSelector({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="space-y-2 mt-2 max-h-60 overflow-y-auto">
-          {choices.map((d) => (
+          {decks.map((d) => (
             <button
               key={d.id}
               type="button"
@@ -80,17 +86,16 @@ export function DeckRadioSelector({
               {countLabel && <Badge variant="secondary">{countLabel(d.flashcard_count)}</Badge>}
             </button>
           ))}
-          {choices.length === 0 && (
+          {decks.length === 0 && !error && (
             <p className="text-sm text-muted-foreground text-center py-4">{emptyLabel}</p>
           )}
         </div>
-        <NewDeckInPicker
-          onCreated={(deck) => {
-            // The create response carries no card count.
-            setCreated((previous) => [...previous, { ...deck, flashcard_count: 0 }]);
-            onSelectionChange(deck.id);
-          }}
-        />
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {failureWithReason(error, t('decks_load_failed'), tErr)}
+          </p>
+        )}
+        <NewDeckInPicker decks={decks} onCreated={(deck) => onSelectionChange(deck.id)} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {cancelLabel}

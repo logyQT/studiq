@@ -47,7 +47,7 @@ describe.skipIf(!databaseUrl)('SECURITY DEFINER functions callable by authentica
         join pg_namespace n on n.oid = p.pronamespace
         where p.prosecdef
           and has_function_privilege('authenticated', p.oid, 'EXECUTE')
-          and n.nspname = 'public'
+          and n.nspname in ('public', 'private')
       `;
 
       expect(new Set(rows.map((row) => row.signature))).toEqual(new Set(PINNED));

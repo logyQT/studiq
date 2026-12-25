@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import type { ActiveScope } from '@studiq/authz';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
@@ -294,14 +295,17 @@ export function useOrgs() {
     // (`!isPending && !isFetching`) so they never decide on stale data (#305).
     isFetching,
     needsOnboarding,
-    switchOrg: (orgId: string) => {
-      if (userId) supersedeAutoSelect(userId);
-      switchOrgMutation.mutate({ orgId, navigate: true });
-    },
-    switchToPersonal: () => {
-      if (userId) supersedeAutoSelect(userId);
-      switchOrgMutation.mutate({ scope: 'personal', navigate: true });
-    },
+    // A switch leaves the page, so a guarded draft is asked about before anything is posted.
+    switchOrg: (orgId: string) =>
+      guardedLeave(() => {
+        if (userId) supersedeAutoSelect(userId);
+        switchOrgMutation.mutate({ orgId, navigate: true });
+      }),
+    switchToPersonal: () =>
+      guardedLeave(() => {
+        if (userId) supersedeAutoSelect(userId);
+        switchOrgMutation.mutate({ scope: 'personal', navigate: true });
+      }),
     isSwitching: switchOrgMutation.isPending,
     /**
      * The first-org auto-selection failed. The caller's active org is still

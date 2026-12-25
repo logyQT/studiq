@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import {
   Button,
   Dialog,
@@ -173,7 +174,7 @@ export function GlobalShortcuts({ space }: { space: Space }) {
       const href = matcher.press(e.key);
       if (href) {
         e.preventDefault();
-        router.push(href);
+        guardedLeave(() => router.push(href));
       }
     }
 

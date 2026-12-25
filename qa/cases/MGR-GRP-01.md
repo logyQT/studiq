@@ -46,7 +46,7 @@ seeded tenant instead:
 
 ## Walk observations (qa-env-5, shared app 3010 / DB 54421, pl)
 
-- `/manage/groups` (sidebar „Grupy”) shows the heading and card title „Grupy”, the
+- `/manage/groups` (sidebar „Grupy”) shows the heading „Grupy”, the
   „Nowa grupa” button, and the table with the columns **Nazwa / Członkowie /
   Nauczyciele / Akcje**. The member count is a secondary badge, the teacher count is
   plain text; both come from `group_members` (G1 with the manager as teacher and two

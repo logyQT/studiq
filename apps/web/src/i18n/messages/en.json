@@ -1067,7 +1067,10 @@
     "csv_map_required": "Please map both Front and Back columns",
     "csv_row": "Row",
     "csv_error": "Error",
-    "no_results_subject": "decks"
+    "no_results_subject": "decks",
+    "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
+    "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "EduDeckViewPage": {
     "back": "Back to Decks",
@@ -1213,7 +1216,9 @@
     "deck_suspended_notice": "This deck is suspended. Cards in this deck won't appear in your practice sessions or stats.",
     "optional": "(optional)",
     "deck_save_failed": "Failed to save deck",
-    "no_results_subject": "flashcards"
+    "no_results_subject": "flashcards",
+    "target_deck_gone": "The target deck is no longer available. Choose another one.",
+    "already_copied": "The cards were already copied."
   },
   "EduFlashcardStatsPage": {
     "title": "Flashcard Statistics",
@@ -1552,7 +1557,7 @@
     "new_group": "New Group",
     "search_placeholder": "Search groups...",
     "clear_search": "Clear search",
-    "count": "{count, plural, one {# group} other {# groups}}",
+    "sort_label": "Sort",
     "no_results_subject": "groups",
     "sort_members_desc": "Most members",
     "sort_members_asc": "Fewest members",
@@ -1667,6 +1672,10 @@
     "perms_hint": "Tick the permissions this role should have and pick their scope. An unticked permission is not granted.",
     "back_to_roles": "Back to roles",
     "perms_read_only": "You can view this role's permissions but not change them.",
+    "leave_title": "Leave without saving?",
+    "leave_desc": "Your changes to this role's permissions will be lost.",
+    "leave_stay": "Stay",
+    "leave_discard": "Leave",
     "perms_authority_hint": "You can only grant permissions and scopes you hold yourself.",
     "perms_scope_denied": "You do not hold this permission at this scope.",
     "action_read": "Read",
@@ -2011,7 +2020,9 @@
     "front_label": "Front Side (Question)",
     "optional": "(optional)",
     "deck_save_failed": "Failed to save deck",
-    "no_results_subject": "flashcards"
+    "no_results_subject": "flashcards",
+    "target_deck_gone": "The target deck is no longer available. Choose another one.",
+    "already_copied": "The cards were already copied."
   },
   "AppFlashcardTopicsPage": {
     "title": "Topics",
@@ -2792,7 +2803,10 @@
     "groups_required": "Select at least one group",
     "csv_parse_error": "Could not parse CSV file",
     "csv_map_required": "Please map both Front and Back columns",
-    "no_results_subject": "decks"
+    "no_results_subject": "decks",
+    "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
+    "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "AiChatPage": {
     "title": "AI Assistant",

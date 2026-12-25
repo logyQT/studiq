@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import type { NotificationItem, NotificationType } from '@studiq/server/models/notification.model';
 import {
   Button,
@@ -70,7 +71,7 @@ export function NotificationBell() {
     if (!item.readAt) markRead.mutate(item.id);
     const href = notificationHref(item, area);
     setOpen(false);
-    if (href) router.push(href);
+    if (href) guardedLeave(() => router.push(href));
   }
 
   function markAll() {

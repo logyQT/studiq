@@ -1,5 +1,6 @@
 'use client';
 
+import { guardedLeave } from '@/lib/leave-guard';
 import type { SearchResult } from '@studiq/server/models/search.model';
 import {
   CommandDialog,
@@ -73,7 +74,7 @@ export function AppSearch() {
 
   function handleSelect(href: string) {
     handleOpenChange(false);
-    router.push(href);
+    guardedLeave(() => router.push(href));
   }
 
   return (

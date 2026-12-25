@@ -1067,7 +1067,10 @@
     "csv_map_required": "Proszę przypisać kolumny Przód i Tył",
     "csv_row": "Wiersz",
     "csv_error": "Błąd",
-    "no_results_subject": "talii"
+    "no_results_subject": "talii",
+    "deck_already_created": "Ta talia już powstała. Została zaznaczona.",
+    "decks_load_failed": "Nie udało się wczytać talii.",
+    "groups_load_failed": "Nie udało się wczytać grup. Nadal możesz utworzyć talię osobistą."
   },
   "EduDeckViewPage": {
     "back": "Powrót",
@@ -1213,7 +1216,9 @@
     "deck_suspended_notice": "Ta talia jest zawieszona. Fiszki z tej talii nie będą wyświetlane w sesjach nauki ani statystykach.",
     "optional": "(opcjonalnie)",
     "deck_save_failed": "Nie udało się zapisać talii",
-    "no_results_subject": "fiszek"
+    "no_results_subject": "fiszek",
+    "target_deck_gone": "Talia docelowa nie jest już dostępna. Wybierz inną.",
+    "already_copied": "Fiszki zostały już skopiowane."
   },
   "EduFlashcardStatsPage": {
     "title": "Statystyki fiszek",
@@ -1552,7 +1557,7 @@
     "new_group": "Nowa grupa",
     "search_placeholder": "Szukaj grup...",
     "clear_search": "Wyczyść wyszukiwanie",
-    "count": "{count, plural, one {# grupa} few {# grupy} many {# grup} other {# grupy}}",
+    "sort_label": "Sortowanie",
     "no_results_subject": "grup",
     "sort_members_desc": "Najwięcej członków",
     "sort_members_asc": "Najmniej członków",
@@ -1667,6 +1672,10 @@
     "perms_hint": "Zaznacz uprawnienia, które ma mieć ta rola, i wybierz ich zakres. Odznaczone uprawnienie nie jest przyznane.",
     "back_to_roles": "Wróć do ról",
     "perms_read_only": "Możesz przeglądać uprawnienia tej roli, ale nie możesz ich zmieniać.",
+    "leave_title": "Wyjść bez zapisywania?",
+    "leave_desc": "Zmiany uprawnień tej roli zostaną utracone.",
+    "leave_stay": "Zostań",
+    "leave_discard": "Wyjdź",
     "perms_authority_hint": "Możesz przyznawać tylko uprawnienia i zakresy, które sam posiadasz.",
     "perms_scope_denied": "Nie masz tego uprawnienia w tym zakresie.",
     "action_read": "Odczyt",
@@ -2011,7 +2020,9 @@
     "front_label": "Przód (Pytanie)",
     "optional": "(opcjonalnie)",
     "deck_save_failed": "Nie udało się zapisać talii",
-    "no_results_subject": "fiszek"
+    "no_results_subject": "fiszek",
+    "target_deck_gone": "Talia docelowa nie jest już dostępna. Wybierz inną.",
+    "already_copied": "Fiszki zostały już skopiowane."
   },
   "AppFlashcardTopicsPage": {
     "title": "Tematy",
@@ -2792,7 +2803,10 @@
     "groups_required": "Wybierz co najmniej jedną grupę",
     "csv_parse_error": "Nie udało się sparsować pliku CSV",
     "csv_map_required": "Proszę przypisać kolumny Przód i Tył",
-    "no_results_subject": "talii"
+    "no_results_subject": "talii",
+    "deck_already_created": "Ta talia już powstała. Została zaznaczona.",
+    "decks_load_failed": "Nie udało się wczytać talii.",
+    "groups_load_failed": "Nie udało się wczytać grup. Nadal możesz utworzyć talię osobistą."
   },
   "AiChatPage": {
     "title": "Asystent AI",
