@@ -8,10 +8,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Suspense, useEffect, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useSwitchScope } from '@/hooks/use-orgs';
 import { apiGet, apiPost } from '@/lib/api';
 import { pollBillingActivation } from '@/lib/billing-success';
 import { activatedPlanLabel } from '@/lib/billing-subscription';
-import { switchScope } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 
 type SuccessState =
@@ -39,6 +39,7 @@ function BillingSuccessContent() {
   const t = useTranslations('BillingSuccessPage');
   const router = useRouter();
   const queryClient = useQueryClient();
+  const switchScope = useSwitchScope();
   const searchParams = useSearchParams();
   const { user, isLoading: isAuthLoading } = useAuth();
 
@@ -85,7 +86,7 @@ function BillingSuccessContent() {
       // the switch endpoint re-checks membership and sets the cookie.
       if (orgId) {
         try {
-          await switchScope(queryClient, user?.id ?? null, { orgId });
+          await switchScope({ orgId });
         } catch {
           // Reconcile will refuse a foreign org; fall through to its error path.
         }
@@ -144,6 +145,7 @@ function BillingSuccessContent() {
     purchasedPlanKey,
     personalScope,
     queryClient,
+    switchScope,
   ]);
 
   if (isAuthLoading) {

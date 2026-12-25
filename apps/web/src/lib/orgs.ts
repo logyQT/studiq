@@ -2,12 +2,7 @@ import type { ActiveScope } from '@studiq/authz';
 import type { BrandingSnapshot } from '@studiq/palette';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '@/lib/api';
-import {
-  rearmSupersededAutoSelect,
-  resetAutoSelect,
-  settleChosenAutoSelect,
-  supersedeAutoSelect,
-} from '@/lib/org-auto-select';
+import type { AutoSelect } from '@/lib/org-auto-select';
 import { brandingKeys, entitlementKeys } from '@/lib/query-keys';
 
 export interface OrgMembership {
@@ -91,8 +86,8 @@ export function applySwitchAnswer(
 }
 
 /**
- * Switch the active scope from a page that does not own `useOrgs`' mutation (the
- * post-checkout pages). Those pages post the switch themselves, so they must run
+ * Switch the active scope for a caller that awaits the answer instead of using
+ * `useOrgs`' mutation (the post-checkout pages, through `useSwitchScope`). It runs
  * the same first-org handover: the explicit choice cancels the selection in
  * flight, and a failed choice reopens the cancelled attempt instead of leaving
  * the gate on a record nothing will settle (#1852).
@@ -102,22 +97,23 @@ export function applySwitchAnswer(
  */
 export async function switchScope(
   queryClient: QueryClient,
+  autoSelect: AutoSelect,
   userId: string | null,
   body: { orgId: string } | { scope: 'personal' },
 ): Promise<SwitchOrgAnswer> {
-  if (userId) supersedeAutoSelect(userId);
+  if (userId) autoSelect.supersedeAutoSelect(userId);
   let answer: SwitchOrgAnswer;
   try {
     answer = await apiPost<SwitchOrgAnswer>('/api/v1/me/orgs/switch', body);
   } catch (error) {
-    if (userId) rearmSupersededAutoSelect(userId);
+    if (userId) autoSelect.rearmSupersededAutoSelect(userId);
     throw error;
   }
   const orgId =
     answer.scope === 'personal' ? null : (answer.orgId ?? ('orgId' in body ? body.orgId : null));
   if (userId) {
-    if (answer.scope === 'personal') resetAutoSelect(userId);
-    else settleChosenAutoSelect(userId);
+    if (answer.scope === 'personal') autoSelect.resetAutoSelect(userId);
+    else autoSelect.settleChosenAutoSelect(userId);
   }
   applySwitchAnswer(queryClient, orgId, answer.branding);
   return answer;

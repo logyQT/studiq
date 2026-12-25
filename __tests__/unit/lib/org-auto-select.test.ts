@@ -1,8 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shouldRearmSettledAutoSelect } from '@/lib/dashboard-home';
-import {
-  AUTO_SELECT_TIMEOUT_MS,
+import { AUTO_SELECT_TIMEOUT_MS, createAutoSelect } from '@/lib/org-auto-select';
+
+// #1850: every mounted `useOrgs` instance kept its own `hasAutoSelected` latch,
+// so all 43 call sites posted the same first-org switch on a cold load. The
+// single flight now lives in one record, keyed by the user. These tests play the
+// part of several mounted instances: each `claimAutoSelect` call is one instance
+// whose effect just ran.
+
+const USER = 'user-1';
+
+const onChange = vi.fn();
+const {
   autoSelectSignal,
   claimAutoSelect,
   failAutoSelect,
@@ -13,21 +23,13 @@ import {
   retryAutoSelect,
   settleAutoSelect,
   settleChosenAutoSelect,
-  subscribeAutoSelect,
   supersedeAutoSelect,
   syncAutoSelectUser,
-} from '@/lib/org-auto-select';
-
-// #1850: every mounted `useOrgs` instance kept its own `hasAutoSelected` latch,
-// so all 43 call sites posted the same first-org switch on a cold load. The
-// single flight now lives in the module, keyed by the user. These tests play the
-// part of several mounted instances: each `claimAutoSelect` call is one instance
-// whose effect just ran.
-
-const USER = 'user-1';
+} = createAutoSelect(onChange);
 
 beforeEach(() => {
   syncAutoSelectUser(null);
+  onChange.mockClear();
 });
 
 describe('one auto-selection for every mounted instance (#1850)', () => {
@@ -391,18 +393,41 @@ describe('an explicit choice cancels the attempt in flight (#1852)', () => {
   });
 });
 
-describe('the store drives the render', () => {
-  it('notifies a subscriber on every transition and stops after unsubscribe', () => {
-    const listener = vi.fn();
-    const unsubscribe = subscribeAutoSelect(listener);
+describe('the record drives the render', () => {
+  it('does not retry the failure of another user', () => {
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
 
+    retryAutoSelect('user-2');
+
+    expect(readAutoSelectStatus(USER)).toBe('failed');
+  });
+
+  it('ignores a reset for another user, and reports nothing for an idle record', () => {
+    claimAutoSelect(USER);
+    resetAutoSelect('user-2');
+    expect(readAutoSelectStatus(USER)).toBe('in-flight');
+
+    resetAutoSelect(USER);
+    onChange.mockClear();
+    resetAutoSelect(USER);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('reports every transition to its owner', () => {
     claimAutoSelect(USER);
     settleAutoSelect(USER);
-    expect(listener).toHaveBeenCalledTimes(2);
 
-    unsubscribe();
-    syncAutoSelectUser(null);
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.calls).toEqual([
+      [{ userId: USER, status: 'in-flight' }],
+      [{ userId: USER, status: 'settled' }],
+    ]);
+  });
+
+  it('keeps one record per owner', () => {
+    claimAutoSelect(USER);
+
+    expect(createAutoSelect().readAutoSelectStatus(USER)).toBe('idle');
   });
 });
 
@@ -415,7 +440,7 @@ describe('the hook runs the selection through the shared record (#1850)', () => 
   });
 
   it('reads the status from the record, so a failure reaches every instance', () => {
-    expect(hook).toContain('readAutoSelectStatus(userId)');
+    expect(hook).toContain("record.userId === userId ? record.status : 'idle'");
     expect(hook).toContain("autoSelectError: autoSelectStatus === 'failed'");
   });
 

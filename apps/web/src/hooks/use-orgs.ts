@@ -3,7 +3,7 @@
 import type { ActiveScope } from '@studiq/authz';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { useEffect, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { apiPost } from '@/lib/api';
 import {
@@ -13,22 +13,14 @@ import {
   shouldRearmSettledAutoSelect,
 } from '@/lib/dashboard-home';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
+import { type AutoSelectState, createAutoSelect } from '@/lib/org-auto-select';
 import {
-  autoSelectSignal,
-  claimAutoSelect,
-  failAutoSelect,
-  readAutoSelectStatus,
-  rearmSettledAutoSelect,
-  rearmSupersededAutoSelect,
-  resetAutoSelect,
-  retryAutoSelect as rearmAutoSelect,
-  settleAutoSelect,
-  settleChosenAutoSelect,
-  subscribeAutoSelect,
-  supersedeAutoSelect,
-  syncAutoSelectUser,
-} from '@/lib/org-auto-select';
-import { applySwitchAnswer, fetchOrgs, type OrgsPayload, type SwitchOrgAnswer } from '@/lib/orgs';
+  applySwitchAnswer,
+  fetchOrgs,
+  type OrgsPayload,
+  type SwitchOrgAnswer,
+  switchScope,
+} from '@/lib/orgs';
 import { fetchPermissions } from '@/lib/permissions';
 import { invalidateAuthority, invalidateScopeContent } from '@/lib/query-cache';
 import { permissionKeys } from '@/lib/query-keys';
@@ -41,25 +33,32 @@ type SwitchOrgVariables = ({ orgId: string } | { scope: 'personal' }) & {
 };
 
 /**
- * The server render has no attempt: the effect that starts one never runs there.
+ * The state behind `useOrgs`. Only `OrgsProvider` runs it, so one query, one
+ * switch mutation and one first-org record serve every call site (#1859).
  */
-function serverAutoSelectStatus() {
-  return 'idle' as const;
-}
-
-export function useOrgs() {
+export function useOrgsState() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
   const userId = user?.id ?? null;
-  // The first-org selection is one action per user, not per observer: every
-  // mounted instance reads the same record, and only one of them may post the
-  // switch (#1850).
-  const autoSelectStatus = useSyncExternalStore(
-    subscribeAutoSelect,
-    () => readAutoSelectStatus(userId),
-    serverAutoSelectStatus,
-  );
+  // The first-org selection is one action per user (#1850). The record reports
+  // each transition here, and another user's record reads as `idle`.
+  const [record, setRecord] = useState<AutoSelectState>({ userId: null, status: 'idle' });
+  const [autoSelect] = useState(() => createAutoSelect(setRecord));
+  const {
+    autoSelectSignal,
+    claimAutoSelect,
+    failAutoSelect,
+    rearmSettledAutoSelect,
+    rearmSupersededAutoSelect,
+    resetAutoSelect,
+    retryAutoSelect: rearmAutoSelect,
+    settleAutoSelect,
+    settleChosenAutoSelect,
+    supersedeAutoSelect,
+    syncAutoSelectUser,
+  } = autoSelect;
+  const autoSelectStatus = record.userId === userId ? record.status : 'idle';
 
   const { data, isLoading, isPending, isFetching, isError, refetch } = useQuery<OrgsPayload>({
     queryKey: ['orgs'],
@@ -200,11 +199,11 @@ export function useOrgs() {
 
   const firstOrg = orgs[0];
 
-  // A shared record cannot follow a user change by itself: logout and a new
+  // The record cannot follow a user change by itself: logout and a new
   // identity have to reset it, or the next session inherits this one's answer.
   useEffect(() => {
     syncAutoSelectUser(userId);
-  }, [userId]);
+  }, [userId, syncAutoSelectUser]);
 
   // A settled record claims the choice succeeded. A success sets the scope to
   // `org` synchronously, so a live `unset` scope with a membership left means
@@ -226,7 +225,15 @@ export function useOrgs() {
       return;
     }
     rearmSettledAutoSelect(userId);
-  }, [userId, activeScope, orgs.length, activeOrg?.id, isLoading, autoSelectStatus]);
+  }, [
+    userId,
+    activeScope,
+    orgs.length,
+    activeOrg?.id,
+    isLoading,
+    autoSelectStatus,
+    rearmSettledAutoSelect,
+  ]);
 
   useEffect(() => {
     if (needsOnboarding || !firstOrg || !userId) return;
@@ -259,6 +266,8 @@ export function useOrgs() {
     autoSelectStatus,
     userId,
     switchOrgMutation,
+    claimAutoSelect,
+    autoSelectSignal,
   ]);
 
   // Re-arm the one-shot selection for an explicit retry. The effect above owns
@@ -268,7 +277,14 @@ export function useOrgs() {
     if (userId) rearmAutoSelect(userId);
   };
 
+  const switchScopeAndWait = useCallback(
+    (body: { orgId: string } | { scope: 'personal' }) =>
+      switchScope(queryClient, autoSelect, userId, body),
+    [queryClient, autoSelect, userId],
+  );
+
   return {
+    switchScope: switchScopeAndWait,
     orgs,
     activeOrg,
     activeScope,
@@ -311,4 +327,19 @@ export function useOrgs() {
     autoSelectError: autoSelectStatus === 'failed',
     retryAutoSelect,
   };
+}
+
+export const OrgsContext = createContext<ReturnType<typeof useOrgsState> | null>(null);
+
+export function useOrgs() {
+  const value = useContext(OrgsContext);
+  if (!value) {
+    throw new Error('useOrgs must be used within an OrgsProvider');
+  }
+  return value;
+}
+
+/** For a caller that awaits the answer of its own switch (the post-checkout pages). */
+export function useSwitchScope() {
+  return useOrgs().switchScope;
 }
