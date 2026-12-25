@@ -58,6 +58,29 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    saved permissions are live, not a one-off snapshot.
  * 5. A changed draft warns before it is lost (#1820): the back control, a reload, a
  *    failed save, the Back button, the „g h” shortcut and logout.
+ *
+ * Walk (2026-12-25, fix/1820-role-permissions-page @ 405b7be33): on a role page with a
+ * changed draft, „Wyloguj się” opens „Wyjść bez zapisywania?” before any logout request;
+ * „Zostań” keeps the draft and the session (Save is still enabled and
+ * `/api/v1/me/orgs` answers 200), and „Wyjdź” posts the logout and lands on `/login`
+ * with no browser `beforeunload` prompt. An unchanged role page logs out without the app
+ * dialog and lands on `/login` with no browser prompt. Reload raises the browser prompt
+ * only while the draft is changed; the back control, failed save, Back and „g h” hold
+ * the page until „Wyjdź”.
+ *
+ * Mutation (proves this spec can fail):
+ * A. `user-menu-content.tsx` `guardedLeave(() => void handleLogout(user?.id ?? null))`
+ *    → `void handleLogout(user?.id ?? null)` (logout leaves without the guard): dirty
+ *    logout skips the
+ *    app dialog; the spec fails at `warning.getByRole('button', { name: 'Zostań'
+ *    }).click()` with `TimeoutError: locator.click: Timeout 4000ms exceeded. waiting for
+ *    getByRole('dialog', { name: 'Wyjść bez zapisywania?' }).getByRole('button', {
+ *    name: 'Zostań' })`. Result: KILLED.
+ * B. `user-menu-content.tsx` both `leaveDocument('/login')` calls →
+ *    `window.location.href = '/login'` (import dropped): dirty logout „Wyjdź” fires a
+ *    `beforeunload` prompt; the spec fails at `expect(logoutDialogs, 'dirty logout
+ *    Leave fires no browser prompt').toEqual([])` with `dirty logout Leave fires no
+ *    browser prompt` and received `[ "beforeunload" ]`. Result: KILLED.
  */
 
 const CASE = 'MGR-ROL-03';
@@ -822,6 +845,13 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await expect(page.getByRole('heading', { name: 'Nie znaleziono roli' })).toBeVisible();
 
     // Logout is asked before the session ends, and „Wyjdź” brings no second browser prompt.
+    // The listener claims any browser prompt so Playwright cannot auto-handle it away: an
+    // unclaimed `beforeunload` still reaches `/login`, which is how a leak goes unseen.
+    const logoutDialogs: string[] = [];
+    page.on('dialog', (browserDialog) => {
+      logoutDialogs.push(browserDialog.type());
+      void browserDialog.accept();
+    });
     await page.goto(`/manage/roles/${roleId}`);
     await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
     const logOut = async () => {
@@ -835,5 +865,16 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await logOut();
     await warning.getByRole('button', { name: 'Wyjdź' }).click();
     await expect(page).toHaveURL(/\/login(\?|$)/);
+    expect(logoutDialogs, 'dirty logout Leave fires no browser prompt').toEqual([]);
+
+    // A clean logout skips the app dialog and lands on `/login` with no browser prompt.
+    await signInAs(page, tenant, 'manager', /\/manage$/);
+    await page.goto(`/manage/roles/${roleId}`);
+    await expect(
+      editor.getByRole('heading', { level: 1, name: `Edytuj uprawnienia: ${ROLE_NAME}` }),
+    ).toBeVisible();
+    await logOut();
+    await expect(page).toHaveURL(/\/login(\?|$)/);
+    expect(logoutDialogs, 'clean logout fires no browser prompt').toEqual([]);
   });
 });
