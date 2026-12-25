@@ -83,6 +83,28 @@ describe('GET /api/v1/auth/callback (#301)', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['start-quiz', '/setup'],
+    ['university-plan', '/setup'],
+    ['plan:plus', '/login'],
+  ])('keeps the template next for a stored signup intent %s', async (intent, next) => {
+    claimInvitation.mockResolvedValue(null);
+    mock.auth.verifyOtp.mockResolvedValue({
+      data: {
+        user: { id: 'u1', user_metadata: { signup_intent: intent } },
+        session: null,
+      },
+      error: null,
+    });
+
+    const res = await GET(
+      callback(`?token_hash=fake&type=signup&next=${encodeURIComponent(next)}`),
+    );
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get('location')).toBe(`http://localhost${next}`);
+  });
+
   describe('session refresh after activation typed the account (#1877)', () => {
     it('refreshes the session so the redirect carries the new claim', async () => {
       claimActivation(mock);

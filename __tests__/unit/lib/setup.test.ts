@@ -2,6 +2,7 @@ import { AccountType } from '@studiq/authz';
 import { describe, expect, it } from 'vitest';
 import {
   resolveDoneDestination,
+  resolveFinalizeDoneTarget,
   resolvePersonaFromDestination,
   resolveSetupProgress,
   resolveSetupState,
@@ -620,3 +621,231 @@ describe('shouldEmitSetupStarted', () => {
     expect(shouldEmitSetupStarted({ ...firstRun, origin: 'intent' })).toBe(false);
   });
 });
+
+describe('sign-up intent hint (#1192, addendum r1)', () => {
+  describe('type step mark', () => {
+    it('marks the institution link for university-plan', () => {
+      expect(
+        resolveSetupState(input({ accountType: null, signupIntent: 'university-plan' })),
+      ).toMatchObject({ step: 'type', preselect: 'institution' });
+    });
+
+    it.each(['start-learning', 'start-quiz', 'free-plan', 'premium-plan', 'plan:plus', null])(
+      'does not mark the type step for %s',
+      (signupIntent) => {
+        const state = resolveSetupState(input({ accountType: null, signupIntent }));
+        expect(state).toMatchObject({ step: 'type' });
+        expect(state).not.toHaveProperty('preselect');
+      },
+    );
+
+    it('suppresses the mark when an invitation token is present', () => {
+      const state = resolveSetupState(
+        input({ accountType: null, signupIntent: 'university-plan', token: 'invite-token' }),
+      );
+      expect(state).toMatchObject({ step: 'type' });
+      expect(state).not.toHaveProperty('preselect');
+    });
+
+    it('suppresses the mark for a join intent', () => {
+      const state = resolveSetupState(
+        input({ accountType: null, signupIntent: 'university-plan', intent: 'join' }),
+      );
+      expect(state).toMatchObject({ step: 'type' });
+      expect(state).not.toHaveProperty('preselect');
+    });
+
+    it('ignores the mark once setup is complete', () => {
+      const state = resolveSetupState(
+        input({
+          accountType: null,
+          signupIntent: 'university-plan',
+          setupCompletedAt: '2026-12-25T10:00:00Z',
+        }),
+      );
+      expect(state).toMatchObject({ step: 'type' });
+      expect(state).not.toHaveProperty('preselect');
+    });
+  });
+
+  describe('done destination', () => {
+    const PURCHASE = ['premium-plan', 'university-plan', 'plan:plus'] as const;
+
+    it.each([
+      [AccountType.STUDENT, '/app/upgrade'],
+      [AccountType.EDUCATOR, '/edu/upgrade'],
+      [AccountType.MANAGER, '/manage/upgrade'],
+    ])('sends a %s with a purchase intent to %s', (accountType, upgrade) => {
+      for (const signupIntent of PURCHASE) {
+        expect(resolveSetupState(input({ accountType, orgsCount: 1, signupIntent }))).toMatchObject(
+          {
+            step: 'done',
+            destination: DESTINATION_BY_PERSONA[accountType],
+            doneDestination: upgrade,
+          },
+        );
+      }
+    });
+
+    it('keeps the student quiz target for start-quiz', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, orgsCount: 1, signupIntent: 'start-quiz' }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/app', doneDestination: '/app/study/quiz' });
+    });
+
+    it.each([AccountType.EDUCATOR, AccountType.MANAGER])(
+      'keeps the home for a non-student with start-quiz (%s)',
+      (accountType) => {
+        expect(
+          resolveSetupState(input({ accountType, orgsCount: 1, signupIntent: 'start-quiz' })),
+        ).toMatchObject({
+          step: 'done',
+          doneDestination: DESTINATION_BY_PERSONA[accountType],
+        });
+      },
+    );
+
+    it.each(['free-plan', 'start-learning'])('keeps the home for %s', (signupIntent) => {
+      expect(
+        resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1, signupIntent })),
+      ).toMatchObject({ step: 'done', destination: '/app', doneDestination: '/app' });
+    });
+
+    it('suppresses a purchase override when an invitation token is present', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            signupIntent: 'university-plan',
+            token: 'invite-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'done', doneDestination: '/edu' });
+    });
+
+    it('ignores the hint on a completed returning visit', () => {
+      for (const signupIntent of ['start-quiz', 'premium-plan', 'plan:plus'] as const) {
+        expect(
+          resolveSetupState(
+            input({
+              accountType: AccountType.STUDENT,
+              orgsCount: 1,
+              setupCompletedAt: '2026-12-25T10:00:00Z',
+              signupIntent,
+            }),
+          ),
+        ).toMatchObject({ step: 'done', destination: '/app', doneDestination: '/app' });
+      }
+    });
+  });
+
+  describe('resolveFinalizeDoneTarget', () => {
+    const base = {
+      destination: '/app' as const,
+      action: 'skip' as const,
+      persona: AccountType.STUDENT,
+      signupIntent: null,
+      setupCompletedAt: null,
+      token: null,
+      intent: null,
+    };
+
+    it.each([
+      ['premium-plan', AccountType.STUDENT, '/app', '/app/upgrade'],
+      ['plan:plus', AccountType.STUDENT, '/app', '/app/upgrade'],
+      ['university-plan', AccountType.EDUCATOR, '/edu', '/edu/upgrade'],
+      ['university-plan', AccountType.MANAGER, '/manage', '/manage/upgrade'],
+    ] as const)(
+      '%s on %s lands on the expected target',
+      (signupIntent, persona, destination, expected) => {
+        expect(
+          resolveFinalizeDoneTarget({
+            ...base,
+            destination,
+            persona,
+            action: persona === AccountType.STUDENT ? 'skip' : 'create',
+            signupIntent,
+          }),
+        ).toBe(expected);
+      },
+    );
+
+    it('keeps the start-quiz target for a student skip and the home for other personas', () => {
+      expect(resolveFinalizeDoneTarget({ ...base, signupIntent: 'start-quiz' })).toBe(
+        '/app/study/quiz',
+      );
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          destination: '/edu',
+          persona: AccountType.EDUCATOR,
+          action: 'create',
+          signupIntent: 'start-quiz',
+        }),
+      ).toBe('/edu');
+      // Only a written student takes the quiz target, never another persona.
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          persona: AccountType.EDUCATOR,
+          signupIntent: 'start-quiz',
+        }),
+      ).toBe('/app');
+    });
+
+    it.each(['free-plan', 'start-learning'])('keeps the home for %s', (signupIntent) => {
+      expect(resolveFinalizeDoneTarget({ ...base, signupIntent })).toBe('/app');
+    });
+
+    it('keeps the home for a join packet with a purchase intent', () => {
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          action: 'join',
+          signupIntent: 'plan:plus',
+        }),
+      ).toBe('/app');
+    });
+
+    it('keeps the home when an invitation token or join intent is present', () => {
+      expect(
+        resolveFinalizeDoneTarget({ ...base, signupIntent: 'plan:plus', token: 'invite-token' }),
+      ).toBe('/app');
+      expect(
+        resolveFinalizeDoneTarget({ ...base, signupIntent: 'plan:plus', intent: 'join' }),
+      ).toBe('/app');
+    });
+
+    it('keeps the home once the setup marker is written', () => {
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          signupIntent: 'premium-plan',
+          setupCompletedAt: '2026-12-25T10:00:00Z',
+        }),
+      ).toBe('/app');
+    });
+  });
+
+  it('keeps the captured Done target across the local completion marker', () => {
+    const done = resolveSetupState(
+      input({
+        accountType: AccountType.STUDENT,
+        setupCompletedAt: '2026-12-25T10:00:00Z',
+        signupIntent: null,
+      }),
+    );
+    expect(done).toMatchObject({ step: 'done', doneDestination: '/app' });
+    expect(resolveDoneDestination('/app', done, '/app/study/quiz')).toBe('/app/study/quiz');
+    expect(resolveDoneDestination('/app', done, '/app/upgrade')).toBe('/app/upgrade');
+  });
+});
+
+const DESTINATION_BY_PERSONA: Record<AccountType, '/app' | '/edu' | '/manage'> = {
+  [AccountType.STUDENT]: '/app',
+  [AccountType.EDUCATOR]: '/edu',
+  [AccountType.MANAGER]: '/manage',
+};

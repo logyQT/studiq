@@ -413,3 +413,28 @@ describe('updatePasswordSchema', () => {
     expect(result.success).toBe(true);
   });
 });
+
+describe('RegisterSchema intent field (#1192)', () => {
+  const base = {
+    name: 'Jan Kowalski',
+    email: 'jan@example.com',
+    password: 'SecurePass1',
+  };
+
+  it('accepts an optional intent up to 64 characters', () => {
+    expect(RegisterSchema.safeParse(base).success).toBe(true);
+    expect(RegisterSchema.safeParse({ ...base, intent: 'start-quiz' }).success).toBe(true);
+    expect(RegisterSchema.safeParse({ ...base, intent: 'a'.repeat(64) }).success).toBe(true);
+  });
+
+  it('refuses an intent over 64 characters', () => {
+    const result = RegisterSchema.safeParse({ ...base, intent: 'a'.repeat(65) });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain(
+        ValidationErrorCode.TOO_LONG,
+      );
+    }
+  });
+});

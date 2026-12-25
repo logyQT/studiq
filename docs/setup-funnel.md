@@ -190,6 +190,40 @@ The funnel from register to done is read as:
 7. `setup.checklist_completed` and `setup.checklist_dismissed` (Loki, by
    persona).
 
+## Sign-up intent
+
+A marketing CTA carries a closed key through `/register?intent=<key>` into
+`user_metadata.signup_intent` at `/api/v1/auth/register` (#1192,
+`packages/server/src/lib/signup-intent.ts`). The vocabulary is
+`start-learning`, `start-quiz`, `free-plan`, `premium-plan`,
+`university-plan` or `plan:<key>` with `<key>` matching `[a-z0-9_-]{1,40}`. An
+unknown key is dropped and never fails registration.
+
+The intent is a **first-run hint only**:
+
+- It is read from `/api/v1/setup/state` as `signupIntent`, and only while
+  `profiles.setup_completed_at` is null. A completed, absent or unknown value
+  answers null.
+- It is never a URL parameter on `/setup` (`?intent=` there means join), never
+  an authority, and never a persona write. `user_metadata` is client-writable,
+  so nothing may feed it into a permission or an account-type write.
+- On the type step, `university-plan` marks the institution link; no card is
+  preselected and the link still selects manager and create.
+- On the first Done of the run, `start-quiz` sends a written student to
+  `/app/study/quiz`; a purchase intent (`premium-plan`, `university-plan`,
+  `plan:<key>`) sends the written persona to its upgrade page (`/app/upgrade`,
+  `/edu/upgrade`, `/manage/upgrade`). `free-plan` and `start-learning` keep the
+  home.
+- An invitation token or `?intent=join` suppresses both overrides, and a join
+  packet keeps the persona home. A completed returning visit ignores the stored
+  key.
+
+The funnel correlates `setup.persona_selected` with the stored intent by the
+log record's `user_id`: read
+`auth.users.raw_user_meta_data->>'signup_intent'` for that id (in the database,
+not as a metric label). The intent is not a setup event field, so
+`setup.persona_selected` counts stay unchanged.
+
 ## First value
 
 First value is read from existing endpoints the Next steps checklist already

@@ -1,4 +1,5 @@
 import { AppError } from '@studiq/server/lib/errors';
+import { isSignupIntent } from '@studiq/server/lib/signup-intent';
 import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -79,6 +80,9 @@ export class AuthService {
     const metadata: Record<string, unknown> = { name: data.name };
     // Only present on the invite flow, so a plain registration stays identical.
     if (inviteToken) metadata.invite_token = inviteToken;
+    // A CTA hint is stored only when it is a closed, allowlisted key (#1192).
+    // An unknown key is dropped and never fails registration.
+    if (isSignupIntent(data.intent)) metadata.signup_intent = data.intent;
 
     const { error } = await supabase.auth.signUp({
       email: data.email,

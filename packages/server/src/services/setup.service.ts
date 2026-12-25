@@ -1,4 +1,5 @@
 import type { AccountType } from '@studiq/authz';
+import { isSignupIntent, type SignupIntent } from '@studiq/server/lib/signup-intent';
 import { isAccountType } from '@studiq/server/lib/authz';
 import type { AppErrorCode } from '@studiq/server/lib/errors';
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
@@ -284,9 +285,22 @@ export class SetupService {
     if (error) return toDbFailure(error);
     if (!data) return failure('NOT_FOUND');
 
+    const setupCompletedAt = data.setup_completed_at ?? null;
+    let signupIntent: SignupIntent | null = null;
+
+    // The intent is a first-run hint only: once setup is complete the stored
+    // metadata is ignored (ADR-0016 §4.1, #1192). A failed metadata read is a
+    // missing hint, never a failed setup command.
+    if (setupCompletedAt === null) {
+      const { data: authData, error: authError } = await admin.auth.admin.getUserById(userId);
+      const raw: unknown = authError ? null : authData.user.user_metadata.signup_intent;
+      if (isSignupIntent(raw)) signupIntent = raw;
+    }
+
     return success({
       accountType: isAccountType(data.account_type) ? data.account_type : null,
-      setupCompletedAt: data.setup_completed_at ?? null,
+      setupCompletedAt,
+      signupIntent,
     });
   }
 

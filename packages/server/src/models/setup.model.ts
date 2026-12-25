@@ -1,4 +1,5 @@
 import { AccountType } from '@studiq/authz';
+import type { SignupIntent } from '@studiq/server/lib/signup-intent';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
@@ -132,4 +133,5 @@ export interface FinalizeSetupResult {
 export interface SetupStateResult {
   accountType: AccountType | null;
   setupCompletedAt: string | null;
+  signupIntent: SignupIntent | null;
 }

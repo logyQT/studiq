@@ -293,6 +293,39 @@ describe('POST /api/v1/setup/finalize', () => {
     expect(stateBody.data.setupCompletedAt).toBeTruthy();
   });
 
+  it('reports a stored signup intent until the setup marker is written', async () => {
+    const email = `intent-${suiteId}-${Date.now()}@example.com`;
+    const { data, error } = await service.auth.admin.createUser({
+      email,
+      password: PASSWORD,
+      email_confirm: true,
+      user_metadata: { name: 'Intent User', signup_intent: 'plan:plus' },
+    });
+    if (error) throw new Error(`createUser failed: ${error.message}`);
+    createdUserIds.push(data.user.id);
+
+    await signInClientFor({ email, password: PASSWORD });
+    const stateBefore = await readState();
+    const beforeBody = await json<{
+      data: { setupCompletedAt: string | null; signupIntent: string | null };
+    }>(stateBefore);
+    expect(beforeBody.data).toMatchObject({
+      setupCompletedAt: null,
+      signupIntent: 'plan:plus',
+    });
+
+    const finished = await finalize({
+      accountType: 'student',
+      action: 'skip',
+      idempotencyKey: `intent-${suiteId}-key`,
+    });
+    expect(finished.status).toBe(200);
+
+    const stateAfter = await readState();
+    const afterBody = await json<{ data: { signupIntent: string | null } }>(stateAfter);
+    expect(afterBody.data.signupIntent).toBeNull();
+  });
+
   it('accepts an invitation, sets the active org cookie and marks completion', async () => {
     const fixture = await before({ role: 'manager', org: true });
     createdOrgIds.push(fixture.orgId!);

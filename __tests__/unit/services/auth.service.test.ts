@@ -154,6 +154,40 @@ describe('AuthService', () => {
       expect(result.success).toBe(true);
     });
 
+    it('stores an allowlisted intent in the sign-up metadata', async () => {
+      mock.auth.signUp.mockResolvedValueOnce({ data: {}, error: null });
+
+      const result = await service.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        intent: 'start-quiz',
+      });
+
+      expect(result.success).toBe(true);
+      expect(firstCall(mock.auth.signUp)[0].options.data).toEqual({
+        name: 'John Doe',
+        signup_intent: 'start-quiz',
+      });
+    });
+
+    it.each(['/manage', 'https://evil.example', 'unknown-plan', '__proto__'])(
+      'drops the unknown intent %s and still registers',
+      async (intent) => {
+        mock.auth.signUp.mockResolvedValueOnce({ data: {}, error: null });
+
+        const result = await service.register({
+          name: 'John Doe',
+          email: 'john@example.com',
+          password: 'SecurePass1',
+          intent,
+        });
+
+        expect(result.success).toBe(true);
+        expect(firstCall(mock.auth.signUp)[0].options.data).toEqual({ name: 'John Doe' });
+      },
+    );
+
     it('does not mask other 422 sign-up errors', async () => {
       mock.auth.signUp.mockResolvedValueOnce({
         data: {},

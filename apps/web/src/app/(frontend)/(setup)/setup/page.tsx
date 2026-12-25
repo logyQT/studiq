@@ -136,6 +136,7 @@ function SetupShell() {
               <SetupTypeStep
                 onSelectPersona={flow.selectPersona}
                 onSelectInstitution={flow.selectInstitution}
+                institutionMarked={state.preselect === 'institution'}
               />
             ) : null}
 
@@ -200,7 +201,11 @@ function SetupShell() {
             ) : null}
 
             {state.step === 'done' && persona ? (
-              <SetupDone persona={persona} onGo={flow.goToDestination} />
+              <SetupDone
+                persona={persona}
+                destination={flow.destination}
+                onGo={flow.goToDestination}
+              />
             ) : null}
           </div>
         </main>
