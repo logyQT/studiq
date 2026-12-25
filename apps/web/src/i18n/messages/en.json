@@ -1550,6 +1550,7 @@
     "new_group": "New Group",
     "search_placeholder": "Search groups...",
     "clear_search": "Clear search",
+    "sort_label": "Sort",
     "count": "{count, plural, one {# group} other {# groups}}",
     "no_results_subject": "groups",
     "sort_members_desc": "Most members",
