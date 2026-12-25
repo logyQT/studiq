@@ -97,6 +97,25 @@ interface DeckDetailScreenProps {
   practiceHref?: string;
 }
 
+/** Builds the deck view flashcard filters from the selected topic option. */
+export function deckFlashcardFilters(options: {
+  deckId: string;
+  query: string;
+  topicFilter: string;
+  sortBy: string;
+  sortOrder: string;
+}): Record<string, string | undefined> {
+  const untagged = options.topicFilter === 'untagged';
+  return {
+    deckIds: options.deckId,
+    q: options.query || undefined,
+    topicIds: options.topicFilter !== 'all' && !untagged ? options.topicFilter : undefined,
+    untagged: untagged ? 'true' : undefined,
+    sortBy: options.sortBy,
+    sortOrder: options.sortOrder,
+  };
+}
+
 export function DeckDetailScreen({
   deckId,
   basePath,
@@ -145,13 +164,13 @@ export function DeckDetailScreen({
   } = useCursorPagination<Flashcard>({
     queryKey: ['flashcards', deckId, debouncedSearch, topicFilter, sortBy, sortOrder],
     url: '/api/v1/flashcards',
-    filters: {
-      deckIds: deckId,
-      q: debouncedSearch || undefined,
-      topicIds: topicFilter !== 'all' ? topicFilter : undefined,
+    filters: deckFlashcardFilters({
+      deckId,
+      query: debouncedSearch,
+      topicFilter,
       sortBy,
       sortOrder,
-    },
+    }),
     limit: 30,
     enabled: !!deckId,
   });

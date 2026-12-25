@@ -175,6 +175,9 @@ export class FlashcardService {
     const hasDeckFilter = !!(filters?.deckIds && filters.deckIds.length > 0);
     const hasTopicFilter = !!(filters?.topicIds && filters.topicIds.length > 0);
     const hasSearch = !!filters?.q;
+    const hasUntaggedFilter = filters?.untagged === true;
+
+    if (hasUntaggedFilter && hasTopicFilter) return failure('UNPROCESSABLE_ENTITY');
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
     if (isImpossibleFilter(filter)) return success({ items: [], nextCursor: null, hasMore: false });
@@ -202,6 +205,13 @@ export class FlashcardService {
         } else {
           query = query.filter('deck_id', 'in', `(${filters.deckIds!.join(',')})`);
         }
+      }
+
+      if (hasUntaggedFilter) {
+        // A top-level filter on the embedded relation keeps the anti-join in SQL,
+        // so cursor paging still walks only matching rows instead of scanning pages
+        // in memory. The projection includes the embed for the filter to bind.
+        query = query.is('flashcard_topic_assignments', null);
       }
 
       if (hasSearch) {
@@ -285,18 +295,22 @@ export class FlashcardService {
 
     if (touchesCardContent) {
       const updateFields: Database['public']['Tables']['flashcards']['Update'] = {};
-      if (data.front) updateFields.front = data.front;
-      if (data.back) updateFields.back = data.back;
+      if (data.front !== undefined) updateFields.front = data.front;
+      if (data.back !== undefined) updateFields.back = data.back;
 
-      const { data: flashcard, error } = await supabase
-        .from('flashcards')
-        .update(updateFields)
-        .eq('id', id)
-        .select()
-        .single();
+      // A topic-only or deck-only body is not an empty card update: skip the
+      // statement so it cannot answer NOT_FOUND from a no-column UPDATE.
+      if (Object.keys(updateFields).length > 0) {
+        const { data: flashcard, error } = await supabase
+          .from('flashcards')
+          .update(updateFields)
+          .eq('id', id)
+          .select()
+          .single();
 
-      if (error && error.code !== 'PGRST116') return toDbFailure(error);
-      if (!flashcard) return failure('NOT_FOUND');
+        if (error && error.code !== 'PGRST116') return toDbFailure(error);
+        if (!flashcard) return failure('NOT_FOUND');
+      }
     }
 
     if (data.topicIds !== undefined) {

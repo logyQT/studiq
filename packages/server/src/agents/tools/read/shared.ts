@@ -34,6 +34,13 @@ export interface DeckSummary {
   visibility: 'personal' | 'group';
 }
 
+export interface TopicSummary {
+  id: string;
+  name: string;
+  flashcardCount: number;
+  visibility: 'personal' | 'group';
+}
+
 export interface QuestionBankSummary {
   id: string;
   name: string;
@@ -233,10 +240,9 @@ export async function runCursorList<T, R>(args: {
   }
 }
 
-function baseSummary(raw: unknown): {
+function namedVisibility(raw: unknown): {
   id: string;
   name: string;
-  description: string | null;
   visibility: 'personal' | 'group';
 } | null {
   if (!isRecord(raw)) return null;
@@ -246,15 +252,31 @@ function baseSummary(raw: unknown): {
   return {
     id,
     name,
-    description: readString(raw, 'description') ?? null,
     visibility: raw.visibility === 'group' ? 'group' : 'personal',
   };
+}
+
+function baseSummary(raw: unknown): {
+  id: string;
+  name: string;
+  description: string | null;
+  visibility: 'personal' | 'group';
+} | null {
+  const named = namedVisibility(raw);
+  if (!named || !isRecord(raw)) return null;
+  return { ...named, description: readString(raw, 'description') ?? null };
 }
 
 export function deckSummary(raw: unknown): DeckSummary | null {
   const base = baseSummary(raw);
   if (!base || !isRecord(raw)) return null;
   return { ...base, cardCount: readNumber(raw, 'flashcard_count') ?? 0 };
+}
+
+export function topicSummary(raw: unknown): TopicSummary | null {
+  const named = namedVisibility(raw);
+  if (!named || !isRecord(raw)) return null;
+  return { ...named, flashcardCount: readNumber(raw, 'flashcard_count') ?? 0 };
 }
 
 export function questionBankSummary(raw: unknown): QuestionBankSummary | null {

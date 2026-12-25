@@ -47,6 +47,7 @@ export class FlashcardController {
     filters?: {
       topicIds?: string[];
       deckIds?: string[];
+      untagged?: boolean;
       q?: string;
       sortBy?: string;
       sortOrder?: string;

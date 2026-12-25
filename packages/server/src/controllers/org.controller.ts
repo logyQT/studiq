@@ -43,7 +43,7 @@ export class OrgController {
       if (ctx.accountType === AccountType.MANAGER) {
         return controllerResponse.error('FORBIDDEN');
       }
-      return controllerResponse.success({ scope: 'personal', orgId: null });
+      return controllerResponse.success({ scope: 'personal', orgId: null, branding: null });
     }
 
     const result = await this.service.verifyMembership(ctx.userId, parsed.data.orgId);
@@ -52,7 +52,16 @@ export class OrgController {
       return controllerResponse.error(result.error);
     }
 
-    return controllerResponse.success({ scope: 'org', orgId: result.data.organization_id });
+    const { organization_id: orgId, org_role_id: orgRoleId } = result.data;
+    const branding = await this.service.resolveBranding({
+      userId: ctx.userId,
+      accountType: ctx.accountType,
+      orgId,
+      orgRoleId,
+      byokEnabled: ctx.byokEnabled,
+    });
+
+    return controllerResponse.success({ scope: 'org', orgId, branding });
   }
 }
 export const orgController = wrapService(new OrgController(orgService), 'org.controller');

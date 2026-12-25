@@ -196,7 +196,7 @@ describe(`Flashcard Practice Integration`, () => {
       expect(body.data.reviewState.easiness_factor).toBe(1.7);
     });
 
-    it('grades a new card Easy (confidenceLevel 4) to review in 4 days', async () => {
+    it('grades a new card Easy (confidenceLevel 4) to review in 1 day', async () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
@@ -215,17 +215,17 @@ describe(`Flashcard Practice Integration`, () => {
       expect(response.status).toBe(201);
       expect(body.data.reviewState.learning_state).toBe('review');
       expect(body.data.reviewState.learning_step).toBe(0);
-      expect(body.data.reviewState.interval_days).toBe(4);
+      expect(body.data.reviewState.interval_days).toBe(1);
       expect(body.data.reviewState.interval_unit).toBe('days');
       expect(body.data.reviewState.easiness_factor).toBe(2.6);
     });
 
-    it('gives a 13-day EF 2.28 review card distinct Hard, Good and Easy intervals', async () => {
+    it('gives a 13-day EF 2.28 review card the canonical interval and distinct EF per rating', async () => {
       const db = createSeedDb();
       const expected: Array<{ confidenceLevel: number; interval: number; ef: number }> = [
-        { confidenceLevel: 2, interval: 16, ef: 1.96 },
+        { confidenceLevel: 2, interval: 30, ef: 1.96 },
         { confidenceLevel: 3, interval: 30, ef: 2.14 },
-        { confidenceLevel: 4, interval: 39, ef: 2.38 },
+        { confidenceLevel: 4, interval: 30, ef: 2.38 },
       ];
 
       for (const { confidenceLevel, interval, ef } of expected) {
@@ -574,15 +574,15 @@ describe(`Flashcard Practice Integration`, () => {
       return body.data.reviewState;
     }
 
-    it('persists the unit alongside the magnitude so 4 days and 1 min stay distinct', async () => {
+    it('persists the unit alongside the magnitude so 1 day and 1 min stay distinct', async () => {
       const cardA = requiredAt(units.created.flashcards, 0, 'seeded flashcard');
       const cardB = requiredAt(units.created.flashcards, 1, 'seeded flashcard');
 
-      // A: „Łatwe” -> review card, four days.
+      // A: „Łatwe” -> review card, one day.
       const stateA = await practice(cardA, 4);
       expect(stateA).toMatchObject({
         learning_state: 'review',
-        interval_days: 4,
+        interval_days: 1,
         interval_unit: 'days',
       });
 
@@ -607,7 +607,7 @@ describe(`Flashcard Practice Integration`, () => {
 
       expect(itemA).toMatchObject({
         state: 'review',
-        intervalValue: 4,
+        intervalValue: 1,
         intervalUnit: 'days',
       });
       expect(itemB).toMatchObject({

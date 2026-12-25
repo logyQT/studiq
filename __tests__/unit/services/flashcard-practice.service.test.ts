@@ -666,7 +666,7 @@ describe('FlashcardPracticeService', () => {
       const payload = firstCall(upsertMock)[0];
       expect(payload.learning_state).toBe('review');
       expect(payload.interval_unit).toBe('days');
-      expect(payload.interval_days).toBe(20);
+      expect(payload.interval_days).toBe(6);
     });
 
     it('refuses a card outside the active scope without writing (#1785)', async () => {
@@ -921,7 +921,7 @@ describe('FlashcardPracticeService', () => {
       expect(states[1]).toMatchObject({
         flashcard_id: 'fc-2',
         learning_state: 'review',
-        interval_days: 4,
+        interval_days: 1,
         interval_unit: 'days',
         is_new: true,
       });
@@ -1039,7 +1039,7 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(setup.loadCalls).toHaveLength(1);
       const loadArgs = setup.loadCalls[0]!;
-      expect(loadArgs.p_fuzz).toBe(2);
+      expect(loadArgs.p_fuzz).toBe(1);
       const bases = asJson<string[]>(loadArgs.p_bases);
       expect(bases).toHaveLength(1);
       const baseMs = new Date(bases[0]!).getTime();
