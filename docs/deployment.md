@@ -442,7 +442,10 @@ the live configuration without creating anything or printing a key:
 - the Billing Portal configuration exists, is active and is in the key's mode;
 - every active paid plan has one active monthly `stripe_prices` row with the
   catalog amount/currency, in the key's mode;
-- production (or any live key) has no active test-mode mapping.
+- production (or any live key) has no active test-mode mapping;
+- the Stripe Price behind each active mapping in the key's mode exists, is
+  active, is `tax_behavior = 'inclusive'` and has the mapping's amount, currency
+  and interval.
 
 It reads `subscription_plans`/`stripe_prices` with the production
 service-role credentials. With `PAYMENT_DRIVER=mock` it refuses unless

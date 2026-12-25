@@ -8,6 +8,8 @@
  * - the Billing Portal configuration exists in the key's mode and is active;
  * - every active paid catalog plan has an active monthly mapping whose amount
  *   and currency match, in the key's mode;
+ * - the Stripe Price behind each active mapping in that mode is active,
+ *   tax-inclusive and agrees on amount, currency and interval;
  * - production (or any live key) has no active test-mode mapping.
  *
  * Exit 1 on any issue, so a deploy step can gate on it. It does not create
@@ -22,8 +24,10 @@ import { createPaymentGatewayFromEnv } from '@studiq/server/lib/payment/payment-
 import {
   type PreflightPlan,
   type PreflightPriceRow,
+  type PreflightStripePrice,
   validatePortalConfiguration,
   validatePriceMap,
+  validateStripePrices,
 } from '@studiq/server/lib/payment/stripe-preflight';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 
@@ -128,6 +132,19 @@ async function main(): Promise<void> {
     // treated strictly for "no active test rows".
     production: isProductionEnv() || gateway.livemode,
   });
+  // 3. The Prices themselves. A failed read leaves no entry and is reported per plan.
+  const prices = new Map<string, PreflightStripePrice>();
+  for (const row of rows.filter((candidate) => candidate.active)) {
+    if (row.livemode !== gateway.livemode) continue;
+    try {
+      prices.set(row.stripePriceId, await stripe.prices.retrieve(row.stripePriceId));
+    } catch (error) {
+      console.error(
+        `[stripe-preflight] ${scrub(error instanceof Error ? error.message : String(error))}`,
+      );
+    }
+  }
+  issues.push(...validateStripePrices({ rows, prices, livemode: gateway.livemode }));
   if (issues.length > 0) fail(issues.join('\n'));
 
   const paid = plans.filter((plan) => plan.priceMonthly > 0).length;

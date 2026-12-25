@@ -1,8 +1,10 @@
 import {
   type PreflightPlan,
   type PreflightPriceRow,
+  type PreflightStripePrice,
   validatePortalConfiguration,
   validatePriceMap,
+  validateStripePrices,
 } from '@studiq/server/lib/payment/stripe-preflight';
 import { describe, expect, it } from 'vitest';
 import { requiredValue } from '#test/mocks/recorded';
@@ -146,5 +148,59 @@ describe('validatePortalConfiguration', () => {
     expect(validatePortalConfiguration({ active: true, livemode: false }, true)).toEqual([
       'the Billing Portal configuration livemode=false does not match the key mode true',
     ]);
+  });
+});
+
+const check = (stripePrice: PreflightStripePrice, rows = [row()]) =>
+  validateStripePrices({
+    rows,
+    prices: new Map([['price_plus', stripePrice]]),
+    livemode: true,
+  });
+
+describe('validateStripePrices', () => {
+  const price = {
+    active: true,
+    currency: 'pln',
+    unit_amount: 999,
+    recurring: { interval: 'month', interval_count: 1 },
+    tax_behavior: 'inclusive',
+  };
+  it('accepts the Price the bootstrap creates', () => {
+    expect(check(price)).toEqual([]);
+  });
+
+  it.each([
+    [{ active: false }, 'active is false, expected true'],
+    [{ currency: 'eur' }, 'currency is EUR, expected PLN'],
+    [{ unit_amount: 1 }, 'amount is 1, expected 999'],
+    [{ unit_amount: null }, 'amount is null, expected 999'],
+    [{ recurring: null }, 'interval is one-off, expected 1 month'],
+    [
+      { recurring: { interval: 'year', interval_count: 1 } },
+      'interval is 1 year, expected 1 month',
+    ],
+    [
+      { recurring: { interval: 'month', interval_count: 3 } },
+      'interval is 3 month, expected 1 month',
+    ],
+    [{ tax_behavior: 'exclusive' }, 'tax_behavior is exclusive, expected inclusive'],
+  ])('reports a Price that differs: %o', (override, problem) => {
+    expect(check({ ...price, ...override })).toEqual([`plus: Stripe Price ${problem}`]);
+  });
+
+  it('reports a mapping whose Price could not be read', () => {
+    expect(check(price, [row({ stripePriceId: 'price_gone' })])).toEqual([
+      'plus: Stripe Price price_gone could not be read',
+    ]);
+  });
+
+  it('skips inactive mappings and the other mode', () => {
+    const rows = [
+      row({ stripePriceId: 'price_gone', active: false }),
+      row({ stripePriceId: 'price_gone', livemode: false }),
+    ];
+
+    expect(check(price, rows)).toEqual([]);
   });
 });
