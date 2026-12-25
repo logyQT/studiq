@@ -22,11 +22,13 @@ import { listDecksTool } from '@studiq/server/agents/tools/read/list-decks.tool'
 import { listFlashcardsTool } from '@studiq/server/agents/tools/read/list-flashcards.tool';
 import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-question-banks.tool';
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
+import { listTopicsTool } from '@studiq/server/agents/tools/read/list-topics.tool';
 import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
 import { addFlashcardsTool } from '@studiq/server/agents/tools/write/add-flashcards.tool';
 import { addQuestionsTool } from '@studiq/server/agents/tools/write/add-questions.tool';
 import { createDeckTool } from '@studiq/server/agents/tools/write/create-deck.tool';
 import { createQuestionBankTool } from '@studiq/server/agents/tools/write/create-question-bank.tool';
+import { createTopicTool } from '@studiq/server/agents/tools/write/create-topic.tool';
 import { deleteDeckTool } from '@studiq/server/agents/tools/write/delete-deck.tool';
 import { deleteFlashcardsTool } from '@studiq/server/agents/tools/write/delete-flashcards.tool';
 import { deleteQuestionBankTool } from '@studiq/server/agents/tools/write/delete-question-bank.tool';
@@ -36,6 +38,7 @@ import { moveQuestionTool } from '@studiq/server/agents/tools/write/move-questio
 import { isWriteToolName } from '@studiq/server/agents/tools/write/names';
 import { updateDeckTool } from '@studiq/server/agents/tools/write/update-deck.tool';
 import { updateFlashcardTool } from '@studiq/server/agents/tools/write/update-flashcard.tool';
+import { updateFlashcardTopicsTool } from '@studiq/server/agents/tools/write/update-flashcard-topics.tool';
 import { updateQuestionBankTool } from '@studiq/server/agents/tools/write/update-question-bank.tool';
 import { updateQuestionTool } from '@studiq/server/agents/tools/write/update-question.tool';
 import {
@@ -133,6 +136,11 @@ function traceToolInput(toolName: string, input: unknown): string {
   if (toolName === 'add_questions') {
     summary.count = Array.isArray(o.questions) ? o.questions.length : 0;
   }
+  if (toolName === 'update_flashcard_topics') {
+    summary.count = Array.isArray(o.flashcardIds) ? o.flashcardIds.length : 0;
+    summary.topicCount = Array.isArray(o.topicIds) ? o.topicIds.length : 0;
+    if (typeof o.operation === 'string') summary.operation = o.operation;
+  }
   if (toolName === 'move_flashcards' || toolName === 'delete_flashcards') {
     summary.count = Array.isArray(o.flashcardIds) ? o.flashcardIds.length : 0;
   }
@@ -147,6 +155,7 @@ function traceToolInput(toolName: string, input: unknown): string {
     'description',
     'front',
     'back',
+    'topicIds',
     'type',
     'content',
     'answers',
@@ -275,6 +284,7 @@ const chatTools = {
   generate_questions: generateQuestionsTool,
   list_decks: listDecksTool,
   get_deck: getDeckTool,
+  list_topics: listTopicsTool,
   list_flashcards: listFlashcardsTool,
   get_flashcard: getFlashcardTool,
   list_question_banks: listQuestionBanksTool,
@@ -284,8 +294,10 @@ const chatTools = {
   create_deck: createDeckTool,
   update_deck: updateDeckTool,
   delete_deck: deleteDeckTool,
+  create_topic: createTopicTool,
   add_flashcards: addFlashcardsTool,
   update_flashcard: updateFlashcardTool,
+  update_flashcard_topics: updateFlashcardTopicsTool,
   move_flashcards: moveFlashcardsTool,
   delete_flashcards: deleteFlashcardsTool,
   create_question_bank: createQuestionBankTool,

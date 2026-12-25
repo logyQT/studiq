@@ -51,7 +51,9 @@ join) and 3 (prompt at join) are out.
    auto-selection; absence alone is never the personal signal.
 2. The switch contract is the existing route with a discriminated body:
    `POST /api/v1/me/orgs/switch` accepts `{ orgId: string } | { scope: 'personal' }`
-   and answers `{ scope: 'org' | 'personal', orgId: string | null }`.
+   and answers
+   `{ scope: 'org' | 'personal', orgId: string | null, branding: BrandingSnapshot | null }`.
+   `branding` is what the target organization paints (#2052).
    `GET /api/v1/me/orgs` exposes `activeScope: 'org' | 'personal' | 'unset'`
    beside the rows, because a per-row `isActive` cannot describe a layer that has
    no row.

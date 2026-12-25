@@ -112,10 +112,27 @@ const flashcardListQueryBase = createListQuerySchema({
 
 export const FlashcardListQuerySchema = registry.register(
   'FlashcardListQuery',
-  flashcardListQueryBase.extend({
-    deckIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
-    topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
-  }),
+  flashcardListQueryBase
+    .extend({
+      deckIds: z
+        .array(z.uuid({ error: ValidationErrorCode.UUID_INVALID }))
+        .max(50, { error: ValidationErrorCode.TOO_MANY })
+        .optional(),
+      topicIds: z
+        .array(z.uuid({ error: ValidationErrorCode.UUID_INVALID }))
+        .max(50, { error: ValidationErrorCode.TOO_MANY })
+        .optional(),
+      untagged: z.boolean().optional(),
+    })
+    .superRefine((value, ctx) => {
+      if (value.untagged === true && value.topicIds && value.topicIds.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'untagged cannot be combined with topicIds',
+          path: ['untagged'],
+        });
+      }
+    }),
 );
 
 export type FlashcardListQueryInput = z.infer<typeof FlashcardListQuerySchema>;

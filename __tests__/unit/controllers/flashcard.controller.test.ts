@@ -132,6 +132,30 @@ describe('FlashcardController', () => {
       );
     });
 
+    it('passes untagged and topic filters through the service', async () => {
+      mockService.list.mockResolvedValueOnce(success([]));
+
+      const response = await controller.list(mockCtx, { untagged: true });
+
+      expect(response.success).toBe(true);
+      expect(mockService.list).toHaveBeenCalledWith(
+        mockCtx,
+        expect.objectContaining({ untagged: true }),
+      );
+    });
+
+    it('rejects untagged combined with topicIds as invalid input', async () => {
+      const response = await controller.list(mockCtx, {
+        untagged: true,
+        topicIds: ['550e8400-e29b-41d4-a716-446655440001'],
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(422);
+      expect(envelope(response).error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mockService.list).not.toHaveBeenCalled();
+    });
+
     it('returns success when no filters provided', async () => {
       mockService.list.mockResolvedValueOnce(
         success({ items: [], nextCursor: null, hasMore: false }),

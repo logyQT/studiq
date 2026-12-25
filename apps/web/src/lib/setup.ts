@@ -125,6 +125,11 @@ function hasToken(token: string | null | undefined): boolean {
   return typeof token === 'string' && token.length > 0;
 }
 
+/** Staff must hold a space before their area dashboards can show data (§4.13). */
+function isStaff(persona: AccountType): boolean {
+  return persona === AccountType.EDUCATOR || persona === AccountType.MANAGER;
+}
+
 /** A student may join or skip; staff must join or create a space (§4.6). */
 function actionsFor(persona: AccountType): SetupAction[] {
   return persona === AccountType.STUDENT ? ['join', 'skip'] : ['create', 'join'];
@@ -144,8 +149,11 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * a member who asked to join another space must see the join action. That intent
  * is the live handoff only: the shell drops it the moment its packet commits, so
  * a finished join renders Done and never re-paints the step it already left. A
- * set `setupCompletedAt` answers `done` even with no membership: completion is a
- * first-run fact, not a count of organizations.
+ * set `setupCompletedAt` answers `done` even with no membership for a student:
+ * completion is a first-run fact, not a count of organizations. A staff account
+ * with no organization is the exception: its area dashboard redirects back to
+ * `/setup` because every staff query is organization-scoped (§4.13), so it gets
+ * the action step until an organization exists.
  *
  * A completed account carrying a token is decided by the token, not by the
  * marker alone (#1877, R3-B1): a **spent** token means there is nothing to
@@ -204,14 +212,26 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
   if (input.isPending || input.isFetching) return { ...meta, step: 'loading' };
   if (input.isError) return { ...meta, step: 'error', reason: 'orgs' };
 
+  const staffNeedsSpace = isStaff(input.accountType) && input.orgsCount === 0;
+
   // A token in the URL is one of two states, and only the preview knows which:
   // spent means the accept that used it already wrote the marker, so a reload
   // inside the response window (or in an old tab) must land on Done, never on
   // the join step for a token nothing can accept (#1877, D-R2-1); usable means
   // the invitation is fresh, and a completed account accepts it like anyone
-  // else. Unknown waits rather than guess between the two (R3-B1).
+  // else. Unknown waits rather than guess between the two (R3-B1). A staff
+  // account with no organisation keeps the action step even for a spent token,
+  // because Done would send its area button back to `/setup` (§4.13).
   if (input.setupCompletedAt != null && hasToken(input.token)) {
     if (input.inviteTokenState === 'spent') {
+      if (staffNeedsSpace) {
+        return {
+          ...meta,
+          step: 'action',
+          persona: input.accountType,
+          actions: actionsFor(input.accountType),
+        };
+      }
       return { ...meta, step: 'done', destination: DESTINATION_BY_PERSONA[input.accountType] };
     }
     if (input.inviteTokenState !== 'usable') return { ...meta, step: 'loading' };
@@ -230,7 +250,7 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
     };
   }
 
-  if (input.setupCompletedAt != null) {
+  if (input.setupCompletedAt != null && !staffNeedsSpace) {
     return {
       ...meta,
       step: 'done',
