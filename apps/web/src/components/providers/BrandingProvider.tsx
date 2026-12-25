@@ -6,6 +6,7 @@ import {
   isBrandScheme,
   type BrandingSnapshot,
 } from '@studiq/palette';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -21,6 +22,7 @@ import {
   shouldDiscardBrandingDraft,
   type BrandingDraft,
 } from '@/lib/branding-draft';
+import { brandingKeys } from '@/lib/query-keys';
 import { resolveRequestSurface } from '@/lib/surface';
 
 function toBranding(snapshot: BrandingSnapshot | null): Branding {
@@ -54,7 +56,7 @@ function toBranding(snapshot: BrandingSnapshot | null): Branding {
  * branding. Reports the live snapshot to the outer provider so the child tree
  * (ThemeProvider and pages) keeps a stable identity across surface changes.
  */
-function AppBrandingData({
+export function AppBrandingData({
   initial,
   onSnapshot,
   onOrgId,
@@ -66,6 +68,11 @@ function AppBrandingData({
   const { user, isLoading: authLoading } = useAuth();
   const { orgs, activeOrg, activeScope, hasOrgsData } = useOrgs();
   const { data: entitlements } = useEntitlements();
+  // Written by the switch itself; never fetched.
+  const { data: switched } = useQuery<BrandingSnapshot | null>({
+    queryKey: brandingKeys.switched(activeOrg?.id),
+    queryFn: skipToken,
+  });
 
   const resolvedOrgId = useMemo<string | null | undefined>(() => {
     if (authLoading) return undefined;
@@ -96,6 +103,7 @@ function AppBrandingData({
     }
 
     if (entitlements?.orgId !== activeOrg.id) {
+      if (switched !== undefined) return switched;
       return initial?.orgId === activeOrg.id ? initial : null;
     }
     if (!entitlements.entitlements.includes('branding')) return null;
@@ -112,7 +120,17 @@ function AppBrandingData({
     });
     if (result.ok) return result.snapshot;
     return initial?.orgId === activeOrg.id ? initial : null;
-  }, [authLoading, user, initial, hasOrgsData, activeOrg, activeScope, orgs.length, entitlements]);
+  }, [
+    authLoading,
+    user,
+    initial,
+    hasOrgsData,
+    activeOrg,
+    activeScope,
+    orgs.length,
+    entitlements,
+    switched,
+  ]);
 
   useLayoutEffect(() => {
     onSnapshot(live);

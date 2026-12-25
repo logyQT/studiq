@@ -3,7 +3,7 @@
  *
  * The data lives in SQL (`supabase/seeds/demo/demo-{en,pl}.sql`) because each
  * tenant is one dense, self-contained graph: 11 accounts, 5 decks, 3 banks,
- * 4 quizzes, 3 assignments, seats and eight weeks of study history. Both files
+ * 4 quizzes, 5 assignments (3 published, 1 scheduled, 1 draft), seats and eight weeks of study history. Both files
  * are deliberately nested one level below `supabase/seeds/` so `db reset` and
  * CI never replay them — see the header of each SQL file.
  *

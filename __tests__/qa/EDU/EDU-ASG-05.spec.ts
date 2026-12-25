@@ -51,6 +51,7 @@ const SCHEDULED_START = new Date(Date.now() + 2 * 86_400_000).toISOString();
 
 const COPY = {
   published: 'Opublikowane',
+  scheduled: 'Zaplanowane',
   draft: 'Szkic',
   unpublish: 'Cofnij publikację',
   edit: 'Edytuj',
@@ -213,13 +214,13 @@ test.describe('@case:EDU-ASG-05 @area:EDU @prio:P1 unpublish a quiz', () => {
     await loginAs(page, tenant, 'teacher', { locale: 'pl', waitFor: /\/edu(\/|$)/ });
     const assignmentId = await preparePublishedAssignment(page, student.id);
 
-    // --- Step 0: the teacher list marks it as published --------------------
+    // --- Step 0: the teacher list marks the future run as scheduled --------
     await page.goto('/edu/assignments');
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
     const teacherCard = page.locator(`a[href="/edu/assignments/${assignmentId}"]`);
     await expect(teacherCard).toBeVisible();
     await expect(teacherCard).toContainText(ASSIGNMENT_TITLE);
-    await expect(teacherCard).toContainText(COPY.published);
+    await expect(teacherCard).toContainText(COPY.scheduled);
 
     // --- The student sees it before the unpublish --------------------------
     const studentContext = await browser.newContext({ baseURL });

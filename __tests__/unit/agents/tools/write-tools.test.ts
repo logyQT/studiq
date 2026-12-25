@@ -628,7 +628,7 @@ describe('write tool data access', () => {
   it('contains no Supabase client, table query or RPC call in the tool modules', () => {
     const dir = join(process.cwd(), 'packages/server/src/agents/tools/write');
     const files = readdirSync(dir).filter((file) => file.endsWith('.ts'));
-    expect(files.length).toBeGreaterThanOrEqual(9);
+    expect(files.length).toBeGreaterThanOrEqual(11);
     const forbidden = [
       '@studiq/server/lib/supabase',
       'createClient',
@@ -652,5 +652,8 @@ describe('write tool data access', () => {
     expect(systemPrompt).toContain('never claim success');
     expect(systemPrompt).toContain('nothing was written');
     expect(systemPrompt).toContain('Deleting a deck also deletes every card in it');
+    expect(systemPrompt).toContain('create_topic for a new personal topic');
+    expect(systemPrompt).toContain('Call list_topics before create_topic');
+    expect(systemPrompt).toContain('update_flashcard_topics');
   });
 });

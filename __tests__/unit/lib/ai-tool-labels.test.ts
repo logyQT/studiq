@@ -226,6 +226,95 @@ describe('AI chat tool labels', () => {
     }
   });
 
+  it('labels the topic read and write tools in both locales', () => {
+    const labels: Array<[string, string, string, string, string]> = [
+      [
+        'list_topics',
+        '🏷️ Looking up topics...',
+        '🏷️ Wyszukuję tematy...',
+        '❌ The topics could not be read',
+        '❌ Nie udało się odczytać tematów',
+      ],
+      [
+        'create_topic',
+        '🏷️ Creating the topic...',
+        '🏷️ Tworzę temat...',
+        '❌ The topic could not be created',
+        '❌ Nie udało się utworzyć tematu',
+      ],
+      [
+        'update_flashcard_topics',
+        '🏷️ Updating card topics...',
+        '🏷️ Aktualizuję tematy fiszek...',
+        '❌ The card topics could not be updated',
+        '❌ Nie udało się zaktualizować tematów fiszek',
+      ],
+    ];
+
+    for (const [tool, enUse, plUse, enError, plError] of labels) {
+      expect(toolLabel(tool, enTranslator), tool).toBe(enUse);
+      expect(toolLabel(tool, plTranslator), tool).toBe(plUse);
+      expect(toolErrorLabel(tool, enTranslator), tool).toBe(enError);
+      expect(toolErrorLabel(tool, plTranslator), tool).toBe(plError);
+    }
+  });
+
+  it('labels the topic tool results in both locales', () => {
+    expect(toolResultLabel('list_topics', { topics: [{}, {}], hasMore: false }, enTranslator)).toBe(
+      '🏷️ Found 2 topics',
+    );
+    expect(toolResultLabel('list_topics', { topics: [{}], hasMore: true }, plTranslator)).toBe(
+      '🏷️ Znaleziono co najmniej 1 temat',
+    );
+    expect(toolResultLabel('create_topic', { topic: { name: 'Cells' } }, enTranslator)).toBe(
+      '🏷️ Created the topic',
+    );
+    expect(toolResultLabel('create_topic', {}, plTranslator)).toBe('🏷️ Utworzono temat');
+    expect(toolResultLabel('update_flashcard_topics', { updated: 2 }, enTranslator)).toBe(
+      '🏷️ Updated topics on 2 cards',
+    );
+    expect(toolResultLabel('update_flashcard_topics', { updated: 5 }, plTranslator)).toBe(
+      '🏷️ Zaktualizowano tematy na 5 fiszkach',
+    );
+  });
+
+  it('shows the topic name and card count in topic approval summaries', () => {
+    expect(toolApprovalSummary('create_topic', { name: 'Cells' }, enTranslator)).toBe(
+      'Create topic "Cells"',
+    );
+    expect(toolApprovalSummary('create_topic', { name: 'Cells' }, plTranslator)).toBe(
+      'Utwórz temat „Cells”',
+    );
+    expect(
+      toolApprovalSummary(
+        'update_flashcard_topics',
+        { flashcardIds: ['card-1', 'card-2'], topicIds: ['topic-1'], operation: 'add' },
+        enTranslator,
+      ),
+    ).toBe('Update topics on 2 cards');
+    expect(
+      toolApprovalSummary(
+        'update_flashcard_topics',
+        { flashcardIds: ['card-1'], topicIds: [], operation: 'set' },
+        plTranslator,
+      ),
+    ).toBe('Zaktualizuj tematy na 1 fiszce');
+    expect(
+      toolApprovalSummary(
+        'update_flashcard',
+        { flashcardId: 'card-1', topicIds: ['topic-1', 'topic-2'] },
+        enTranslator,
+      ),
+    ).toBe('Update flashcard card-1: 2 topics');
+    expect(
+      toolApprovalSummary(
+        'add_flashcards',
+        { deckId: 'deck-1', cards: [{ front: 'F', back: 'B' }], topicIds: ['topic-1'] },
+        enTranslator,
+      ),
+    ).toBe('Add 1 card to deck deck-1: "F" → "B"; 1 topic');
+  });
+
   it('labels question write results in both locales', () => {
     expect(
       toolResultLabel('create_question_bank', { bank: { name: 'Biology' } }, enTranslator),

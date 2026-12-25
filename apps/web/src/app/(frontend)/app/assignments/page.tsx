@@ -1,8 +1,14 @@
 'use client';
 
+import { Card } from '@studiq/ui';
 import { ClipboardCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import {
+  AssignmentListGrid,
+  AssignmentListHeader,
+  AssignmentListToolbarSkeleton,
+  useAssignmentListState,
+} from '@/components/assignments/assignment-list-shell';
 import {
   StudentAssignmentList,
   type StudentAssignment,
@@ -12,13 +18,21 @@ import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { useApiQuery } from '@/hooks/use-api';
 import { useMarkClassStep } from '@/hooks/use-class-steps';
 import { studentAssignmentKeys } from '@/lib/query-keys';
-import { DEFAULT_STUDENT_ASSIGNMENT_SORT } from '@/lib/student-assignment-list';
+import {
+  DEFAULT_STUDENT_ASSIGNMENT_SORT,
+  DEFAULT_STUDENT_ASSIGNMENT_STATUS,
+  parseStudentAssignmentStatus,
+  STUDENT_ASSIGNMENT_STATUS_STORAGE_KEY,
+} from '@/lib/student-assignment-list';
 
 export default function StudentAssignmentsPage() {
   const t = useTranslations('AppAssignmentsPage');
   useMarkClassStep('assignments');
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<string>(DEFAULT_STUDENT_ASSIGNMENT_SORT);
+  const listState = useAssignmentListState(DEFAULT_STUDENT_ASSIGNMENT_SORT, {
+    storageKey: STUDENT_ASSIGNMENT_STATUS_STORAGE_KEY,
+    defaultValue: DEFAULT_STUDENT_ASSIGNMENT_STATUS,
+    parse: parseStudentAssignmentStatus,
+  });
 
   const {
     data: assignments,
@@ -33,27 +47,21 @@ export default function StudentAssignmentsPage() {
   const isEmpty = (assignments?.length ?? 0) === 0;
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('subtitle')}</p>
-      </div>
+    <div className="space-y-6">
+      <AssignmentListHeader title={t('title')} />
 
       <FirstVisitHint id="app_assignments" />
 
       {isLoading ? (
         <div className="space-y-6" aria-hidden>
-          <div className="flex flex-wrap items-center gap-3 max-sm:hidden">
-            <div className="h-9 w-full basis-full rounded-md bg-muted animate-pulse lg:w-112 lg:flex-none" />
-            <div className="h-9 w-48 rounded-md bg-muted animate-pulse" />
-          </div>
+          <AssignmentListToolbarSkeleton />
           <div className="space-y-3">
             <div className="h-5 w-28 rounded bg-muted animate-pulse" />
-            <div className="grid gap-3 lg:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-28 bg-muted animate-pulse rounded-lg" />
+            <AssignmentListGrid>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Card key={i} className="h-28 animate-pulse rounded-xl" />
               ))}
-            </div>
+            </AssignmentListGrid>
           </div>
         </div>
       ) : isError ? (
@@ -61,13 +69,7 @@ export default function StudentAssignmentsPage() {
       ) : isEmpty ? (
         <EmptyState icon={ClipboardCheck} title={t('empty')} description={t('empty_desc')} />
       ) : (
-        <StudentAssignmentList
-          assignments={assignments ?? []}
-          search={search}
-          sort={sort}
-          onSearchChange={setSearch}
-          onSortChange={(sortBy, sortOrder) => setSort(`${sortBy}:${sortOrder}`)}
-        />
+        <StudentAssignmentList assignments={assignments ?? []} {...listState} />
       )}
     </div>
   );
