@@ -281,6 +281,27 @@ describe('AuthService', () => {
       });
     });
 
+    it('does not store a signup intent when an invitation token is present', async () => {
+      invites.getInvitationByToken.mockResolvedValueOnce(success(preview));
+      mock.auth.signUp.mockResolvedValueOnce({ data: {}, error: null });
+
+      const result = await service.register({
+        ...registration,
+        inviteToken: 'tok-1',
+        intent: 'university-plan',
+      });
+
+      expect(result.success).toBe(true);
+      expect(mock.auth.signUp).toHaveBeenCalledWith({
+        email: 'invitee@example.com',
+        password: 'SecurePass1',
+        options: {
+          data: { name: 'John Doe', invite_token: 'tok-1' },
+        },
+      });
+      expect(firstCall(mock.auth.signUp)[0].options.data).not.toHaveProperty('signup_intent');
+    });
+
     it('does not create an account when the invitation is gone', async () => {
       invites.getInvitationByToken.mockResolvedValueOnce(failure('GONE'));
 

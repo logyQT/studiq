@@ -289,12 +289,18 @@ export class SetupService {
     let signupIntent: SignupIntent | null = null;
 
     // The intent is a first-run hint only: once setup is complete the stored
-    // metadata is ignored (ADR-0016 §4.1, #1192). A failed metadata read is a
-    // missing hint, never a failed setup command.
+    // metadata is ignored (ADR-0016 §4.1, #1192). A stored invitation suppresses
+    // it: an invited activation is a join, not a shop visit (packet item 10). A
+    // failed metadata read is a missing hint, never a failed setup command.
     if (setupCompletedAt === null) {
       const { data: authData, error: authError } = await admin.auth.admin.getUserById(userId);
-      const raw: unknown = authError ? null : authData.user.user_metadata.signup_intent;
-      if (isSignupIntent(raw)) signupIntent = raw;
+      const metadata: Record<string, unknown> | null = authError
+        ? null
+        : authData.user.user_metadata;
+      const inviteToken: unknown = metadata?.invite_token;
+      const hasInvitation = typeof inviteToken === 'string' && inviteToken.trim() !== '';
+      const raw: unknown = metadata?.signup_intent;
+      if (!hasInvitation && isSignupIntent(raw)) signupIntent = raw;
     }
 
     return success({

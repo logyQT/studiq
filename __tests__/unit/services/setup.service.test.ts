@@ -681,6 +681,40 @@ describe('SetupService.getState — the sign-up intent hint (#1192 / addendum)',
     expect(getUserById).toHaveBeenCalledWith('user-1');
   });
 
+  it('reports null for a stored invitation while setup is incomplete', async () => {
+    getUserById.mockResolvedValue({
+      data: {
+        user: {
+          user_metadata: { signup_intent: 'university-plan', invite_token: 'tok-1' },
+        },
+      },
+      error: null,
+    });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: null },
+    });
+  });
+
+  it('keeps the intent when the stored invite_token is empty', async () => {
+    getUserById.mockResolvedValue({
+      data: { user: { user_metadata: { signup_intent: 'start-quiz', invite_token: '  ' } } },
+      error: null,
+    });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: 'start-quiz' },
+    });
+  });
+
   it('reports null once setup is complete and does not read the metadata', async () => {
     mock.from.mockReturnValueOnce(
       chain({ account_type: 'student', setup_completed_at: '2026-12-25T10:00:00Z' }),

@@ -326,6 +326,27 @@ describe('POST /api/v1/setup/finalize', () => {
     expect(afterBody.data.signupIntent).toBeNull();
   });
 
+  it('returns no signup intent when the account carries a stored invitation', async () => {
+    const email = `invited-intent-${suiteId}-${Date.now()}@example.com`;
+    const { data, error } = await service.auth.admin.createUser({
+      email,
+      password: PASSWORD,
+      email_confirm: true,
+      user_metadata: {
+        name: 'Invited User',
+        signup_intent: 'plan:plus',
+        invite_token: 'invite-token-1',
+      },
+    });
+    if (error) throw new Error(`createUser failed: ${error.message}`);
+    createdUserIds.push(data.user.id);
+
+    await signInClientFor({ email, password: PASSWORD });
+    const state = await readState();
+    const body = await json<{ data: { signupIntent: string | null } }>(state);
+    expect(body.data.signupIntent).toBeNull();
+  });
+
   it('accepts an invitation, sets the active org cookie and marks completion', async () => {
     const fixture = await before({ role: 'manager', org: true });
     createdOrgIds.push(fixture.orgId!);

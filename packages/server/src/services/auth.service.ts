@@ -80,9 +80,10 @@ export class AuthService {
     const metadata: Record<string, unknown> = { name: data.name };
     // Only present on the invite flow, so a plain registration stays identical.
     if (inviteToken) metadata.invite_token = inviteToken;
-    // A CTA hint is stored only when it is a closed, allowlisted key (#1192).
-    // An unknown key is dropped and never fails registration.
-    if (isSignupIntent(data.intent)) metadata.signup_intent = data.intent;
+    // A CTA hint is stored only when it is a closed, allowlisted key and no
+    // invitation travels (#1192): an invited activation is a join, not a shop
+    // visit. An unknown key is dropped and never fails registration.
+    if (!inviteToken && isSignupIntent(data.intent)) metadata.signup_intent = data.intent;
 
     const { error } = await supabase.auth.signUp({
       email: data.email,
