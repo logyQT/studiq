@@ -39,10 +39,10 @@ bun run test:qa __tests__/qa/STU/STU-07.spec.ts --workers=1
 - Izolacja: spec czyta i zapisuje wyłącznie wiersze tego tenanta; nie dotyka ustawień
   admina, flag funkcji, planów, statystyk platformy ani wierszy singletonowych.
 
-## Expected intervals (#2012)
+## Expected intervals
 
-- A („Łatwe” na nowej karcie) graduje do przeglądu z interwałem 4 dni: kolumna
-  „Interwał” i rozwinięty wiersz pokazują `4 dni` / `· 4 dni`.
+- A („Łatwe” na nowej karcie) graduje do przeglądu z interwałem 1 dzień: kolumna
+  „Interwał” i rozwinięty wiersz pokazują `1 dzień` / `· 1 dzień`.
 - B („Nie pamiętam” na nowej karcie) zostaje w nauce z interwałem 1 min:
   kolumna „Interwał” i rozwinięty wiersz pokazują `1 min` / `· 1 min`.
 
