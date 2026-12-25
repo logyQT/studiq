@@ -710,6 +710,34 @@ describe('FlashcardService', () => {
       },
     );
 
+    it.each(['copy', 'batchCopy'] as const)(
+      '%s removes its copies when the topic links cannot be written (#1991)',
+      async (method) => {
+        const copies = chain(method === 'copy' ? { id: 'fc-new' } : [{ id: 'fc-new' }]);
+        const removed = chain(null);
+        for (const step of [
+          chain(method === 'copy' ? card : [card]),
+          chain({ id: 'd-1', visibility: 'personal' }),
+          chain([{ flashcard_id: 'fc-1', topic_id: 't-1' }]),
+          chain([{ id: 't-1' }]),
+          copies,
+          failingRead(),
+          removed,
+        ]) {
+          mock.from.mockReturnValueOnce(step);
+        }
+
+        const result =
+          method === 'copy'
+            ? await service.copy('fc-1', { targetDeckId: 'd-1' }, ctx)
+            : await service.batchCopy({ ids: ['fc-1'], targetDeckId: 'd-1' }, ctx);
+
+        expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
+        expect(removed.delete).toHaveBeenCalled();
+        expect(removed.in).toHaveBeenCalledWith('id', ['fc-new']);
+      },
+    );
+
     it('batchCopy creates no card when the topic link read fails (#1541)', async () => {
       const steps = [chain([card]), chain({ id: 'd-1', visibility: 'personal' }), failingRead()];
       const rest = chain([{ id: 'fc-new' }]);

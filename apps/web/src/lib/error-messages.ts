@@ -35,8 +35,12 @@ export function saveFailureMessage(error: unknown, failed: string, tErr: ErrorTr
   return `${failed} ${translateErrorCode(tErr, error.code)}`;
 }
 
-/** A failure line followed by the reason of the API, a transport failure included. */
+/**
+ * A failure line followed by the reason of the API, a transport failure included. A 401 means
+ * the session ended: its code `UNAUTHORIZED` reads as a wrong password, so it is not used.
+ */
 export function failureWithReason(error: unknown, failed: string, tErr: ErrorTranslator): string {
   if (!(error instanceof ApiError) || error.code === '') return failed;
+  if (error.status === 401) return `${failed} ${tErr('ERROR_SESSION_EXPIRED')}`;
   return `${failed} ${translateErrorCode(tErr, error.code)}`;
 }

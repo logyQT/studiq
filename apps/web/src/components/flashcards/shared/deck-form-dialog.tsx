@@ -45,12 +45,19 @@ function FormBody({
   showShareFields = true,
   error,
   submitting,
+  onlyListedGroups,
 }: FormBodyProps) {
   const [formData, setFormData] = useState(
     initialValues ?? { name: '', description: '', visibility: 'personal' as const, groupIds: [] },
   );
   const [visibility, setVisibility] = useState(formData.visibility ?? 'personal');
-  const [groupIds, setGroupIds] = useState<string[]>(formData.groupIds ?? []);
+  const [pickedGroupIds, setGroupIds] = useState<string[]>(formData.groupIds ?? []);
+  // A group that left the list cannot stay chosen. Opt-in: an edit form opens before its
+  // groups are read, and must keep the links.
+  const groupIds =
+    onlyListedGroups && groups
+      ? pickedGroupIds.filter((picked) => groups.some((group) => group.id === picked))
+      : pickedGroupIds;
   const id = useId();
   // A group-visible deck must share to at least one group, otherwise it is visible only
   // to its creator (#139). `groups` guard keeps the dialog usable without the group feature.
@@ -162,6 +169,7 @@ export function DeckFormDialog({
   error,
   bodyKey,
   submitting,
+  onlyListedGroups,
 }: DeckFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
 
@@ -194,6 +202,7 @@ export function DeckFormDialog({
         showShareFields={showShareFields}
         error={error}
         submitting={submitting}
+        onlyListedGroups={onlyListedGroups}
       />
     </ContentFormDialogShell>
   );

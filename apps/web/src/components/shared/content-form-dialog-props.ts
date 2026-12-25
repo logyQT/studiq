@@ -34,4 +34,6 @@ export interface ContentFormDialogProps {
   error?: string;
   /** True while the save request runs: a second submit and a cancel are refused. */
   submitting?: boolean;
+  /** Drop a chosen group that `groups` no longer lists. For a new item only. */
+  onlyListedGroups?: boolean;
 }

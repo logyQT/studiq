@@ -1065,7 +1065,10 @@
     "csv_map_required": "Please map both Front and Back columns",
     "csv_row": "Row",
     "csv_error": "Error",
-    "no_results_subject": "decks"
+    "no_results_subject": "decks",
+    "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
+    "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "EduDeckViewPage": {
     "back": "Back to Decks",
@@ -1211,7 +1214,9 @@
     "deck_suspended_notice": "This deck is suspended. Cards in this deck won't appear in your practice sessions or stats.",
     "optional": "(optional)",
     "deck_save_failed": "Failed to save deck",
-    "no_results_subject": "flashcards"
+    "no_results_subject": "flashcards",
+    "target_deck_gone": "The target deck is no longer available. Choose another one.",
+    "already_copied": "The cards were already copied."
   },
   "EduFlashcardStatsPage": {
     "title": "Flashcard Statistics",
@@ -2009,7 +2014,9 @@
     "front_label": "Front Side (Question)",
     "optional": "(optional)",
     "deck_save_failed": "Failed to save deck",
-    "no_results_subject": "flashcards"
+    "no_results_subject": "flashcards",
+    "target_deck_gone": "The target deck is no longer available. Choose another one.",
+    "already_copied": "The cards were already copied."
   },
   "AppFlashcardTopicsPage": {
     "title": "Topics",
@@ -2790,7 +2797,10 @@
     "groups_required": "Select at least one group",
     "csv_parse_error": "Could not parse CSV file",
     "csv_map_required": "Please map both Front and Back columns",
-    "no_results_subject": "decks"
+    "no_results_subject": "decks",
+    "deck_already_created": "The deck was already created. It is selected now.",
+    "decks_load_failed": "Could not load the decks.",
+    "groups_load_failed": "Could not load the groups. You can still create a personal deck."
   },
   "AiChatPage": {
     "title": "AI Assistant",
