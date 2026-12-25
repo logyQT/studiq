@@ -785,7 +785,9 @@ describe('sign-up intent hint (#1192, addendum r1)', () => {
       [AccountType.STUDENT, '/app', '/app/study/quiz'],
       [AccountType.EDUCATOR, '/edu', '/edu'],
       [AccountType.MANAGER, '/manage', '/manage'],
-    ] as const)('with start-quiz, %s lands on %s', (persona, destination, expected) => {
+      [AccountType.EDUCATOR, '/app', '/app'],
+      [AccountType.MANAGER, '/app', '/app'],
+    ] as const)('with start-quiz, %s from %s lands on %s', (persona, destination, expected) => {
       expect(
         resolveFinalizeDoneTarget({
           ...base,
