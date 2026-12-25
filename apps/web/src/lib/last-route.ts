@@ -1,3 +1,4 @@
+import { browserStorage as storage } from '@/lib/browser-storage';
 import { parseStoredRoute, type StoredRoute } from '@/lib/launch-target';
 
 /**
@@ -7,16 +8,6 @@ import { parseStoredRoute, type StoredRoute } from '@/lib/launch-target';
  */
 export function lastRouteStorageKey(userId: string): string {
   return `studiq:last-route:${userId}`;
-}
-
-/** `localStorage`, or `null` on the server and when the browser refuses it. */
-function storage(): Storage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
 }
 
 export function readLastRoute(userId: string): StoredRoute | null {

@@ -9,6 +9,7 @@ import {
 import { Button } from '@studiq/ui';
 import Link from 'next/link';
 import { useState } from 'react';
+import { NewEntitlementsNotice } from '@/components/manage/new-entitlements-notice';
 import {
   CATALOG_KEYS,
   CATALOG_SECTIONS,
@@ -131,6 +132,9 @@ export function RolePermissionEditor({
               {t('profile_title')}
             </legend>
             <p className="text-xs text-muted-foreground">{t('profile_hint')}</p>
+            {!readOnly && (
+              <NewEntitlementsNotice roleId={role.id} profile={role.entitlementProfile} />
+            )}
             <div className="flex flex-wrap gap-4">
               {ENTITLEMENT_PROFILES.map((candidate) => (
                 <label key={candidate} className="flex items-center gap-1.5 text-sm cursor-pointer">

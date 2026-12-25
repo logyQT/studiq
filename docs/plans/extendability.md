@@ -300,7 +300,7 @@ user's). The only materialised per-user exception is `user_feature_overrides`.
 | Migration safety for the user era                                     | `on conflict … do nothing`, O(plans), never `INSERT … SELECT` over `profiles`/`org_members`. A change that genuinely needs entities is a separate, **resumable** job with a marker (batch, idempotent, observable), not inline in a migration. The plan catalogue is migration-owned (#1494), so a new key's plan rows belong in the same declarative matrix.                                                                                                                                                                             | A resumable job is real infrastructure; that is the point — it only appears when a per-entity change is genuinely needed.            | **proposed** — `logyQT` (operator); no ADR decision recorded (D37 is only proposed)                          |
 
 **Not in scope for phase 8:** the admin "new feature available" notification and
-its seen-marker store (#1483); the default-outside-any-plan layer
+its seen-marker store (#1483, shipped later: a browser marker per admin and role); the default-outside-any-plan layer
 (`default_entitlements` or equivalent, D37 — proposed, not decided); retirement
 jobs and override enumeration tooling (`logyQT`, no issue filed yet); rollout
 metrics/dashboards (`logyQT`, no issue filed yet); any per-role key store. The
