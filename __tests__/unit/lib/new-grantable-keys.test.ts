@@ -62,6 +62,17 @@ describe('takeSeenKeys', () => {
     expect(takeSeenKeys({ getItem: refuse, setItem: refuse }, 'k', ceiling)).toBeNull();
   });
 
+  it('reads a refusing write as a first visit', () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+
+    expect(takeSeenKeys(storage, 'k', ceiling)).toBeNull();
+  });
+
   it('keeps one marker per admin and role', () => {
     expect(seenKeysStorageKey('u1', 'r1')).not.toBe(seenKeysStorageKey('u2', 'r1'));
     expect(seenKeysStorageKey('u1', 'r1')).not.toBe(seenKeysStorageKey('u1', 'r2'));
