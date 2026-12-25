@@ -360,6 +360,34 @@ describe('FlashcardService', () => {
       expect(expectSuccess(result).items).toEqual(flashcards);
       expect(listChain.filter).toHaveBeenCalledWith('deck_id', 'eq', 'd-1');
     });
+
+    it('filters to untagged cards with the embedded relation filter', async () => {
+      const flashcards = [{ id: 'fc-1', front: 'Q', back: 'A' }];
+      const listChain = chain(flashcards);
+
+      mock.from.mockReturnValue(listChain);
+
+      const result = await service.list(ctx, { untagged: true, deckIds: ['d-1'] });
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).items).toEqual(flashcards);
+      expect(listChain.select).toHaveBeenCalledWith(
+        expect.stringContaining('flashcard_topic_assignments(topic_id)') as unknown,
+      );
+      expect(listChain.select).not.toHaveBeenCalledWith(
+        expect.stringContaining('!inner') as unknown,
+      );
+      expect(listChain.is).toHaveBeenCalledWith('flashcard_topic_assignments', null);
+      expect(listChain.filter).toHaveBeenCalledWith('deck_id', 'eq', 'd-1');
+    });
+
+    it('rejects untagged combined with topicIds before querying', async () => {
+      const result = await service.list(ctx, { untagged: true, topicIds: ['t-1'] });
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mock.from).not.toHaveBeenCalled();
+    });
   });
 
   describe('getById', () => {
@@ -460,6 +488,25 @@ describe('FlashcardService', () => {
 
       expect(result.success).toBe(true);
       expect(store.pairs()).toEqual(['fc-2:t-1']);
+    });
+
+    it('updates only the topic links for a topic-only update and skips the empty card update', async () => {
+      const card = { id: 'fc-1', front: 'Q', back: 'A' };
+      const store = linkTable('flashcard_id', ['fc-1:t-old']);
+      mock.rpc.mockImplementation(store.rpc);
+      const updateChain = chain(card);
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcard_topic_assignments') return store.table();
+        if (table === 'topics') return chain([{ id: 't-1' }]);
+        return updateChain;
+      });
+
+      const result = await service.update('fc-1', { topicIds: ['t-1'] }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(store.pairs()).toEqual(['fc-1:t-1']);
+      expect(updateChain.update).not.toHaveBeenCalled();
+      expect(vi.mocked(check)).toHaveBeenCalledWith(ctx, 'flashcard.update', card);
     });
   });
 

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SetupPage from '@/app/(frontend)/(setup)/setup/page';
 import { SetupRefresh } from '@/components/setup/setup-refresh';
 import { useSetupFlow } from '@/hooks/use-setup-flow';
+import { ApiError } from '@/lib/api';
+import { isRecord } from '@/lib/unknown-value';
 import pl from '@/i18n/messages/pl.json';
 
 /**
@@ -29,7 +31,8 @@ const api = vi.hoisted(() => ({
   // separate answers now, so each test sets both.
   claim: null as string | null,
   row: null as string | null,
-  orgs: { isError: false },
+  completedAt: null as string | null,
+  orgs: { isPending: false, isFetching: false, isError: false },
   // The URL the shell arrives with, e.g. `intent=join` from the org switcher.
   search: '',
   // The session re-read the refresh control must trigger: a repaired cookie is
@@ -41,10 +44,16 @@ function isEvent(body: unknown, event: string): boolean {
   return typeof body === 'object' && body !== null && 'event' in body && body.event === event;
 }
 
-vi.mock('@/lib/api', () => ({
-  apiGet: api.get,
-  apiPost: api.post,
-}));
+function emittedEvents(): Record<string, unknown>[] {
+  return api.post.mock.calls.flatMap(([url, body]) =>
+    url === '/api/v1/setup/events' && isRecord(body) ? [body] : [],
+  );
+}
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiGet: api.get, apiPost: api.post };
+});
 
 vi.mock('@/components/providers/AuthProvider', () => ({
   useAuth: () => ({
@@ -59,8 +68,8 @@ vi.mock('@/components/providers/AuthProvider', () => ({
 vi.mock('@/hooks/use-orgs', () => ({
   useOrgs: () => ({
     orgs: [],
-    isPending: false,
-    isFetching: false,
+    isPending: api.orgs.isPending,
+    isFetching: api.orgs.isFetching,
     isError: api.orgs.isError,
     refetch: vi.fn().mockResolvedValue(undefined),
   }),
@@ -79,11 +88,29 @@ function Probe() {
   return null;
 }
 
-function render(ui: ReturnType<typeof createElement>): string {
+function render(
+  ui: ReturnType<typeof createElement>,
+  invitePreview?: { token: string; error: unknown },
+): string {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
-  client.setQueryData(['setup-state'], { accountType: api.row, setupCompletedAt: null });
+  client.setQueryData(['setup-state'], {
+    accountType: api.row,
+    setupCompletedAt: api.completedAt,
+  });
+  if (invitePreview) {
+    const query = client.getQueryCache().build(client, {
+      queryKey: ['invite-token', invitePreview.token],
+    });
+    query.setState({
+      status: 'error',
+      error: invitePreview.error,
+      errorUpdatedAt: Date.now(),
+      errorUpdateCount: 1,
+      fetchStatus: 'idle',
+    });
+  }
   renderedClient = client;
   return renderToStaticMarkup(
     createElement(
@@ -125,6 +152,9 @@ beforeEach(() => {
   api.auth.user = TYPED;
   api.claim = AccountType.EDUCATOR;
   api.row = AccountType.EDUCATOR;
+  api.completedAt = null;
+  api.orgs.isPending = false;
+  api.orgs.isFetching = false;
   api.orgs.isError = false;
   api.search = '';
   api.refresh.mockResolvedValue(undefined);
@@ -226,6 +256,177 @@ describe('useSetupFlow', () => {
       ([url, body]) => url === '/api/v1/setup/events' && isEvent(body, 'setup.completed'),
     );
     expect(completions).toHaveLength(1);
+  });
+
+  it('waits on the org read before choosing the action step for a completed staff account', () => {
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.orgs.isPending = true;
+    render(createElement(Probe));
+    expect(captured?.state.step).toBe('loading');
+
+    api.orgs.isPending = false;
+    render(createElement(Probe));
+    expect(captured?.state).toMatchObject({
+      step: 'action',
+      persona: AccountType.EDUCATOR,
+      actions: ['create', 'join'],
+      origin: 'returning',
+    });
+    expect(captured?.progress).toBeNull();
+
+    api.orgs.isError = true;
+    render(createElement(Probe));
+    expect(captured?.state).toMatchObject({ step: 'error', reason: 'orgs' });
+  });
+
+  it('keeps Done for a completed student while the org read is pending', () => {
+    api.claim = AccountType.STUDENT;
+    api.row = AccountType.STUDENT;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.orgs.isPending = true;
+    render(createElement(Probe));
+
+    expect(captured?.state).toMatchObject({ step: 'done', destination: '/app' });
+  });
+
+  it('shows the returning action step without the spent join form for a completed staff account', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.EDUCATOR;
+    api.row = AccountType.EDUCATOR;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+    const invitePreview = { token, error: new ApiError('GONE', 410) };
+
+    const markup = render(createElement(SetupPage), invitePreview);
+
+    expect(markup).toContain(pl.Setup.action.staff_title);
+    expect(markup).not.toContain(pl.Setup.join.title);
+    expect(markup).not.toContain('id="setup-invite-code"');
+    expect(markup).not.toContain(`value="${token}"`);
+    expect(markup).not.toContain(pl.Setup.join.already_used);
+    expect(markup).not.toContain('aria-disabled="true"');
+  });
+
+  it('clears the spent handoff selection on the returning staff action step', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.EDUCATOR;
+    api.row = AccountType.EDUCATOR;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+    render(createElement(Probe), { token, error: new ApiError('GONE', 410) });
+
+    expect(captured?.state).toMatchObject({
+      step: 'action',
+      persona: AccountType.EDUCATOR,
+      actions: ['create', 'join'],
+    });
+    expect(captured?.selectedAction).toBeNull();
+    expect(captured?.formOpen).toBe(false);
+  });
+
+  it('keeps the spent join form for an incomplete account', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.STUDENT;
+    api.row = AccountType.STUDENT;
+    api.completedAt = null;
+    api.search = `intent=join&token=${token}`;
+
+    const markup = render(createElement(SetupPage), { token, error: new ApiError('GONE', 410) });
+
+    expect(markup).toContain(pl.Setup.join.title);
+    expect(markup).toContain(`value="${token}"`);
+  });
+
+  it('keeps Done for a completed student carrying a spent token', () => {
+    const token = 'spent-token-value';
+    api.claim = AccountType.STUDENT;
+    api.row = AccountType.STUDENT;
+    api.completedAt = '2026-12-07T10:00:00Z';
+    api.search = `intent=join&token=${token}`;
+
+    const markup = render(createElement(SetupPage), { token, error: new ApiError('GONE', 410) });
+
+    expect(markup).toContain(pl.Setup.done.title);
+    expect(markup).not.toContain('id="setup-invite-code"');
+  });
+
+  it('emits setup.join_completed with the written persona and no token', async () => {
+    render(createElement(Probe));
+
+    await captured?.submitJoin('SECRET-JOIN-TOKEN');
+
+    const events = emittedEvents().filter((body) => body.event === 'setup.join_completed');
+    expect(events).toEqual([{ event: 'setup.join_completed', persona: 'educator' }]);
+    expect(JSON.stringify(emittedEvents())).not.toContain('SECRET-JOIN-TOKEN');
+  });
+
+  it('emits setup.create_completed with the written persona', async () => {
+    render(createElement(Probe));
+
+    await captured?.submitCreate('Klasa 2B');
+
+    const events = emittedEvents().filter((body) => body.event === 'setup.create_completed');
+    expect(events).toEqual([{ event: 'setup.create_completed', persona: 'educator' }]);
+  });
+
+  it('emits neither join nor create completion on a skip', async () => {
+    render(createElement(Probe));
+
+    await captured?.skip();
+
+    expect(emittedEvents().filter((body) => body.event === 'setup.join_completed')).toHaveLength(0);
+    expect(emittedEvents().filter((body) => body.event === 'setup.create_completed')).toHaveLength(
+      0,
+    );
+  });
+
+  it('emits neither join nor create failure on a failed skip', async () => {
+    api.post.mockImplementation((url: string) =>
+      url === '/api/v1/setup/finalize'
+        ? Promise.reject(new ApiError('INTERNAL_SERVER', 500))
+        : Promise.resolve({}),
+    );
+    render(createElement(Probe));
+
+    await captured?.skip();
+
+    const failures = emittedEvents().filter(
+      (body) => body.event === 'setup.join_failed' || body.event === 'setup.create_failed',
+    );
+    expect(failures).toHaveLength(0);
+  });
+
+  it('emits setup.join_failed once with a bounded reason and no token', async () => {
+    api.post.mockImplementation((url: string) =>
+      url === '/api/v1/setup/finalize'
+        ? Promise.reject(new ApiError('GONE', 410))
+        : Promise.resolve({}),
+    );
+    render(createElement(Probe));
+
+    await captured?.submitJoin('SECRET-JOIN-TOKEN');
+
+    const events = emittedEvents().filter((body) => body.event === 'setup.join_failed');
+    expect(events).toEqual([{ event: 'setup.join_failed', reason: 'expired-code' }]);
+    expect(emittedEvents().filter((body) => body.event === 'setup.join_completed')).toHaveLength(0);
+    expect(JSON.stringify(emittedEvents())).not.toContain('SECRET-JOIN-TOKEN');
+  });
+
+  it('emits setup.create_failed with the network reason on a transport failure', async () => {
+    api.post.mockImplementation((url: string) =>
+      url === '/api/v1/setup/finalize'
+        ? Promise.reject(new ApiError('NETWORK_ERROR', 0))
+        : Promise.resolve({}),
+    );
+    render(createElement(Probe));
+
+    await captured?.submitCreate('Klasa 2B');
+
+    const events = emittedEvents().filter((body) => body.event === 'setup.create_failed');
+    expect(events).toEqual([{ event: 'setup.create_failed', reason: 'network' }]);
+    expect(emittedEvents().filter((body) => body.event === 'setup.create_completed')).toHaveLength(
+      0,
+    );
   });
 });
 

@@ -1,8 +1,10 @@
 'use client';
 
+import { Card } from '@studiq/ui';
 import { ClipboardCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
+  AssignmentListGrid,
   AssignmentListHeader,
   AssignmentListToolbarSkeleton,
   useAssignmentListState,
@@ -16,12 +18,21 @@ import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { useApiQuery } from '@/hooks/use-api';
 import { useMarkClassStep } from '@/hooks/use-class-steps';
 import { studentAssignmentKeys } from '@/lib/query-keys';
-import { DEFAULT_STUDENT_ASSIGNMENT_SORT } from '@/lib/student-assignment-list';
+import {
+  DEFAULT_STUDENT_ASSIGNMENT_SORT,
+  DEFAULT_STUDENT_ASSIGNMENT_STATUS,
+  parseStudentAssignmentStatus,
+  STUDENT_ASSIGNMENT_STATUS_STORAGE_KEY,
+} from '@/lib/student-assignment-list';
 
 export default function StudentAssignmentsPage() {
   const t = useTranslations('AppAssignmentsPage');
   useMarkClassStep('assignments');
-  const listState = useAssignmentListState(DEFAULT_STUDENT_ASSIGNMENT_SORT);
+  const listState = useAssignmentListState(DEFAULT_STUDENT_ASSIGNMENT_SORT, {
+    storageKey: STUDENT_ASSIGNMENT_STATUS_STORAGE_KEY,
+    defaultValue: DEFAULT_STUDENT_ASSIGNMENT_STATUS,
+    parse: parseStudentAssignmentStatus,
+  });
 
   const {
     data: assignments,
@@ -36,7 +47,7 @@ export default function StudentAssignmentsPage() {
   const isEmpty = (assignments?.length ?? 0) === 0;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <AssignmentListHeader title={t('title')} />
 
       <FirstVisitHint id="app_assignments" />
@@ -46,11 +57,11 @@ export default function StudentAssignmentsPage() {
           <AssignmentListToolbarSkeleton />
           <div className="space-y-3">
             <div className="h-5 w-28 rounded bg-muted animate-pulse" />
-            <div className="grid gap-3 lg:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-28 bg-muted animate-pulse rounded-lg" />
+            <AssignmentListGrid>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Card key={i} className="h-28 animate-pulse rounded-xl" />
               ))}
-            </div>
+            </AssignmentListGrid>
           </div>
         </div>
       ) : isError ? (

@@ -1,3 +1,5 @@
+import { type BrandingMember, resolveMemberBranding } from '@studiq/server/lib/branding';
+import type { BrandingSnapshot } from '@studiq/palette';
 import { AccountType, type ActiveScope, Permission, type RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
@@ -111,12 +113,12 @@ export class OrgService {
   async verifyMembership(
     userId: string,
     orgId: string,
-  ): Promise<ServiceResult<{ organization_id: string }>> {
+  ): Promise<ServiceResult<{ organization_id: string; org_role_id: string | null }>> {
     const supabase = await this.clientFactory();
 
     const { data, error } = await supabase
       .from('org_members')
-      .select('organization_id')
+      .select('organization_id, org_role_id')
       .eq('user_id', userId)
       .eq('organization_id', orgId)
       .maybeSingle();
@@ -125,6 +127,11 @@ export class OrgService {
     if (!data) return failure('NOT_FOUND');
 
     return success(data);
+  }
+
+  /** What the switched-to organization paints, so the client has it before its own reads answer. */
+  async resolveBranding(member: BrandingMember): Promise<BrandingSnapshot | null> {
+    return resolveMemberBranding(await this.clientFactory(), member);
   }
 }
 export const orgService = wrapService(new OrgService(createClient), 'org.service');

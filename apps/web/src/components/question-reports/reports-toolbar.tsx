@@ -3,6 +3,7 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@studiq/ui';
 import type { useTranslations } from 'next-intl';
 import { PageToolbar } from '@/components/shared/page-toolbar';
+import { SortSelect } from '@/components/shared/sort-select';
 
 interface ReportsToolbarProps {
   searchInput: string;
@@ -23,9 +24,17 @@ export function ReportsToolbar({
   onSortChange,
   t,
 }: ReportsToolbarProps) {
+  const [sortBy = '', sortOrder = ''] = sort.split(':');
+  const sortOptions = [
+    { value: 'updated_at:desc', label: t('sort_last_activity') },
+    { value: 'created_at:desc', label: t('sort_newest') },
+    { value: 'created_at:asc', label: t('sort_oldest') },
+  ];
+
   return (
     <PageToolbar
       alwaysVisible
+      growSearch
       search={{
         value: searchInput,
         onChange: onSearchChange,
@@ -44,23 +53,14 @@ export function ReportsToolbar({
           <SelectItem value="resolved">{t('status_resolved')}</SelectItem>
         </SelectContent>
       </Select>
-      <Select
-        value={sort}
-        onValueChange={(value) => {
-          const [sortBy, sortOrder] = value.split(':');
-          if (!sortBy || !sortOrder) return;
-          onSortChange(sortBy, sortOrder);
-        }}
-      >
-        <SelectTrigger className="w-48 truncate" aria-label={t('sort_label')}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="updated_at:desc">{t('sort_last_activity')}</SelectItem>
-          <SelectItem value="created_at:desc">{t('sort_newest')}</SelectItem>
-          <SelectItem value="created_at:asc">{t('sort_oldest')}</SelectItem>
-        </SelectContent>
-      </Select>
+      <SortSelect
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onChange={onSortChange}
+        options={sortOptions}
+        triggerClassName="w-48 truncate"
+        ariaLabel={t('sort_label')}
+      />
     </PageToolbar>
   );
 }

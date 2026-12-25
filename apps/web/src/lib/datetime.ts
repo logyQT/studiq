@@ -33,15 +33,22 @@ export function formatDateTime(isoString: string, locale: string): string {
   });
 }
 
-export function timeUntil(isoString: string): string {
-  const diff = new Date(isoString).getTime() - Date.now();
-  if (diff <= 0) return 'now';
-  const days = Math.floor(diff / 86400000);
-  const hours = Math.floor((diff % 86400000) / 3600000);
-  const minutes = Math.floor((diff % 3600000) / 60000);
+/**
+ * Countdown to `isoString` in the shortest full form through seconds:
+ * `2d 3h 4m 5s`, `1m 0s`, `42s`, or `0s` once the target is reached.
+ * A positive remainder rounds up so it never reads `0s` before the target.
+ */
+export function timeUntil(isoString: string, now: number = Date.now()): string {
+  const diff = new Date(isoString).getTime() - now;
+  const totalSeconds = Math.max(0, Math.ceil(diff / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
   const parts: string[] = [];
   if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0) parts.push(`${minutes}m`);
-  return parts.join(' ') || '<1m';
+  if (days > 0 || hours > 0) parts.push(`${hours}h`);
+  if (days > 0 || hours > 0 || minutes > 0) parts.push(`${minutes}m`);
+  parts.push(`${seconds}s`);
+  return parts.join(' ');
 }

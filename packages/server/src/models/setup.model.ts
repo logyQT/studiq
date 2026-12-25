@@ -28,6 +28,7 @@ export const SETUP_EVENTS = [
 export const SETUP_EVENT_REASONS = [
   'invalid-code',
   'expired-code',
+  'class-invite',
   'org-full',
   'server',
   'network',

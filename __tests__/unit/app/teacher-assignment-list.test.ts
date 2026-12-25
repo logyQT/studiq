@@ -25,6 +25,7 @@ const alpha = {
   title: 'Alfa',
   description: 'Równania liniowe',
   status: 'draft' as const,
+  start_time: null,
   deadline: '2026-12-20T10:00:00Z',
   question_count: 3,
   total_points: 10,
@@ -37,6 +38,7 @@ const beta = {
   title: 'Beta',
   description: 'Kąty i trójkąty',
   status: 'published' as const,
+  start_time: null,
   deadline: null,
   question_count: 1,
   total_points: 2,
@@ -49,6 +51,7 @@ const gamma = {
   title: 'Gamma',
   description: null,
   status: 'published' as const,
+  start_time: null,
   deadline: null,
   question_count: 2,
   total_points: 5,
@@ -58,13 +61,23 @@ const gamma = {
 
 const rows: TeacherAssignment[] = [alpha, beta, gamma];
 
-function render(search: string, sort: string, assignments: TeacherAssignment[] = rows): string {
+const DAY_MS = 86_400_000;
+const futureIso = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString();
+
+function render(
+  search: string,
+  sort: string,
+  assignments: TeacherAssignment[] = rows,
+  status: 'all' | 'draft' | 'scheduled' | 'published' = 'all',
+): string {
   const node: ReactElement = createElement(TeacherAssignmentList, {
     assignments,
     search,
     sort,
+    status,
     onSearchChange: () => {},
     onSortChange: () => {},
+    onStatusChange: () => {},
   });
 
   return renderToStaticMarkup(
@@ -155,5 +168,69 @@ describe('TeacherAssignmentList', () => {
     expect(draftBadge).toContain('bg-secondary');
     expect(html).not.toContain('bg-green-');
     expect(html).not.toContain('bg-yellow-');
+  });
+
+  it('classifies and badges published rows with a future start time as Scheduled', () => {
+    const scheduled: TeacherAssignment = {
+      ...gamma,
+      id: 'id-scheduled',
+      title: 'Delta',
+      start_time: futureIso(2),
+    };
+    const past: TeacherAssignment = {
+      ...gamma,
+      id: 'id-past',
+      title: 'Epsilon',
+      start_time: futureIso(-2),
+    };
+    const html = render('', DEFAULT_TEACHER_ASSIGNMENT_SORT, [alpha, past, scheduled]);
+
+    expect(html).toMatch(/data-slot="badge"[^>]*>Zaplanowane<\/span>/);
+    expect(html).toMatch(/data-slot="badge"[^>]*>Opublikowane<\/span>/);
+    expect(html).toMatch(/data-slot="badge"[^>]*>Szkic<\/span>/);
+  });
+
+  it('filters by draft, scheduled and published and composes with search', () => {
+    const scheduled: TeacherAssignment = {
+      ...gamma,
+      id: 'id-scheduled',
+      title: 'Delta',
+      start_time: futureIso(2),
+    };
+    const allRows = [alpha, beta, gamma, scheduled];
+
+    expect(links(render('', DEFAULT_TEACHER_ASSIGNMENT_SORT, allRows, 'draft'))).toEqual([
+      '/edu/assignments/id-alpha',
+    ]);
+    expect(links(render('', DEFAULT_TEACHER_ASSIGNMENT_SORT, allRows, 'scheduled'))).toEqual([
+      '/edu/assignments/id-scheduled',
+    ]);
+    expect(links(render('', DEFAULT_TEACHER_ASSIGNMENT_SORT, allRows, 'published'))).toEqual([
+      '/edu/assignments/id-gamma',
+      '/edu/assignments/id-beta',
+    ]);
+    expect(links(render('delta', DEFAULT_TEACHER_ASSIGNMENT_SORT, allRows, 'scheduled'))).toEqual([
+      '/edu/assignments/id-scheduled',
+    ]);
+  });
+
+  it('shows the no-results state when only the status filter hid every row', () => {
+    const html = render('', DEFAULT_TEACHER_ASSIGNMENT_SORT, [beta, gamma], 'draft');
+
+    expect(html).toContain('Nie znaleziono kartkówek dla wybranych filtrów');
+    expect(html).toContain('Wyczyść filtry');
+    expect(links(html)).toEqual([]);
+  });
+
+  it('places the status filter between the search field and the sort control', () => {
+    const html = render('', DEFAULT_TEACHER_ASSIGNMENT_SORT);
+
+    expect(html.indexOf('placeholder="Szukaj kartkówek..."')).toBeLessThan(
+      html.indexOf('aria-label="Status"'),
+    );
+    expect(html.indexOf('aria-label="Status"')).toBeLessThan(
+      html.indexOf('aria-label="Sortowanie"'),
+    );
+    expect(html).not.toContain('max-sm:hidden');
   });
 });

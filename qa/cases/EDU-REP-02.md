@@ -21,7 +21,9 @@ _Warunek wstępny: Student zgłosił błąd w pytaniu/fiszce T1 (STU-39)._
 
 Expected:
 
-- Opis „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.” i lista zgłoszeń z treścią, autorem, datą.
+- Pierwsza wizyta pokazuje wskazówkę „Zgłoszenia nieprawidłowości od studentów
+  dotyczące Twoich pytań.” (można ją ukryć) oraz listę zgłoszeń z treścią, autorem,
+  datą.
 - Plakietka nieprzeczytanych przy „Zgłoszenia” w menu.
 
 ## Steps
