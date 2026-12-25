@@ -362,7 +362,8 @@
       "educator_title": "Prowadzę zajęcia",
       "educator_desc": "Twoja klasa w jednym miejscu: bank pytań, fiszki, quizy i wyniki uczniów.",
       "institution": "Zarządzam instytucją",
-      "institution_desc": "Cała instytucja w jednym miejscu: członkowie, role i dostęp."
+      "institution_desc": "Cała instytucja w jednym miejscu: członkowie, role i dostęp.",
+      "institution_mark": "Dla Ciebie"
     },
     "action": {
       "student_title": "Zacznij od klasy albo od razu przejdź do nauki.",
@@ -424,7 +425,8 @@
       "student_button": "Przejdź do nauki",
       "educator_button": "Przejdź do prowadzenia",
       "manager_button": "Przejdź do zarządzania",
-      "role_note": "Rolę możesz zmienić w ustawieniach konta."
+      "role_note": "Rolę możesz zmienić w ustawieniach konta.",
+      "plan_button": "Wybierz plan"
     },
     "errors": {
       "load_title": "Nie udało się wczytać Twoich przestrzeni.",

@@ -18,21 +18,25 @@ import {
 } from '@/lib/setup-flow';
 import {
   resolveDoneDestination,
+  resolveFinalizeDoneTarget,
   resolvePersonaFromDestination,
   resolveSetupProgress,
   resolveSetupState,
   shouldEmitSetupStarted,
   type SetupAction,
   type SetupDestination,
+  type SetupDoneDestination,
   type SetupOrigin,
   type SetupPendingAction,
   type SetupProgress,
   type SetupState,
 } from '@/lib/setup';
+import type { SignupIntent } from '@studiq/server/lib/signup-intent';
 
 interface SetupStateResponse {
   accountType: AccountType | null;
   setupCompletedAt: string | null;
+  signupIntent: SignupIntent | null;
 }
 
 export interface SetupFinalizeResponse {
@@ -139,6 +143,8 @@ export function useSetupFlow() {
   const [formOpen, setFormOpen] = useState(intent === 'join' && Boolean(token));
   const [completedAt, setCompletedAt] = useState<string | null>(null);
   const [responseDestination, setResponseDestination] = useState<SetupDestination | null>(null);
+  const [responseDoneDestination, setResponseDoneDestination] =
+    useState<SetupDoneDestination | null>(null);
   const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -206,6 +212,7 @@ export function useSetupFlow() {
         pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),
         setupCompletedAt,
         origin,
+        signupIntent: stateQuery.data?.signupIntent ?? null,
       }),
     [
       effectivePersona,
@@ -216,6 +223,7 @@ export function useSetupFlow() {
       stateQuery.isPending,
       stateQuery.isFetching,
       stateQuery.isError,
+      stateQuery.data?.signupIntent,
       orgsPending,
       orgsFetching,
       orgsError,
@@ -362,6 +370,10 @@ export function useSetupFlow() {
       setIsSubmitting(true);
       setSubmitError(null);
 
+      // Capture the first-run hint before the packet completes: the refetched
+      // `/setup/state` returns null once the completion marker is written.
+      const signupIntent = stateQuery.data?.signupIntent ?? null;
+
       try {
         const response = await apiPost<SetupFinalizeResponse>('/api/v1/setup/finalize', {
           // A join carrying a token lets the server decide: the invitation row
@@ -381,6 +393,18 @@ export function useSetupFlow() {
         // not paint while they are in flight (#1877).
         setCompletedAt(new Date().toISOString());
         setResponseDestination(response.destination);
+        setResponseDoneDestination(
+          resolveFinalizeDoneTarget({
+            destination: response.destination,
+            action,
+            persona:
+              claim ?? resolvePersonaFromDestination(response.destination) ?? effectivePersona,
+            signupIntent,
+            setupCompletedAt,
+            token,
+            intent,
+          }),
+        );
         setChosenPersona(effectivePersona);
         setFormOpen(false);
         // The accepted token can come from the URL handoff or from the form a
@@ -449,7 +473,17 @@ export function useSetupFlow() {
         setIsSubmitting(false);
       }
     },
-    [claim, effectivePersona, emit, intent, queryClient, refresh, token],
+    [
+      claim,
+      effectivePersona,
+      emit,
+      intent,
+      queryClient,
+      refresh,
+      setupCompletedAt,
+      stateQuery.data?.signupIntent,
+      token,
+    ],
   );
 
   const submitJoin = useCallback(
@@ -494,7 +528,11 @@ export function useSetupFlow() {
     }
   }, [queryClient, refresh]);
 
-  const destination: SetupDestination | null = resolveDoneDestination(responseDestination, state);
+  const destination: SetupDoneDestination | null = resolveDoneDestination(
+    responseDestination,
+    state,
+    responseDoneDestination,
+  );
 
   return {
     user,

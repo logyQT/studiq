@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { CtaButton } from '@/components/marketing/ui/cta-button';
@@ -22,7 +23,7 @@ export function CtaBanner() {
             <p className="mt-4 max-w-xl text-lede">{t('cta_banner_desc')}</p>
           </div>
           <div className="flex flex-col md:col-span-5 md:block md:justify-self-end">
-            <CtaButton href="/register" tone="signal">
+            <CtaButton href={registerHref('start-learning')} tone="signal">
               {t('cta_banner_button')}
               <ArrowRight aria-hidden="true" className="size-4" />
             </CtaButton>

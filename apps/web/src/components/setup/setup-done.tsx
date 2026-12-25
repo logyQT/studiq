@@ -4,17 +4,26 @@ import { AccountType } from '@studiq/authz';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
+import type { SetupDoneDestination } from '@/lib/setup';
 
 interface SetupDoneProps {
   persona: AccountType;
+  destination: SetupDoneDestination | null;
   onGo: () => void;
 }
 
+const UPGRADE_DESTINATIONS: ReadonlySet<string> = new Set([
+  '/app/upgrade',
+  '/edu/upgrade',
+  '/manage/upgrade',
+]);
+
 /**
  * The confirmation. The rail carries the role; the paper carries one action and
- * the single change-role line (ADR-0016 §4.6, amended: no review state).
+ * the single change-role line (ADR-0016 §4.6, amended: no review state). A
+ * purchase intent's upgrade destination carries the plan-action label (#1192).
  */
-export function SetupDone({ persona, onGo }: SetupDoneProps) {
+export function SetupDone({ persona, destination, onGo }: SetupDoneProps) {
   const t = useTranslations('Setup.done');
   const headingRef = useFocusOnMount();
 
@@ -25,11 +34,13 @@ export function SetupDone({ persona, onGo }: SetupDoneProps) {
         ? t('educator_lede')
         : t('manager_lede');
   const action =
-    persona === AccountType.STUDENT
-      ? t('student_button')
-      : persona === AccountType.EDUCATOR
-        ? t('educator_button')
-        : t('manager_button');
+    destination !== null && UPGRADE_DESTINATIONS.has(destination)
+      ? t('plan_button')
+      : persona === AccountType.STUDENT
+        ? t('student_button')
+        : persona === AccountType.EDUCATOR
+          ? t('educator_button')
+          : t('manager_button');
 
   return (
     <div className="flex flex-col items-start gap-5">

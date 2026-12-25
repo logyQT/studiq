@@ -309,7 +309,8 @@
       "educator_title": "I teach classes",
       "educator_desc": "Your class in one place: question bank, flashcards, quizzes and student results.",
       "institution": "I manage an institution",
-      "institution_desc": "Your whole institution in one place: members, roles and access."
+      "institution_desc": "Your whole institution in one place: members, roles and access.",
+      "institution_mark": "For you"
     },
     "action": {
       "student_title": "Start with a class, or go straight to studying.",
@@ -371,7 +372,8 @@
       "student_button": "Go to studying",
       "educator_button": "Go to teaching",
       "manager_button": "Open management",
-      "role_note": "You can change your role in account settings."
+      "role_note": "You can change your role in account settings.",
+      "plan_button": "Choose a plan"
     },
     "errors": {
       "load_title": "We could not load your spaces.",

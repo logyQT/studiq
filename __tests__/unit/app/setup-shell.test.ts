@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   claim: null as string | null,
   row: null as string | null,
   completedAt: null as string | null,
+  signupIntent: null as string | null,
   orgs: { isPending: false, isFetching: false, isError: false },
   // The URL the shell arrives with, e.g. `intent=join` from the org switcher.
   search: '',
@@ -98,6 +99,7 @@ function render(
   client.setQueryData(['setup-state'], {
     accountType: api.row,
     setupCompletedAt: api.completedAt,
+    signupIntent: api.signupIntent,
   });
   if (invitePreview) {
     const query = client.getQueryCache().build(client, {
@@ -153,6 +155,7 @@ beforeEach(() => {
   api.claim = AccountType.EDUCATOR;
   api.row = AccountType.EDUCATOR;
   api.completedAt = null;
+  api.signupIntent = null;
   api.orgs.isPending = false;
   api.orgs.isFetching = false;
   api.orgs.isError = false;
@@ -429,6 +432,43 @@ describe('useSetupFlow', () => {
     );
   });
 });
+
+describe('the sign-up intent hint (#1192)', () => {
+  it('marks the type step from /setup/state only with university-plan', () => {
+    api.auth.user = { app_metadata: {} };
+    api.claim = null;
+    api.row = null;
+    api.signupIntent = 'university-plan';
+    expect(capturedState()).toMatchObject({ step: 'type', preselect: 'institution' });
+
+    api.signupIntent = null;
+    expect(capturedState()).toMatchObject({ step: 'type' });
+    expect(capturedState()).not.toHaveProperty('preselect');
+  });
+
+  it('keeps the type step unmarked for any other intent', () => {
+    api.auth.user = { app_metadata: {} };
+    api.claim = null;
+    api.row = null;
+    for (const intent of [
+      'start-learning',
+      'start-quiz',
+      'free-plan',
+      'premium-plan',
+      'plan:plus',
+    ]) {
+      api.signupIntent = intent;
+      expect(capturedState()).toMatchObject({ step: 'type' });
+      expect(capturedState()).not.toHaveProperty('preselect');
+    }
+  });
+});
+
+function capturedState() {
+  render(createElement(Probe));
+  if (!captured) throw new Error('the hook did not render');
+  return captured.state;
+}
 
 describe('the session-refresh state', () => {
   it('paints the repair copy instead of the type or action step', () => {

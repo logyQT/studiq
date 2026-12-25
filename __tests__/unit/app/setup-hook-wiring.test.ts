@@ -14,7 +14,9 @@ import { describe, expect, it } from 'vitest';
  * keeps the literal and ANDs a false condition is not caught here.
  */
 function hookSource(): string {
-  return fs.readFileSync(path.join(process.cwd(), 'apps/web/src/hooks/use-setup-flow.ts'), 'utf8');
+  return fs
+    .readFileSync(path.join(process.cwd(), 'apps/web/src/hooks/use-setup-flow.ts'), 'utf8')
+    .replace(/\s+/g, ' ');
 }
 
 describe('useSetupFlow wiring', () => {
@@ -22,7 +24,18 @@ describe('useSetupFlow wiring', () => {
     const source = hookSource();
 
     expect(source).toContain('setResponseDestination(response.destination)');
-    expect(source).toContain('resolveDoneDestination(responseDestination, state)');
+    expect(source).toContain(
+      'resolveDoneDestination( responseDestination, state, responseDoneDestination, );',
+    );
+    expect(source).toContain('const signupIntent = stateQuery.data?.signupIntent ?? null;');
+    expect(source).toContain('setResponseDoneDestination(');
+    expect(source).toContain('resolveFinalizeDoneTarget({');
+  });
+
+  it('passes the /setup/state sign-up hint into the resolver', () => {
+    const source = hookSource();
+
+    expect(source).toContain('signupIntent: stateQuery.data?.signupIntent ?? null');
   });
 
   it('gates setup.started on the settled state read and the marker', () => {

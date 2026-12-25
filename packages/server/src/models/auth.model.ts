@@ -56,6 +56,12 @@ export const RegisterSchema = registry.register(
       .nonempty({ error: ValidationErrorCode.REQUIRED })
       .max(128, { error: ValidationErrorCode.INVALID_INPUT })
       .optional(),
+    // The CTA hint from `/register?intent=…` (#1192). An unknown key is dropped
+    // by the service and never fails registration; only the length is enforced.
+    intent: z
+      .string({ error: ValidationErrorCode.INVALID_INPUT })
+      .max(64, { error: ValidationErrorCode.TOO_LONG })
+      .optional(),
   }),
 );
 

@@ -1,6 +1,7 @@
 'use client';
 
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -253,7 +254,7 @@ export function PricingPageClient({ initialPlans }: PricingPageClientProps) {
             <h2 className="max-w-xl font-display text-h2 font-semibold text-balance">
               {t('close_individual_line')}
             </h2>
-            <CtaButton href="/register" tone="quiet">
+            <CtaButton href={registerHref('start-learning')} tone="quiet">
               {t('cta_free')}
             </CtaButton>
           </div>

@@ -1,4 +1,5 @@
 import { AccountType } from '@studiq/authz';
+import { isPurchaseIntent, type SignupIntent } from '@studiq/server/lib/signup-intent';
 
 /**
  * Why the caller reached `/setup`. Only a gated first run shows the progress
@@ -11,6 +12,10 @@ export type SetupAction = 'join' | 'create' | 'skip';
 
 /** The persona's home once setup is done (ADR-0015 §7.1). */
 export type SetupDestination = '/app' | '/edu' | '/manage';
+
+/** A Done target: the persona home, the quiz for `start-quiz`, or its upgrade page. */
+export type SetupDoneDestination =
+  SetupDestination | '/app/study/quiz' | '/app/upgrade' | '/edu/upgrade' | '/manage/upgrade';
 
 /** An action a transition preselected, e.g. the institution link's create. */
 export type SetupPendingAction = 'create' | 'join';
@@ -59,6 +64,8 @@ export interface SetupStateInput {
   setupCompletedAt: string | null;
   /** Why the caller reached `/setup`. */
   origin: SetupOrigin;
+  /** `/setup/state`'s first-run hint from the CTA that started registration. */
+  signupIntent?: SignupIntent | null;
 }
 
 interface SetupStateMeta {
@@ -75,14 +82,18 @@ export type SetupState =
   | (SetupStateMeta & { step: 'loading' })
   | (SetupStateMeta & { step: 'error'; reason: 'orgs' })
   | (SetupStateMeta & { step: 'refresh' })
-  | (SetupStateMeta & { step: 'type' })
+  | (SetupStateMeta & { step: 'type'; preselect?: 'institution' })
   | (SetupStateMeta & {
       step: 'action';
       persona: AccountType | null;
       actions: SetupAction[];
       pendingAction?: SetupPendingAction;
     })
-  | (SetupStateMeta & { step: 'done'; destination: SetupDestination });
+  | (SetupStateMeta & {
+      step: 'done';
+      destination: SetupDestination;
+      doneDestination: SetupDoneDestination;
+    });
 
 export interface SetupProgress {
   completed: number;
@@ -106,6 +117,34 @@ const PERSONA_BY_DESTINATION: Record<SetupDestination, AccountType> = {
   '/edu': AccountType.EDUCATOR,
   '/manage': AccountType.MANAGER,
 };
+
+const UPGRADE_BY_PERSONA: Record<AccountType, SetupDoneDestination> = {
+  [AccountType.STUDENT]: '/app/upgrade',
+  [AccountType.EDUCATOR]: '/edu/upgrade',
+  [AccountType.MANAGER]: '/manage/upgrade',
+};
+
+/**
+ * The intent is a first-run hint and a token or join intent suppresses it
+ * (ADR-0016 §4.1, #1192). A completed run never reads it.
+ */
+function hintActive(
+  input: Pick<SetupStateInput, 'setupCompletedAt' | 'token' | 'intent'>,
+): boolean {
+  return input.setupCompletedAt === null && !hasToken(input.token) && input.intent !== 'join';
+}
+
+/** The Done target a first-run hint selects for a persona, or its home. */
+function hintedDoneDestination(
+  persona: AccountType,
+  signupIntent: SignupIntent | null | undefined,
+  active: boolean,
+): SetupDoneDestination {
+  if (!active) return DESTINATION_BY_PERSONA[persona];
+  if (signupIntent === 'start-quiz' && persona === AccountType.STUDENT) return '/app/study/quiz';
+  if (isPurchaseIntent(signupIntent)) return UPGRADE_BY_PERSONA[persona];
+  return DESTINATION_BY_PERSONA[persona];
+}
 
 /**
  * The persona the finalize response wrote. The destination is derived from the
@@ -206,7 +245,12 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
         pendingAction: 'join',
       };
     }
-    return { ...meta, step: 'type' };
+    const markedInstitution = hintActive(input) && input.signupIntent === 'university-plan';
+    return {
+      ...meta,
+      step: 'type',
+      ...(markedInstitution ? { preselect: 'institution' as const } : {}),
+    };
   }
 
   if (input.isPending || input.isFetching) return { ...meta, step: 'loading' };
@@ -232,7 +276,16 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
           actions: actionsFor(input.accountType),
         };
       }
-      return { ...meta, step: 'done', destination: DESTINATION_BY_PERSONA[input.accountType] };
+      return {
+        ...meta,
+        step: 'done',
+        destination: DESTINATION_BY_PERSONA[input.accountType],
+        doneDestination: hintedDoneDestination(
+          input.accountType,
+          input.signupIntent,
+          hintActive(input),
+        ),
+      };
     }
     if (input.inviteTokenState !== 'usable') return { ...meta, step: 'loading' };
   }
@@ -255,6 +308,11 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
       ...meta,
       step: 'done',
       destination: DESTINATION_BY_PERSONA[input.accountType],
+      doneDestination: hintedDoneDestination(
+        input.accountType,
+        input.signupIntent,
+        hintActive(input),
+      ),
     };
   }
 
@@ -263,6 +321,11 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
       ...meta,
       step: 'done',
       destination: DESTINATION_BY_PERSONA[input.accountType],
+      doneDestination: hintedDoneDestination(
+        input.accountType,
+        input.signupIntent,
+        hintActive(input),
+      ),
     };
   }
 
@@ -295,15 +358,53 @@ export function resolveSetupProgress(state: SetupState): SetupProgress | null {
 
 /**
  * The destination the Done screen navigates to. The finalize response is
- * authoritative for a run that just finished; the resolver's persona map is the
- * fallback for a returning visit, which has no response to read.
+ * authoritative for a run that just finished; the captured response target
+ * carries the first-run intent past the local completion marker, and the
+ * resolver's hinted destination is the fallback for a returning visit.
  */
 export function resolveDoneDestination(
   responseDestination: SetupDestination | null,
   state: SetupState,
-): SetupDestination | null {
+  responseDoneDestination: SetupDoneDestination | null = null,
+): SetupDoneDestination | null {
   if (state.step !== 'done') return null;
-  return responseDestination ?? state.destination;
+  if (responseDestination !== null) return responseDoneDestination ?? responseDestination;
+  return state.doneDestination;
+}
+
+export interface FinalizeDoneTargetInput {
+  /** The home the finalize response named. */
+  destination: SetupDestination;
+  /** The action the packet ran (skip, create or join). */
+  action: SetupAction;
+  /** The persona the packet wrote. */
+  persona: AccountType | null;
+  signupIntent: SignupIntent | null;
+  /** The server marker before this packet (null on a first run). */
+  setupCompletedAt: string | null;
+  token: string | null;
+  intent: 'join' | null;
+}
+
+/**
+ * The Done target of the first Done after this finalize packet. The intent is
+ * captured here because the refetched state reports null once the marker is
+ * written. An invitation/join keeps the persona home; a create keeps a purchase
+ * override (the university-plan buyer creates a space first), and a student
+ * skip keeps the start-quiz target.
+ */
+export function resolveFinalizeDoneTarget(input: FinalizeDoneTargetInput): SetupDoneDestination {
+  const { destination, action, persona, signupIntent } = input;
+
+  if (action === 'join' || !hintActive(input) || !persona) return destination;
+
+  if (signupIntent === 'start-quiz' && persona === AccountType.STUDENT && destination === '/app') {
+    return '/app/study/quiz';
+  }
+
+  if (isPurchaseIntent(signupIntent)) return UPGRADE_BY_PERSONA[persona];
+
+  return destination;
 }
 
 /**

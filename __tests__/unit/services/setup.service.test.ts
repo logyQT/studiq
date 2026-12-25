@@ -646,3 +646,128 @@ describe('SetupService.finalize — a join with a token is typed by the server (
     expect(invitations.targetAccountTypeForToken).not.toHaveBeenCalled();
   });
 });
+
+describe('SetupService.getState — the sign-up intent hint (#1192 / addendum)', () => {
+  let mock: ReturnType<typeof mockSupabaseClient>;
+  let getUserById: ReturnType<typeof vi.fn>;
+  let service: SetupService;
+
+  function stateService(profile: Record<string, unknown> | null) {
+    mock.from.mockReturnValueOnce(chain(profile));
+    return new SetupService(undefined, undefined, undefined, () => mock);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mock = mockSupabaseClient();
+    getUserById = vi.fn();
+    Object.assign(mock.auth, { admin: { getUserById } });
+    service = new SetupService(undefined, undefined, undefined, () => mock);
+  });
+
+  it('reports an allowlisted intent while setup is incomplete', async () => {
+    getUserById.mockResolvedValue({
+      data: { user: { user_metadata: { signup_intent: 'start-quiz' } } },
+      error: null,
+    });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: 'start-quiz' },
+    });
+    expect(getUserById).toHaveBeenCalledWith('user-1');
+  });
+
+  it('reports null for a stored invitation while setup is incomplete', async () => {
+    getUserById.mockResolvedValue({
+      data: {
+        user: {
+          user_metadata: { signup_intent: 'university-plan', invite_token: 'tok-1' },
+        },
+      },
+      error: null,
+    });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: null },
+    });
+  });
+
+  it('keeps the intent when the stored invite_token is empty', async () => {
+    getUserById.mockResolvedValue({
+      data: { user: { user_metadata: { signup_intent: 'start-quiz', invite_token: '  ' } } },
+      error: null,
+    });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: 'start-quiz' },
+    });
+  });
+
+  it('reports null once setup is complete and does not read the metadata', async () => {
+    mock.from.mockReturnValueOnce(
+      chain({ account_type: 'student', setup_completed_at: '2026-12-25T10:00:00Z' }),
+    );
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        accountType: 'student',
+        setupCompletedAt: '2026-12-25T10:00:00Z',
+        signupIntent: null,
+      },
+    });
+    expect(getUserById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{}],
+    [{ signup_intent: 'unknown-plan' }],
+    [{ signup_intent: '/manage' }],
+    [{ signup_intent: 7 }],
+    [{ signup_intent: '__proto__' }],
+  ])('reports null for an absent or invalid stored intent %j', async (metadata) => {
+    getUserById.mockResolvedValue({ data: { user: { user_metadata: metadata } }, error: null });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: null },
+    });
+  });
+
+  it('treats a failed metadata read as a missing hint, not a failed state read', async () => {
+    getUserById.mockResolvedValue({ data: null, error: { message: 'unavailable' } });
+    mock.from.mockReturnValueOnce(chain({ account_type: null, setup_completed_at: null }));
+
+    const result = await service.getState('user-1');
+
+    expect(result).toEqual({
+      success: true,
+      data: { accountType: null, setupCompletedAt: null, signupIntent: null },
+    });
+  });
+
+  it('answers NOT_FOUND when the profile row is absent', async () => {
+    mock.from.mockReturnValueOnce(chain(null));
+
+    const result = await stateService(null).getState('user-1');
+
+    expect(result).toEqual({ success: false, error: 'NOT_FOUND' });
+  });
+});

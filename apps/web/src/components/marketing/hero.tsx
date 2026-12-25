@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import { CtaButton } from '@/components/marketing/ui/cta-button';
 import { QuizQuestionPreview } from '@/components/marketing/previews/quiz-question-preview';
 import { ArrowRight } from 'lucide-react';
@@ -45,7 +46,7 @@ export function Hero() {
            * accident rather than as one primary and one secondary action.
            */}
           <div className="mt-8 flex flex-col gap-3 md:mt-10 md:flex-row md:flex-wrap md:items-center">
-            <CtaButton href="/register" tone="signal">
+            <CtaButton href={registerHref('start-learning')} tone="signal">
               {t('cta_start')}
             </CtaButton>
             <CtaButton href="/features" tone="quiet">
