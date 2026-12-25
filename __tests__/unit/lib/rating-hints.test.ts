@@ -25,19 +25,19 @@ describe('rating hints (#1336)', () => {
       1: { kind: 'less_than_minute' },
       2: { kind: 'minutes', count: 2, approximate: false },
       3: { kind: 'minutes', count: 10, approximate: false },
-      4: { kind: 'days', count: 4, approximate: true },
+      4: { kind: 'days', count: 1, approximate: false },
     });
   });
 
-  it('shows the last learning step graduating to one day for Good and 4 days for Easy', () => {
+  it('shows the last learning step graduating to one day for Good and Easy', () => {
     const hints = ratingHints({ learningState: 'learning', learningStep: 1 }, settings);
 
     expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
-    expect(hints[4]).toEqual({ kind: 'days', count: 4, approximate: true });
+    expect(hints[4]).toEqual({ kind: 'days', count: 1, approximate: false });
     expect(hints[1]).toEqual({ kind: 'less_than_minute' });
   });
 
-  it('shows distinct days for the ratings of a review card, approximate from three days', () => {
+  it('shows the canonical interval for every passing rating of a review card', () => {
     const hints = ratingHints(
       {
         learningState: 'review',
@@ -49,30 +49,30 @@ describe('rating hints (#1336)', () => {
     );
 
     // 6 * 2.5 = 15 days: more than the fuzz minimum, so approximate.
-    expect(hints[2]).toEqual({ kind: 'days', count: 7, approximate: true });
+    expect(hints[2]).toEqual({ kind: 'days', count: 15, approximate: true });
     expect(hints[3]).toEqual({ kind: 'days', count: 15, approximate: true });
-    expect(hints[4]).toEqual({ kind: 'days', count: 20, approximate: true });
+    expect(hints[4]).toEqual({ kind: 'days', count: 15, approximate: true });
     expect(hints[1]).toEqual({ kind: 'less_than_minute' });
   });
 
-  it('shows exact day counts past thirty days so distinct intervals stay distinct', () => {
+  it('shows exact day counts past thirty days', () => {
     const hints = ratingHints(
       { learningState: 'review', easinessFactor: 2.5, intervalValue: 40, repetitions: 5 },
       settings,
     );
 
-    expect(hints[2]).toEqual({ kind: 'days', count: 48, approximate: true });
+    expect(hints[2]).toEqual({ kind: 'days', count: 100, approximate: true });
     expect(hints[3]).toEqual({ kind: 'days', count: 100, approximate: true });
-    expect(hints[4]).toEqual({ kind: 'days', count: 130, approximate: true });
+    expect(hints[4]).toEqual({ kind: 'days', count: 100, approximate: true });
   });
 
-  it('does not mark a two day interval as approximate', () => {
+  it('does not mark a one day interval as approximate', () => {
     const hints = ratingHints(
       { learningState: 'review', intervalValue: 0, repetitions: 0 },
       settings,
     );
 
-    expect(hints[2]).toEqual({ kind: 'days', count: 2, approximate: false });
+    expect(hints[2]).toEqual({ kind: 'days', count: 1, approximate: false });
   });
 
   it('shows the first step of a relearning card for Again', () => {
@@ -116,7 +116,7 @@ describe('rating hints (#1336)', () => {
     }
   });
 
-  it('formats distinct computed intervals as distinct text for all four ratings', () => {
+  it('formats the computed intervals for all four ratings', () => {
     const state = {
       learningState: 'review',
       easinessFactor: 2.28,
@@ -126,7 +126,7 @@ describe('rating hints (#1336)', () => {
     const hints = ratingHints(state, settings);
 
     const texts = ([1, 2, 3, 4] as const).map((rating) => formatRatingHint(hints[rating], t));
-    expect(texts).toEqual(['less_than_minute', '~days:16', '~days:30', '~days:39']);
+    expect(texts).toEqual(['less_than_minute', '~days:30', '~days:30', '~days:30']);
   });
 
   it('treats a state it does not know as a review card, as the scheduler does', () => {
@@ -217,10 +217,10 @@ describe('rating hints read a card row that is incomplete or wrong (#1336)', () 
     }
   });
 
-  it('reads a missing interval as a one-day base, so Good is three days', () => {
+  it('reads a missing interval as a first review, so Good is one day', () => {
     const hints = ratingHints({ learningState: 'review', easinessFactor: 2.5 }, settings);
 
-    expect(hints[3]).toEqual({ kind: 'days', count: 3, approximate: true });
+    expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
   });
 
   it('reads a missing lapse count as zero and a missing step as the first step', () => {
@@ -250,8 +250,8 @@ describe('rating hints read a card row that is incomplete or wrong (#1336)', () 
     expect(hints[3]).toEqual({ kind: 'days', count: 13, approximate: true });
 
     const zero = ratingHints({ ...review, easinessFactor: 0, intervalValue: 10 }, settings);
-    expect(zero[3]).toEqual({ kind: 'days', count: 13, approximate: true });
-    expect(zero[4]).toEqual({ kind: 'days', count: 14, approximate: true });
+    expect(zero[3]).toEqual({ kind: 'days', count: 1, approximate: false });
+    expect(zero[4]).toEqual({ kind: 'days', count: 1, approximate: false });
   });
 });
 
