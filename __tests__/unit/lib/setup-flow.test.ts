@@ -4,7 +4,9 @@ import {
   normaliseInviteInput,
   resolveCompletionFact,
   resolveInviteTokenState,
+  setupFailureReason,
   validateCreateName,
+  type SetupSubmitError,
 } from '@/lib/setup-flow';
 import { ApiError } from '@/lib/api';
 import { describe, expect, it } from 'vitest';
@@ -75,6 +77,35 @@ describe('classifySetupError — inline mapping, never a toast', () => {
       code: 'INTERNAL_SERVER',
     });
     expect(classifySetupError(new Error('offline'))).toEqual({ kind: 'server', code: null });
+  });
+});
+
+describe('setupFailureReason — every failure kind maps to one bounded reason', () => {
+  it('maps each classified kind to its documented reason', () => {
+    expect(setupFailureReason(classifySetupError(new ApiError('NOT_FOUND', 404)))).toBe(
+      'invalid-code',
+    );
+    expect(setupFailureReason(classifySetupError(new ApiError('GONE', 410)))).toBe('expired-code');
+    expect(setupFailureReason(classifySetupError(new ApiError('UNPROCESSABLE_ENTITY', 422)))).toBe(
+      'class-invite',
+    );
+    expect(setupFailureReason(classifySetupError(new ApiError('USAGE_LIMIT_EXCEEDED', 429)))).toBe(
+      'org-full',
+    );
+    expect(setupFailureReason(classifySetupError(new ApiError('INTERNAL_SERVER', 500)))).toBe(
+      'server',
+    );
+  });
+
+  it('maps a transport failure to the network reason', () => {
+    expect(setupFailureReason(classifySetupError(new ApiError('NETWORK_ERROR', 0)))).toBe(
+      'network',
+    );
+  });
+
+  it('maps an unclassified server failure to server', () => {
+    const error: SetupSubmitError = { kind: 'server', code: null };
+    expect(setupFailureReason(error)).toBe('server');
   });
 });
 

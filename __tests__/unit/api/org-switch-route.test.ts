@@ -9,6 +9,8 @@ vi.mock('@studiq/server/controllers/org.controller', () => ({
   orgController: { switchOrg: (...args: unknown[]) => switchOrgMock(...args) },
 }));
 
+const BRANDING = { orgId: ORG_ID, primaryColor: '#0b6e4f' };
+
 const mockCtx: RequestContext = {
   traceId: 'test',
   userId: 'user-1',
@@ -44,7 +46,7 @@ describe('POST /api/v1/me/orgs/switch cookies', () => {
     switchOrgMock.mockResolvedValueOnce({
       success: true,
       statusCode: 200,
-      data: { scope: 'personal', orgId: null },
+      data: { scope: 'personal', orgId: null, branding: null },
     });
 
     const res = await POST(request({ scope: 'personal' }));
@@ -52,6 +54,7 @@ describe('POST /api/v1/me/orgs/switch cookies', () => {
 
     expect(res.status).toBe(200);
     expect(cookies).toContain('active_scope=personal');
+    await expect(res.json()).resolves.toHaveProperty('data.branding', null);
     expect(cookies).toMatch(/active_org_id=;(.*)Expires=Thu, 01 Jan 1970/);
   });
 
@@ -59,7 +62,7 @@ describe('POST /api/v1/me/orgs/switch cookies', () => {
     switchOrgMock.mockResolvedValueOnce({
       success: true,
       statusCode: 200,
-      data: { scope: 'org', orgId: ORG_ID },
+      data: { scope: 'org', orgId: ORG_ID, branding: BRANDING },
     });
 
     const res = await POST(request({ orgId: ORG_ID }));
@@ -67,6 +70,7 @@ describe('POST /api/v1/me/orgs/switch cookies', () => {
 
     expect(res.status).toBe(200);
     expect(cookies).toContain(`active_org_id=${ORG_ID}`);
+    await expect(res.json()).resolves.toHaveProperty('data.branding', BRANDING);
     expect(cookies).toMatch(/active_scope=;(.*)Expires=Thu, 01 Jan 1970/);
   });
 });

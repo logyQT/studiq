@@ -645,8 +645,8 @@ describe('group routes authorize on group permissions', () => {
       .eq('group_id', groupBId)
       .order('user_id');
 
-    // The unknown user id fails the `profiles` foreign key, so the insert is
-    // refused. The neighbour the save would have removed must still be there:
+    // An unknown user id has no membership in the organization, so the roster
+    // policy refuses the insert (#1847). The neighbour the save would have removed must still be there:
     // the rows are inserted before any are deleted.
     const refused = await call(
       rosterOnlySession,
@@ -656,7 +656,7 @@ describe('group routes authorize on group permissions', () => {
         { userId: randomUUID(), role: 'member' },
       ]),
     );
-    expect(refused.status).toBe(400);
+    expect(refused.status).toBe(403);
 
     const after = await service
       .from('group_members')
@@ -854,6 +854,22 @@ describe('group routes authorize on group permissions', () => {
         });
         userIds.push(...(await Promise.all(batch)));
       }
+      // A roster takes members of the organization only (#1847).
+      const { data: teacherRow, error: roleError } = await service
+        .from('org_members')
+        .select('org_role_id')
+        .eq('organization_id', orgId)
+        .limit(1)
+        .single();
+      if (roleError) throw new Error(`[setup] roster role: ${roleError.message}`);
+      const { error: memberError } = await service.from('org_members').insert(
+        userIds.map((id) => ({
+          organization_id: orgId,
+          user_id: id,
+          org_role_id: teacherRow.org_role_id,
+        })),
+      );
+      if (memberError) throw new Error(`[setup] roster members: ${memberError.message}`);
       const { error } = await service
         .from('group_members')
         .insert(userIds.map((id) => ({ group_id: bigGroupId, user_id: id, role: 'member' })));
