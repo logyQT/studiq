@@ -492,6 +492,11 @@ describe('groups list sort label', () => {
     expect(en.ManageGroupsPage.sort_label).toBe('Sort');
     expect(pl.ManageGroupsPage.sort_label).toBe('Sortowanie');
   });
+
+  it('has no total group count message in either locale', () => {
+    expect(en.ManageGroupsPage).not.toHaveProperty('count');
+    expect(pl.ManageGroupsPage).not.toHaveProperty('count');
+  });
 });
 
 /**

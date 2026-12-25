@@ -207,12 +207,6 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
         />
       </PageToolbar>
 
-      {!loading && !loadError && (
-        <p className="text-sm text-muted-foreground" aria-live="polite">
-          {t('count', { count: visible.length })}
-        </p>
-      )}
-
       {listStatus !== null ? (
         <GroupListStatus
           status={listStatus}

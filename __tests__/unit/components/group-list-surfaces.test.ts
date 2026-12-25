@@ -60,16 +60,18 @@ describe('groups list surfaces', () => {
     expect(SOURCE).not.toContain('MobileCreateFab');
   });
 
-  it('removes the repeated list card title and shows one filtered count below the toolbar', () => {
+  it('removes the repeated list card title and renders no total group count', () => {
     expect(SOURCE).not.toContain('CardHeader');
     expect(SOURCE).not.toContain('CardTitle');
     expect(SOURCE).not.toContain('Layers');
-    expect(SOURCE.match(/t\('count', \{ count: visible\.length \}\)/g) ?? []).toHaveLength(1);
-    expect(SOURCE).toContain('{!loading && !loadError && (');
-    const countAt = SOURCE.indexOf("t('count', { count: visible.length })");
+    expect(SOURCE).not.toContain("t('count'");
     const toolbarEnd = SOURCE.indexOf('</PageToolbar>');
-    expect(countAt).toBeGreaterThan(toolbarEnd);
-    expect(SOURCE).toContain('aria-live="polite"');
+    const statusStart = SOURCE.indexOf('{listStatus !== null ?');
+    expect(toolbarEnd).toBeGreaterThan(-1);
+    expect(statusStart).toBeGreaterThan(toolbarEnd);
+    const betweenToolbarAndStatus = SOURCE.slice(toolbarEnd, statusStart);
+    expect(betweenToolbarAndStatus).not.toContain('<p');
+    expect(betweenToolbarAndStatus).not.toContain('aria-live');
   });
 
   it('grows the toolbar search before the sort select and labels the sort control', () => {
