@@ -24,7 +24,7 @@
  *
  * A function in any other explicit schema (`private`, `auth`, `storage`,
  * `extensions`) needs no marker: it is not exposed. Put helpers in a non-exposed
- * schema (`private`), which is the follow-up in #1947.
+ * schema (`private`).
  *
  * The check is a review aid, not a proof. It reads text, so a `create` whose
  * keyword and name are not on the added line, a name assembled by `format()`,

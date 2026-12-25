@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (2026-12-12). Tooling + policy; no schema change.
+Accepted (2026-12-12). Tooling + policy; this ADR adds no migration. The `private`
+schema it names comes from `20261219220000_practice_read_scope_and_cards_page.sql`.
 
 ## Context
 
@@ -43,7 +44,7 @@ removes the privilege escalation, not only the route.
      The marker is required when the schema is `public`, `graphql_public`, or
      absent: an unqualified name resolves through `search_path` to `public`. A
      function in any other explicit schema needs none. Put helpers in a
-     non-exposed schema (`private`), which is the follow-up in #1947.
+     non-exposed schema (`private`).
      `scripts/check-db-functions.ts` judges the added lines of the branch's
      migrations, and reads the line above a finding so an existing marker counts,
      wired into `review:changed`, so a new exposed function fails until its actor
@@ -58,8 +59,14 @@ removes the privilege escalation, not only the route.
 6. **A cross-tenant call returns empty, not an error** that reveals the row
    exists.
 
-The `private` schema remains the next slice (issue #1947): helpers move out of
-the exposed surface. This ADR stops the privilege mistake in new code now.
+The `private` schema exists since
+`20261219220000_practice_read_scope_and_cards_page.sql` (#1865).
+It is in neither `api.schemas` nor `extra_search_path`, `authenticated` and
+`service_role` have `USAGE` on it, and `anon` has none. A function that is not a
+client RPC goes there, and a policy calls it by its qualified name. Postgres
+grants `EXECUTE` on a new function to `PUBLIC`, so the rules of point 4 still
+apply; the definer guard covers `private` as well as `public`. Moving the
+existing `rls_caller_*` helpers is still open in #1947.
 
 ## Consequences
 
