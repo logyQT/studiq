@@ -56,6 +56,31 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    sections on the API the pages call and on the user's own content pages.
  * 4. Changing the scope replaces the previous one (own → group → organization), so the
  *    saved permissions are live, not a one-off snapshot.
+ * 5. A changed draft warns before it is lost (#1820): the back control, a reload, a
+ *    failed save, the Back button, the „g h” shortcut and logout.
+ *
+ * Walk (2026-12-25, fix/1820-role-permissions-page @ 405b7be33): on a role page with a
+ * changed draft, „Wyloguj się” opens „Wyjść bez zapisywania?” before any logout request;
+ * „Zostań” keeps the draft and the session (Save is still enabled and
+ * `/api/v1/me/orgs` answers 200), and „Wyjdź” posts the logout and lands on `/login`
+ * with no browser `beforeunload` prompt. An unchanged role page logs out without the app
+ * dialog and lands on `/login` with no browser prompt. Reload raises the browser prompt
+ * only while the draft is changed; the back control, failed save, Back and „g h” hold
+ * the page until „Wyjdź”.
+ *
+ * Mutation (proves this spec can fail):
+ * A. `user-menu-content.tsx` `guardedLeave(() => void handleLogout(user?.id ?? null))`
+ *    → `void handleLogout(user?.id ?? null)` (logout leaves without the guard): dirty
+ *    logout skips the
+ *    app dialog; the spec fails at `warning.getByRole('button', { name: 'Zostań'
+ *    }).click()` with `TimeoutError: locator.click: Timeout 4000ms exceeded. waiting for
+ *    getByRole('dialog', { name: 'Wyjść bez zapisywania?' }).getByRole('button', {
+ *    name: 'Zostań' })`. Result: KILLED.
+ * B. `user-menu-content.tsx` both `leaveDocument('/login')` calls →
+ *    `window.location.href = '/login'` (import dropped): dirty logout „Wyjdź” fires a
+ *    `beforeunload` prompt; the spec fails at `expect(logoutDialogs, 'dirty logout
+ *    Leave fires no browser prompt').toEqual([])` with `dirty logout Leave fires no
+ *    browser prompt` and received `[ "beforeunload" ]`. Result: KILLED.
  */
 
 const CASE = 'MGR-ROL-03';
@@ -744,7 +769,7 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
   });
 
-  test('the role page opens by link, enables save on a change and names an unknown role', async ({
+  test('the role page opens by link, guards a changed draft and names an unknown role', async ({
     page,
   }) => {
     const tenant = loadTenant(CASE);
@@ -761,12 +786,95 @@ test.describe('@case:MGR-ROL-03 @area:MGR @prio:P2 role permission editor', () =
     await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeDisabled();
     await expect(editor.getByRole('link', { name: 'Wróć do ról' })).toBeFocused();
 
-    // A changed draft enables the save control.
+    // A changed draft warns before the back control leaves; „Zostań” keeps it.
     await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
     await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    const warning = page.getByRole('dialog', { name: 'Wyjść bez zapisywania?' });
+    await expect(warning).toBeVisible();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+
+    // A reload asks through the browser's own prompt; dismissing it keeps the draft.
+    const prompt = page.waitForEvent('dialog');
+    void page.evaluate(() => window.location.reload());
+    const dialog = await prompt;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+
+    // A failed save keeps the draft and the guard.
+    const saveRoute = `**/api/v1/organization/roles/${roleId}/permissions`;
+    await page.route(saveRoute, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await editor.getByRole('button', { name: SAVE_LABEL }).click();
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await page.unroute(saveRoute);
+
+    await editor.getByRole('link', { name: 'Wróć do ról' }).click();
+    await page
+      .getByRole('dialog', { name: 'Wyjść bez zapisywania?' })
+      .getByRole('button', { name: 'Wyjdź' })
+      .click();
+    await expect(page).toHaveURL(/\/manage\/roles$/);
+
+    // Entered from the list, so Back stays in the document. It is held, and „Zostań” keeps the
+    // draft; „Wyjdź” then goes where Back was going.
+    await openPermissionEditor(page, ROLE_NAME);
+    await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
+    await page.evaluate(() => window.history.back());
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+
+    // A navigation made from code (here the „g h” shortcut) is held too.
+    await editor.getByRole('heading', { level: 1 }).click();
+    await page.keyboard.press('g');
+    await page.keyboard.press('h');
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(page).toHaveURL(new RegExp(`/manage/roles/${roleId}$`));
+
+    await page.evaluate(() => window.history.back());
+    await warning.getByRole('button', { name: 'Wyjdź' }).click();
+    await expect(page).toHaveURL(/\/manage\/roles$/);
 
     // An id that names no role shows the not-found card, not a broken editor.
     await page.goto('/manage/roles/00000000-0000-4000-8000-000000000000');
     await expect(page.getByRole('heading', { name: 'Nie znaleziono roli' })).toBeVisible();
+
+    // Logout is asked before the session ends, and „Wyjdź” brings no second browser prompt.
+    // The listener claims any browser prompt so Playwright cannot auto-handle it away: an
+    // unclaimed `beforeunload` still reaches `/login`, which is how a leak goes unseen.
+    const logoutDialogs: string[] = [];
+    page.on('dialog', (browserDialog) => {
+      logoutDialogs.push(browserDialog.type());
+      void browserDialog.accept();
+    });
+    await page.goto(`/manage/roles/${roleId}`);
+    await editor.locator('input[data-perm-toggle="true"]:not(:checked)').first().check();
+    const logOut = async () => {
+      await page.locator('[data-sidebar="footer"] button').click();
+      await page.getByRole('menuitem', { name: 'Wyloguj się', exact: true }).click();
+    };
+    await logOut();
+    await warning.getByRole('button', { name: 'Zostań' }).click();
+    await expect(editor.getByRole('button', { name: SAVE_LABEL })).toBeEnabled();
+    expect((await page.request.get('/api/v1/me/orgs')).status(), 'still signed in').toBe(200);
+    await logOut();
+    await warning.getByRole('button', { name: 'Wyjdź' }).click();
+    await expect(page).toHaveURL(/\/login(\?|$)/);
+    expect(logoutDialogs, 'dirty logout Leave fires no browser prompt').toEqual([]);
+
+    // A clean logout skips the app dialog and lands on `/login` with no browser prompt.
+    await signInAs(page, tenant, 'manager', /\/manage$/);
+    await page.goto(`/manage/roles/${roleId}`);
+    await expect(
+      editor.getByRole('heading', { level: 1, name: `Edytuj uprawnienia: ${ROLE_NAME}` }),
+    ).toBeVisible();
+    await logOut();
+    await expect(page).toHaveURL(/\/login(\?|$)/);
+    expect(logoutDialogs, 'clean logout fires no browser prompt').toEqual([]);
   });
 });
