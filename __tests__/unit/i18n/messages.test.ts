@@ -288,6 +288,13 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     }
   });
 
+  it('translates the groups list sort label', () => {
+    const copy = messages.ManageGroupsPage as Record<string, string>;
+
+    expect(copy.sort_label, 'ManageGroupsPage.sort_label').toBeTypeOf('string');
+    expect(copy.sort_label, 'ManageGroupsPage.sort_label').not.toHaveLength(0);
+  });
+
   it('translates every question-bank empty / no-results key', () => {
     const namespace = messages.QuestionBankManagement as Record<string, string>;
 
@@ -477,6 +484,18 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     for (const [key, message] of Object.entries(termsPage)) {
       expect(message, `TermsPage.${key}`).not.toMatch(/;\S/);
     }
+  });
+});
+
+describe('groups list sort label', () => {
+  it('uses the requested copy in each locale', () => {
+    expect(en.ManageGroupsPage.sort_label).toBe('Sort');
+    expect(pl.ManageGroupsPage.sort_label).toBe('Sortowanie');
+  });
+
+  it('has no total group count message in either locale', () => {
+    expect(en.ManageGroupsPage).not.toHaveProperty('count');
+    expect(pl.ManageGroupsPage).not.toHaveProperty('count');
   });
 });
 

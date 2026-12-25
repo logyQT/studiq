@@ -29,7 +29,7 @@ const reviewInput = (
 
 describe('FlashcardSpacedRepetitionService', () => {
   describe('calculateNextReview - review state (SM-2)', () => {
-    it('rating 4 (Easy) on a first review: base 1 day, EF increases', () => {
+    it('rating 4 (Easy) on a first review: fixed 1-day step, EF increases', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           rating: 4,
@@ -41,11 +41,11 @@ describe('FlashcardSpacedRepetitionService', () => {
 
       expect(result.learningState).toBe('review');
       expect(result.newRepetitions).toBe(1);
-      expect(result.newInterval).toBe(4);
+      expect(result.newInterval).toBe(1);
       expect(result.newEasinessFactor).toBe(2.6);
     });
 
-    it('rating 4 (Easy) on a second review from a 1-day base: ordering guard', () => {
+    it('rating 4 (Easy) on a second review: fixed 6-day step', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           rating: 4,
@@ -56,10 +56,10 @@ describe('FlashcardSpacedRepetitionService', () => {
       );
 
       expect(result.newRepetitions).toBe(2);
-      expect(result.newInterval).toBe(4);
+      expect(result.newInterval).toBe(6);
     });
 
-    it('rating 4 (Easy) on a 6-day review: base × EF × 1.3', () => {
+    it('rating 4 (Easy) on a third review: base × EF', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           rating: 4,
@@ -70,10 +70,10 @@ describe('FlashcardSpacedRepetitionService', () => {
       );
 
       expect(result.newRepetitions).toBe(3);
-      expect(result.newInterval).toBe(20);
+      expect(result.newInterval).toBe(15);
     });
 
-    it('Hard, Good and Easy schedule distinct intervals on the same review card', () => {
+    it('Hard, Good and Easy share the canonical interval and update EF differently', () => {
       const card = { easinessFactor: 2.28, interval: 13, repetitions: 4 };
       const hard = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({ ...card, rating: 2 }),
@@ -85,15 +85,15 @@ describe('FlashcardSpacedRepetitionService', () => {
         reviewInput({ ...card, rating: 4 }),
       );
 
-      expect(hard.newInterval).toBe(16);
+      expect(hard.newInterval).toBe(30);
       expect(good.newInterval).toBe(30);
-      expect(easy.newInterval).toBe(39);
+      expect(easy.newInterval).toBe(30);
       expect(hard.newEasinessFactor).toBe(1.96);
       expect(good.newEasinessFactor).toBe(2.14);
       expect(easy.newEasinessFactor).toBe(2.38);
     });
 
-    it('Hard, Good and Easy schedule distinct intervals at a 1-day base and EF 1.3', () => {
+    it('uses the fixed 1-day step for every passing rating at a 1-day base', () => {
       const card = { easinessFactor: 1.3, interval: 1, repetitions: 0 };
       const intervals = ([2, 3, 4] as const).map(
         (rating) =>
@@ -101,7 +101,7 @@ describe('FlashcardSpacedRepetitionService', () => {
             .newInterval,
       );
 
-      expect(intervals).toEqual([2, 3, 4]);
+      expect(intervals).toEqual([1, 1, 1]);
     });
 
     it('uses the pre-update EF for the interval, then updates EF', () => {
@@ -115,12 +115,12 @@ describe('FlashcardSpacedRepetitionService', () => {
 
       expect(good.newInterval).toBe(20);
       expect(good.newEasinessFactor).toBe(1.86);
-      expect(easy.newInterval).toBe(26);
+      expect(easy.newInterval).toBe(20);
       expect(easy.newEasinessFactor).toBe(2.1);
     });
 
-    it('caps the interval at 365 days after the ordering guards', () => {
-      const card = { easinessFactor: 2.5, interval: 300, repetitions: 0 };
+    it('caps the interval at 365 days', () => {
+      const card = { easinessFactor: 2.5, interval: 300, repetitions: 3 };
       const hard = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({ ...card, rating: 2 }),
       );
@@ -131,7 +131,7 @@ describe('FlashcardSpacedRepetitionService', () => {
         reviewInput({ ...card, rating: 4 }),
       );
 
-      expect(hard.newInterval).toBe(360);
+      expect(hard.newInterval).toBe(365);
       expect(good.newInterval).toBe(365);
       expect(easy.newInterval).toBe(365);
     });
@@ -228,7 +228,7 @@ describe('FlashcardSpacedRepetitionService', () => {
       expect(result.newEasinessFactor).toBe(2.36);
     });
 
-    it('Easy on new card: graduates to review in 4 days and raises EF', () => {
+    it('Easy on new card: graduates to review in 1 day and raises EF', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           learningState: 'new',
@@ -237,7 +237,7 @@ describe('FlashcardSpacedRepetitionService', () => {
       );
 
       expect(result.learningState).toBe('review');
-      expect(result.newInterval).toBe(4);
+      expect(result.newInterval).toBe(1);
       expect(result.intervalUnit).toBe('days');
       expect(result.newRepetitions).toBe(1);
       expect(result.newEasinessFactor).toBe(2.6);
@@ -323,9 +323,14 @@ describe('FlashcardSpacedRepetitionService', () => {
       expect(result.newRepetitions).toBe(1);
       expect(result.intervalUnit).toBe('days');
       expect(result.newEasinessFactor).toBe(2.36);
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(0, 0, 0, 0);
+      expect(result.nextReviewAt.getTime()).toBe(tomorrow.getTime());
     });
 
-    it('Easy on a learning card graduates to review in 4 days from any step', () => {
+    it('Easy on a learning card graduates to review in 1 day from any step', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           learningState: 'learning',
@@ -336,7 +341,7 @@ describe('FlashcardSpacedRepetitionService', () => {
 
       expect(result.learningState).toBe('review');
       expect(result.learningStep).toBe(0);
-      expect(result.newInterval).toBe(4);
+      expect(result.newInterval).toBe(1);
       expect(result.newRepetitions).toBe(1);
       expect(result.intervalUnit).toBe('days');
       expect(result.newEasinessFactor).toBe(2.6);
@@ -361,7 +366,7 @@ describe('FlashcardSpacedRepetitionService', () => {
       expect(result.newEasinessFactor).toBe(2.36);
     });
 
-    it('Easy on a relearning card graduates to review in 4 days', () => {
+    it('Easy on a relearning card graduates to review in 1 day', () => {
       const result = flashcardSpacedRepetitionService.calculateNextReview(
         reviewInput({
           learningState: 'relearning',
@@ -371,7 +376,7 @@ describe('FlashcardSpacedRepetitionService', () => {
       );
 
       expect(result.learningState).toBe('review');
-      expect(result.newInterval).toBe(4);
+      expect(result.newInterval).toBe(1);
       expect(result.newRepetitions).toBe(1);
       expect(result.intervalUnit).toBe('days');
       expect(result.newEasinessFactor).toBe(2.6);

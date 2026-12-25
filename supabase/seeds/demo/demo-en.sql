@@ -8,7 +8,7 @@
 -- What it creates: one self-contained demo tenant that looks like a real
 -- university using StudiQ — 11 accounts (1 manager, 2 educators, 8 students),
 -- 2 groups, 3 topics, 5 decks (200 cards), 3 question banks (132 questions),
--- 4 quizzes, 3 published assignments, seat pools, and eight weeks of study
+-- 4 quizzes, 5 assignments (3 published, 1 scheduled, 1 draft), seat pools, and eight weeks of study
 -- history (reviews, sessions, quiz attempts) for the student the marketing
 -- screenshots log in as.
 --
@@ -641,7 +641,19 @@ VALUES
    'Renal & Acid-Base Quiz',
    'Closed book quiz on renal transport and blood-gas interpretation.',
    'published', now() - interval '2 days', now() - interval '9 days', 20, true, true,
-   true, 1, 50, 8, 8, now() - interval '9 days', now() - interval '9 days');
+   true, 1, 50, 8, 8, now() - interval '9 days', now() - interval '9 days'),
+  ('d0000000-0000-4000-8008-000000000004', 'd0000000-0000-4000-8000-000000000001',
+   'd0000000-0000-4000-8001-000000000003', 'd0000000-0000-4000-8007-000000000004',
+   'Integrated Physiology Final',
+   'Scheduled for next week. Covers integrated physiology and clinical reasoning.',
+   'published', now() + interval '14 days', now() + interval '7 days', 45, true, true,
+   true, 1, 50, 10, 10, now() - interval '4 days', now() - interval '1 day'),
+  ('d0000000-0000-4000-8008-000000000005', 'd0000000-0000-4000-8000-000000000001',
+   'd0000000-0000-4000-8001-000000000002', 'd0000000-0000-4000-8007-000000000001',
+   'Pharmacology Midterm — Retake Draft',
+   'Draft retake of the pharmacology midterm; not published yet.',
+   'draft', now() + interval '21 days', NULL, 30, true, true,
+   false, 1, 60, 10, 10, now() - interval '1 day', now() - interval '1 day');
 
 INSERT INTO public.assignment_questions (id, assignment_id, question_id, order_index, points)
 SELECT
@@ -655,6 +667,19 @@ JOIN (VALUES
   ('d0000000-0000-4000-8008-000000000001'::uuid, 'd0000000-0000-4000-8007-000000000001'::uuid),
   ('d0000000-0000-4000-8008-000000000002'::uuid, 'd0000000-0000-4000-8007-000000000002'::uuid),
   ('d0000000-0000-4000-8008-000000000003'::uuid, 'd0000000-0000-4000-8007-000000000003'::uuid)
+) AS a(assignment_id, quiz_id) ON a.quiz_id = qq.quiz_id;
+
+INSERT INTO public.assignment_questions (id, assignment_id, question_id, order_index, points)
+SELECT
+  pg_temp.demo_uuid('demo:aq:' || a.assignment_id::text || ':' || qq.question_id::text),
+  a.assignment_id,
+  qq.question_id,
+  qq.order_index,
+  1
+FROM public.quiz_questions qq
+JOIN (VALUES
+  ('d0000000-0000-4000-8008-000000000004'::uuid, 'd0000000-0000-4000-8007-000000000004'::uuid),
+  ('d0000000-0000-4000-8008-000000000005'::uuid, 'd0000000-0000-4000-8007-000000000001'::uuid)
 ) AS a(assignment_id, quiz_id) ON a.quiz_id = qq.quiz_id;
 
 -- ----------------------------------------------------------
@@ -703,14 +728,18 @@ WHERE q.id = aq.question_id
   AND aq.assignment_id IN (
     'd0000000-0000-4000-8008-000000000001',
     'd0000000-0000-4000-8008-000000000002',
-    'd0000000-0000-4000-8008-000000000003'
+    'd0000000-0000-4000-8008-000000000003',
+    'd0000000-0000-4000-8008-000000000004',
+    'd0000000-0000-4000-8008-000000000005'
   );
 
 INSERT INTO public.assignment_targets (id, assignment_id, group_id, assigned_at)
 VALUES
   (pg_temp.demo_uuid('demo:target:1'), 'd0000000-0000-4000-8008-000000000001', 'd0000000-0000-4000-8003-000000000001', now() - interval '12 days'),
   (pg_temp.demo_uuid('demo:target:2'), 'd0000000-0000-4000-8008-000000000002', 'd0000000-0000-4000-8003-000000000001', now() - interval '11 days'),
-  (pg_temp.demo_uuid('demo:target:3'), 'd0000000-0000-4000-8008-000000000003', 'd0000000-0000-4000-8003-000000000002', now() - interval '9 days');
+  (pg_temp.demo_uuid('demo:target:3'), 'd0000000-0000-4000-8008-000000000003', 'd0000000-0000-4000-8003-000000000002', now() - interval '9 days'),
+  (pg_temp.demo_uuid('demo:target:4'), 'd0000000-0000-4000-8008-000000000004', 'd0000000-0000-4000-8003-000000000002', now() - interval '4 days'),
+  (pg_temp.demo_uuid('demo:target:5'), 'd0000000-0000-4000-8008-000000000005', 'd0000000-0000-4000-8003-000000000001', now() - interval '1 day');
 
 -- ----------------------------------------------------------
 -- 6. Seats — 11 of 24 seats in use across three pools.

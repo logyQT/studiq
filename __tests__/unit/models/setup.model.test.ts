@@ -1,4 +1,4 @@
-import { FinalizeSetupSchema } from '@studiq/server/models/setup.model';
+import { FinalizeSetupSchema, SetupEventSchema } from '@studiq/server/models/setup.model';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -62,5 +62,28 @@ describe('FinalizeSetupSchema — the persona is required except on an untyped j
     expect(FinalizeSetupSchema.safeParse({ ...joinWithoutType, accountType: 'typo' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('SetupEventSchema — bounded failure reasons', () => {
+  it('accepts the class-invite failure reason', () => {
+    expect(
+      SetupEventSchema.safeParse({ event: 'setup.join_failed', reason: 'class-invite' }).success,
+    ).toBe(true);
+  });
+
+  it('accepts each documented failure reason for both failure events', () => {
+    for (const reason of [
+      'invalid-code',
+      'expired-code',
+      'class-invite',
+      'org-full',
+      'server',
+      'network',
+    ]) {
+      for (const event of ['setup.join_failed', 'setup.create_failed']) {
+        expect(SetupEventSchema.safeParse({ event, reason }).success).toBe(true);
+      }
+    }
   });
 });

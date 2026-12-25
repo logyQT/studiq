@@ -30,6 +30,7 @@ const HINT_SCREENS: Array<[string, string]> = [
   ['app/(frontend)/edu/quizzes/quizzes-client.tsx', 'quizzes'],
   ['app/(frontend)/edu/assignments/assignments-client.tsx', 'edu_assignments'],
   ['app/(frontend)/app/assignments/page.tsx', 'app_assignments'],
+  ['app/(frontend)/edu/reports/reports-client.tsx', 'edu_reports'],
 ];
 
 describe('lists use the shared EmptyState', () => {
@@ -73,6 +74,30 @@ describe('first-visit tips', () => {
     for (const id of FIRST_VISIT_HINTS) {
       expect(states[`hint_${id}`], `${locale}: EmptyStates.hint_${id}`).toBeTruthy();
     }
+  });
+
+  it('keeps the teacher reports hint copy in both locales and removes the description key', () => {
+    const expected = {
+      en: 'Issue reports from students about your questions.',
+      pl: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
+    };
+    for (const locale of ['en', 'pl'] as const) {
+      const messages = asJson<{
+        EmptyStates: Record<string, string>;
+        QuestionReports: Record<string, string>;
+      }>(JSON.parse(src(`i18n/messages/${locale}.json`)));
+      expect(messages.EmptyStates.hint_edu_reports).toBe(expected[locale]);
+      expect(messages.QuestionReports).not.toHaveProperty('page_description_teacher');
+    }
+  });
+
+  it('renders the teacher reports header through CollectionPageHeader with the hint', () => {
+    const code = src('app/(frontend)/edu/reports/reports-client.tsx');
+    expect(code).toContain("<CollectionPageHeader title={t('page_title')} />");
+    expect(code).toContain('<FirstVisitHint id="edu_reports" />');
+    expect(code).toContain('className="space-y-6"');
+    expect(code).not.toContain('page_description_teacher');
+    expect(code).not.toContain('text-xl font-semibold');
   });
 });
 

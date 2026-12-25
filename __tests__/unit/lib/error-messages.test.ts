@@ -60,6 +60,12 @@ describe('failureWithReason', () => {
     );
   });
 
+  it('reads a 401 as an ended session, not as a wrong password', () => {
+    expect(failureWithReason(new ApiError('UNAUTHORIZED', 401), failed, tErr)).toBe(
+      'Failed to move Errors.ERROR_SESSION_EXPIRED',
+    );
+  });
+
   it('keeps the failure line alone without a code', () => {
     expect(failureWithReason(new Error('boom'), failed, tErr)).toBe(failed);
     expect(failureWithReason(new ApiError('', 500), failed, tErr)).toBe(failed);

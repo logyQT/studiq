@@ -62,7 +62,7 @@ bun scripts/qa-tenant.ts EDU-GRP-04 --fresh
   wejście deep-linkiem tuż po logowaniu przez API czeka na aktywną organizację, więc lista
   grup wczytuje się od razu, zamiast odpowiedzieć `403` i pokazać pusty stan. Spec nadal
   wchodzi przez `/edu` i klika „Grupy”, czyli ścieżką użytkownika opisaną w przypadku.
-- Strona pokazuje nagłówek/kartę „Grupy”, przycisk „Nowa grupa” i tabelę z kolumnami
+- Strona pokazuje nagłówek „Grupy”, przycisk „Nowa grupa” i tabelę z kolumnami
   **Nazwa / Członkowie / Nauczyciele / Akcje**. Seedowana `G1` renderuje 4 / 1; grupy
   utworzone przez nauczyciela renderują 1 / 1 — twórca jest od razu zapisany do składu jako
   `teacher` (`POST /organization/groups` zapisuje go przez service role), a `memberCount`

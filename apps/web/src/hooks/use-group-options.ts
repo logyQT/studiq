@@ -74,5 +74,17 @@ export function useGroupOptions(enabled = true) {
     (myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched));
   const isError = myGroupsQuery.isError;
 
-  return { groupsData, options, shareableOptions, myGroupIds, groupNameMap, ready, isError };
+  /** The list of `groupsData` could not be read, so a share picker built on it is empty. */
+  const listError = groupsQuery.isError;
+
+  return {
+    groupsData,
+    options,
+    shareableOptions,
+    myGroupIds,
+    groupNameMap,
+    ready,
+    isError,
+    listError,
+  };
 }

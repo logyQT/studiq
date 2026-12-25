@@ -32,8 +32,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * summary „Sesja zakończona!” with
  * „1 z 2 poprawnych”. `/app/stats/content` then lists, newest first,
  * „W nauce | karta B | 1 | 0% | 1.70 | 1 min” and „Powtórka | karta A | 1 | 100%
- * | 2.60 | 4 dni”; expanding a row shows „POMYŁKI” (1 for B, 0 for A) and
- * „Następna powtórka: <date> · 1 min” (B) resp. „· 4 dni” (A).
+ * | 2.60 | 1 dzień”; expanding a row shows „POMYŁKI” (1 for B, 0 for A) and
+ * „Następna powtórka: <date> · 1 min” (B) resp. „· 1 dzień” (A).
  *
  * The case's „Pomyłki”/lapse distinction is what #809 fixed: the column must be
  * the practice log's wrong answers, not `flashcard_review_state.sm2_lapse_count`
@@ -303,7 +303,7 @@ test.describe('@case:STU-07 @area:STU @prio:P1 review schedule follows the ratin
     await expect(rowA.getByRole('cell').nth(2), 'A: Próby').toHaveText('1');
     await expect(rowA.getByRole('cell').nth(3), 'A: Poprawność').toHaveText('100%');
     await expect(rowA.getByRole('cell').nth(4), 'A: EF').toHaveText('2.60');
-    await expect(rowA.getByRole('cell').nth(5), 'A: Interwał').toHaveText('4 dni');
+    await expect(rowA.getByRole('cell').nth(5), 'A: Interwał').toHaveText('1 dzień');
 
     await expect(rowB.getByRole('cell').nth(0), 'B: Stan').toHaveText('W nauce');
     await expect(rowB.getByRole('cell').nth(2), 'B: Próby').toHaveText('1');
@@ -319,8 +319,8 @@ test.describe('@case:STU-07 @area:STU @prio:P1 review schedule follows the ratin
     await expect(detailValue(detailA, COPY.mistakes), 'A: Pomyłki').toHaveText('0');
     await expect(
       detailA.getByText(COPY.nextReview),
-      'A: the „Łatwe” rating graduates the card to a four-day review',
-    ).toContainText('· 4 dni');
+      'A: the „Łatwe” rating graduates the card to a one-day review',
+    ).toContainText('· 1 dzień');
 
     await rowB.click();
     const detailB = cardDetail(rowB);

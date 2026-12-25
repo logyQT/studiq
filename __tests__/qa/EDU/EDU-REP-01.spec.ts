@@ -37,8 +37,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    „Zgłoś nieprawidłowość” dialog calls, whose toast was confirmed in the walk.
  *
  * Acceptance points (walked on the shared app, worker qa-env-4, before writing):
- * 1. `/edu/reports` renders the heading „Zgłoszenia” and the description
- *    „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.”
+ * 1. `/edu/reports` renders the heading „Zgłoszenia” and, on first visit, the
+ *    hint „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.”
  * 2. The list holds one row with the reported question's content, the student as
  *    author and the date of the last activity, plus the status badge „Otwarte” and
  *    the unread marker „Nieprzeczytane”.
@@ -80,10 +80,10 @@ const BANK_NAME = 'EDU-REP-01 bank';
 const QUESTION_CONTENT = 'EDU-REP-01: Ile wynosi 2+2?';
 const REPORT_MESSAGE = 'Odpowiedź jest błędna';
 
-/** Polish copy from `EduReportsPage` / `ReportsListScreen` (pl.json `QuestionReports`). */
+/** Polish copy from `QuestionReports` and `EmptyStates` (pl.json). */
 const COPY = {
   title: 'Zgłoszenia',
-  description: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
+  hint: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
   statusOpen: 'Otwarte',
   unread: 'Nieprzeczytane',
   openReportedObject: 'Przejdź do zgłoszonego obiektu',
@@ -355,7 +355,10 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
       page.locator('[data-slot="breadcrumb"]').getByText(COPY.title, { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
-    await expect(page.getByText(COPY.description, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('note').getByText(COPY.hint, { exact: true }),
+      'the teacher hint explains the list on first visit',
+    ).toBeVisible();
 
     // The single row carries the reported question, its author, the date and the
     // status, and is marked unread (the case's "status przeczytania").

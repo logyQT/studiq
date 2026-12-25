@@ -1,29 +1,19 @@
 'use client';
 
-import type { Deck } from '@studiq/server/models/flashcard-deck.model';
 import { Card, Empty, EmptyHeader, EmptyMedia, EmptyTitle, Skeleton } from '@studiq/ui';
 import { FolderOpen } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { CramDeckCard } from '@/components/flashcards/cards/cram-deck-card';
-import { useApiQuery } from '@/hooks/use-api';
+import { useDeckOptions } from '@/hooks/use-deck-options';
 import { useOrgs } from '@/hooks/use-orgs';
-import { flashcardKeys } from '@/lib/query-keys';
 
 export function CramContent() {
   const t = useTranslations('AppFlashcardStudyPage');
   const router = useRouter();
-  const { activeOrg, isPending: orgsPending } = useOrgs();
+  const { isPending: orgsPending } = useOrgs();
 
-  const { data: decksData, isLoading } = useApiQuery<{
-    items: Deck[];
-    nextCursor: string | null;
-    hasMore: boolean;
-  }>({
-    queryKey: flashcardKeys.decks.options(activeOrg?.id),
-    url: '/api/v1/flashcards/decks?limit=200',
-    enabled: !orgsPending,
-  });
+  const { data: decksData, isLoading } = useDeckOptions();
   const decks = decksData?.items;
 
   function startCram(deckId: string) {

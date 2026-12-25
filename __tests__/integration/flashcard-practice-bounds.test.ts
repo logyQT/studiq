@@ -1522,7 +1522,7 @@ describe('Flashcard practice batch bounds (#1865 slice 3)', () => {
         ...pairIds.map((flashcardId) =>
           stateRow(user.id, flashcardId, {
             interval_days: 40,
-            repetitions: 1,
+            repetitions: 2,
             easiness_factor: 2.5,
             next_review_at: '2099-01-01T00:00:00.000Z',
           }),
