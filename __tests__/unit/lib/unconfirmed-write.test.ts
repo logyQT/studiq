@@ -62,9 +62,12 @@ describe('findCreatedDeck', () => {
     expect(findCreatedDeck([deck({ created_at })], attempt, 'me')?.id).toBe(found);
   });
 
-  it('decides by the other fields without a creation time', () => {
-    expect(findCreatedDeck([deck({ created_at: undefined })], attempt, 'me')?.id).toBe('new');
-  });
+  it.each([undefined, null])(
+    'decides by the other fields without a creation time: %s',
+    (created_at) => {
+      expect(findCreatedDeck([deck({ created_at })], attempt, 'me')?.id).toBe('new');
+    },
+  );
 
   it.each([
     ['was already there', { id: 'old' }],

@@ -62,8 +62,7 @@ export function findCreatedDeck<
       (deck.description ?? '').trim() === attempt.description.trim() &&
       (deck.visibility ?? attempt.visibility) === attempt.visibility &&
       // `created_at` is optional on the model. Without it the other fields decide.
-      (deck.created_at === undefined ||
-        Date.parse(deck.created_at) >= attempt.startedAt - CLOCK_SKEW_MS),
+      (deck.created_at == null || Date.parse(deck.created_at) >= attempt.startedAt - CLOCK_SKEW_MS),
   );
 }
 

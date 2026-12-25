@@ -170,11 +170,19 @@ test('says that the session ended, and reads the decks before the next create', 
   await expect(form.getByLabel(t('EduFlashcardDecksPage.name_label'))).toHaveValue(name);
   await page.unroute('**/api/v1/flashcards/decks');
 
-  const read = page.waitForRequest((request) => request.url().endsWith('/decks?limit=200'));
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    const url = request.url();
+    if (request.method() === 'POST' && url.endsWith('/api/v1/flashcards/decks'))
+      sent.push('create');
+    if (request.method() === 'GET' && url.endsWith('/api/v1/flashcards/decks?limit=200')) {
+      sent.push('read');
+    }
+  });
   await create.click();
-  await read;
   await expect(form).toBeHidden();
   await expect(picker.getByRole('button', { name })).toHaveCount(1);
+  expect(sent.slice(0, 2)).toEqual(['read', 'create']);
 });
 
 test('drops a target deck that is gone, then copies the selection to another', async ({ page }) => {
