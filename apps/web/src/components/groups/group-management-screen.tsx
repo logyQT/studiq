@@ -4,9 +4,6 @@ import {
   Badge,
   Button,
   Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
-import { Layers, Loader2, Plus, Users } from 'lucide-react';
+import { Loader2, Plus, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
@@ -44,11 +41,26 @@ import {
   type GroupSortOrder,
   sortGroups,
 } from '@/lib/group-list';
-import { resolveListEmptyView } from '@/lib/list-empty-view';
+import { type ListEmptyView, resolveListEmptyView } from '@/lib/list-empty-view';
 import { SrLabel } from '@/components/shared/sr-label';
+import { CollectionPageHeader } from '@/components/shared/collection-page-header';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
 import { PageToolbar } from '@/components/shared/page-toolbar';
 import { SortSelect } from '@/components/shared/sort-select';
+
+export type GroupListStatusKind = 'loading' | 'error' | 'no-results' | 'empty' | null;
+
+export function resolveGroupListStatus(input: {
+  loading: boolean;
+  loadError: boolean;
+  emptyView: ListEmptyView;
+}): GroupListStatusKind {
+  if (input.loading) return 'loading';
+  if (input.loadError) return 'error';
+  if (input.emptyView.kind === 'no-results') return 'no-results';
+  if (input.emptyView.kind === 'collection-empty') return 'empty';
+  return null;
+}
 
 interface GroupManagementScreenProps {
   area: GroupArea;
@@ -125,29 +137,17 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
     visibleCount: visible.length,
     query: search,
   });
+  const listStatus = resolveGroupListStatus({ loading, loadError, emptyView });
 
   function openGroup(group: GroupSummary) {
     router.push(groupDetailHref(area, group.id));
   }
 
-  if (loading) return <Spinner t={t} />;
-
   return (
     <div className="space-y-6">
-      <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
-
-      {/* The toolbar holds this page's only search and its only create action,
-          so it stays on small screens; the shared default hides both below `sm`. */}
-      <PageToolbar
-        alwaysVisible
-        search={{
-          value: search,
-          onChange: setSearch,
-          placeholder: t('search_placeholder'),
-          ariaLabel: t('search_placeholder'),
-          clearLabel: t('clear_search'),
-        }}
-        actions={
+      <CollectionPageHeader
+        title={t('title')}
+        trailing={
           canCreate ? (
             <Dialog open={creating} onOpenChange={setCreating}>
               <DialogTrigger asChild>
@@ -167,8 +167,22 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                 />
               </DialogContent>
             </Dialog>
-          ) : null
+          ) : undefined
         }
+      />
+
+      {/* The toolbar holds this page's only search and its only sort control,
+          so it stays on small screens; the shared default hides both below `sm`. */}
+      <PageToolbar
+        alwaysVisible
+        growSearch
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: t('search_placeholder'),
+          ariaLabel: t('search_placeholder'),
+          clearLabel: t('clear_search'),
+        }}
       >
         <SortSelect
           sortBy={sortBy}
@@ -180,6 +194,8 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
             setSortBy(nextSortBy);
             setSortOrder(nextSortOrder === 'asc' ? 'asc' : 'desc');
           }}
+          triggerClassName="w-48 truncate"
+          ariaLabel={t('sort_label')}
           options={[
             { value: 'name:asc', label: t('sort_name_asc') },
             { value: 'name:desc', label: t('sort_name_desc') },
@@ -191,98 +207,90 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
         />
       </PageToolbar>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2">
-            <Layers className="w-5 h-5" />
-            {t('title')}
-          </CardTitle>
-          {!loadError && (
-            <span className="text-sm text-muted-foreground" aria-live="polite">
-              {t('count', { count: visible.length })}
-            </span>
-          )}
-        </CardHeader>
-        <CardContent>
+      {listStatus !== null ? (
+        <GroupListStatus
+          status={listStatus}
+          query={emptyView.kind === 'no-results' ? emptyView.query : null}
+          canCreate={canCreate}
+          onRetry={load}
+          onClear={() => setSearch('')}
+          onCreate={() => setCreating(true)}
+          t={t}
+        />
+      ) : (
+        <>
           {/* Both surfaces render and CSS picks one, so a wide viewport never
               paints the stacked rows first (SSR has no `matchMedia`). */}
           <GroupMobileList
             groups={visible}
             area={area}
-            loadError={loadError}
-            emptyView={emptyView}
             onOpen={openGroup}
             onEdit={setEditing}
             onDelete={setDeleting}
             onReport={setReporting}
-            onRetry={load}
-            onClear={() => setSearch('')}
             t={t}
           />
-          <Table containerClassName="hidden lg:block" className="table-fixed min-w-[40rem]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('col_name')}</TableHead>
-                <TableHead className="w-24 text-center">{t('col_members')}</TableHead>
-                <TableHead className="w-24 text-center">{t('col_teachers')}</TableHead>
-                <TableHead className="w-48 text-right">{t('col_actions')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.map((group) => (
-                <TableRow key={group.id}>
-                  <TableCell className={GROUP_TEXT_CELL_CLASSES}>
-                    <div className="min-w-0">
-                      <Link
-                        href={groupDetailHref(area, group.id)}
-                        className={`font-medium hover:underline ${GROUP_TEXT_CLASSES}`}
-                        title={group.name}
-                      >
-                        {group.name}
-                      </Link>
-                      {group.description && (
-                        <p
-                          className={`text-xs text-muted-foreground ${GROUP_TEXT_CLASSES}`}
-                          title={group.description}
-                        >
-                          {group.description}
-                        </p>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <Badge variant="secondary">{group.memberCount}</Badge>
-                  </TableCell>
-                  <TableCell className="text-center">{group.teacherCount}</TableCell>
-                  <TableCell className="text-right">
-                    <GroupRowMenu
-                      group={group}
-                      t={t}
-                      onOpen={() => openGroup(group)}
-                      onEdit={() => setEditing(group)}
-                      onDelete={() => setDeleting(group)}
-                      onReport={() => setReporting(group)}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-              {visible.length === 0 && (
+          <Card className="p-0 gap-0 hidden lg:block">
+            <Table containerClassName="hidden lg:block" className="table-fixed min-w-[40rem]">
+              <TableHeader>
                 <TableRow>
-                  <TableCell colSpan={4} className="p-0">
-                    <GroupListStatus
-                      loadError={loadError}
-                      emptyView={emptyView}
-                      onRetry={load}
-                      onClear={() => setSearch('')}
-                      t={t}
-                    />
-                  </TableCell>
+                  <TableHead scope="col" className="pl-4">
+                    {t('col_name')}
+                  </TableHead>
+                  <TableHead scope="col" className="w-24 text-center">
+                    {t('col_members')}
+                  </TableHead>
+                  <TableHead scope="col" className="w-24 text-center">
+                    {t('col_teachers')}
+                  </TableHead>
+                  <TableHead scope="col" className="w-48 pr-4 text-right">
+                    {t('col_actions')}
+                  </TableHead>
                 </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHeader>
+              <TableBody>
+                {visible.map((group) => (
+                  <TableRow key={group.id}>
+                    <TableCell className={`pl-4 ${GROUP_TEXT_CELL_CLASSES}`}>
+                      <div className="min-w-0">
+                        <Link
+                          href={groupDetailHref(area, group.id)}
+                          className={`font-medium hover:underline ${GROUP_TEXT_CLASSES}`}
+                          title={group.name}
+                        >
+                          {group.name}
+                        </Link>
+                        {group.description && (
+                          <p
+                            className={`text-xs text-muted-foreground ${GROUP_TEXT_CLASSES}`}
+                            title={group.description}
+                          >
+                            {group.description}
+                          </p>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Badge variant="secondary">{group.memberCount}</Badge>
+                    </TableCell>
+                    <TableCell className="text-center">{group.teacherCount}</TableCell>
+                    <TableCell className="pr-4 text-right">
+                      <GroupRowMenu
+                        group={group}
+                        t={t}
+                        onOpen={() => openGroup(group)}
+                        onEdit={() => setEditing(group)}
+                        onDelete={() => setDeleting(group)}
+                        onReport={() => setReporting(group)}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        </>
+      )}
 
       {/* The row surfaces stay mounted together, and a dialog per row would mount
           twice: Radix `hideOthers` would then hide each copy from the other. So
@@ -335,15 +343,6 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
   );
 }
 
-function Spinner({ t }: { t: (key: string) => string }) {
-  return (
-    <div className="flex items-center justify-center h-64 text-muted-foreground">
-      <Loader2 className="size-5 animate-spin mr-2" />
-      {t('common_loading')}
-    </div>
-  );
-}
-
 type Translator = ReturnType<typeof useTranslations>;
 
 /** What a row asks the screen for: every dialog opens from screen state. */
@@ -354,10 +353,7 @@ interface GroupRowHandlers {
   onReport: (group: GroupSummary) => void;
 }
 
-interface GroupMobileListProps
-  extends
-    GroupRowHandlers,
-    Pick<GroupListStatusProps, 'loadError' | 'emptyView' | 'onRetry' | 'onClear'> {
+interface GroupMobileListProps extends GroupRowHandlers {
   groups: GroupSummary[];
   area: GroupArea;
   t: Translator;
@@ -366,99 +362,109 @@ interface GroupMobileListProps
 function GroupMobileList({
   groups,
   area,
-  loadError,
-  emptyView,
   onOpen,
   onEdit,
   onDelete,
   onReport,
-  onRetry,
-  onClear,
   t,
 }: GroupMobileListProps) {
   return (
     <div className="lg:hidden">
-      {groups.length === 0 ? (
-        <GroupListStatus
-          loadError={loadError}
-          emptyView={emptyView}
-          onRetry={onRetry}
-          onClear={onClear}
-          t={t}
-        />
-      ) : (
-        <ul className="space-y-2" data-testid="group-mobile-list">
-          {groups.map((group) => (
-            <li
-              key={group.id}
-              className="relative flex min-w-0 flex-col gap-3 rounded-md border p-3"
+      <ul className="space-y-2" data-testid="group-mobile-list">
+        {groups.map((group) => (
+          <li key={group.id} className="relative flex min-w-0 flex-col gap-3 rounded-md border p-3">
+            <Link
+              href={groupDetailHref(area, group.id)}
+              className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              title={group.name}
             >
-              <Link
-                href={groupDetailHref(area, group.id)}
-                className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                title={group.name}
-              >
-                <SrLabel k="open_group" values={{ name: group.name }} />
-              </Link>
-              {/* The text is inert so a tap anywhere on it reaches the overlay
-                  link; only the trigger sits above that link. The trigger holds
-                  the card's top-right corner, level with the title line, the same
-                  place the deck, topic and bank rows put it. */}
-              <div className="flex min-w-0 items-start justify-between gap-2">
-                <div className="pointer-events-none min-w-0 space-y-1">
-                  <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
-                  {group.description && (
-                    <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
-                      {group.description}
-                    </p>
-                  )}
-                </div>
-                <div className="relative z-10 -mt-2 -mr-2 shrink-0">
-                  <GroupRowMenu
-                    group={group}
-                    t={t}
-                    touch
-                    onOpen={() => onOpen(group)}
-                    onEdit={() => onEdit(group)}
-                    onDelete={() => onDelete(group)}
-                    onReport={() => onReport(group)}
-                  />
-                </div>
+              <SrLabel k="open_group" values={{ name: group.name }} />
+            </Link>
+            {/* The text is inert so a tap anywhere on it reaches the overlay
+                link; only the trigger sits above that link. The trigger holds
+                the card's top-right corner, level with the title line, the same
+                place the deck, topic and bank rows put it. */}
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <div className="pointer-events-none min-w-0 space-y-1">
+                <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
+                {group.description && (
+                  <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
+                    {group.description}
+                  </p>
+                )}
               </div>
-              <p className="pointer-events-none text-xs text-muted-foreground">
-                {t('member_count', { count: group.memberCount })}
-                <span aria-hidden="true"> · </span>
-                {t('teacher_count', { count: group.teacherCount })}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
+              <div className="relative z-10 -mt-2 -mr-2 shrink-0">
+                <GroupRowMenu
+                  group={group}
+                  t={t}
+                  touch
+                  onOpen={() => onOpen(group)}
+                  onEdit={() => onEdit(group)}
+                  onDelete={() => onDelete(group)}
+                  onReport={() => onReport(group)}
+                />
+              </div>
+            </div>
+            <p className="pointer-events-none text-xs text-muted-foreground">
+              {t('member_count', { count: group.memberCount })}
+              <span aria-hidden="true"> · </span>
+              {t('teacher_count', { count: group.teacherCount })}
+            </p>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
 
 interface GroupListStatusProps {
-  loadError: boolean;
-  emptyView: ReturnType<typeof resolveListEmptyView>;
+  status: NonNullable<GroupListStatusKind>;
+  query: string | null;
+  canCreate: boolean;
   onRetry: () => void;
   onClear: () => void;
+  onCreate: () => void;
   t: Translator;
 }
 
-function GroupListStatus({ loadError, emptyView, onRetry, onClear, t }: GroupListStatusProps) {
-  if (loadError) return <ErrorState compact onRetry={onRetry} />;
-  if (emptyView.kind === 'no-results') {
+function GroupListStatus({
+  status,
+  query,
+  canCreate,
+  onRetry,
+  onClear,
+  onCreate,
+  t,
+}: GroupListStatusProps) {
+  if (status === 'loading') {
     return (
-      <NoResultsState
-        compact
-        query={emptyView.query}
-        subject={t('no_results_subject')}
-        onClear={onClear}
-      />
+      <output className="flex items-center justify-center h-64 text-muted-foreground">
+        <Loader2 className="size-5 animate-spin mr-2" aria-hidden="true" />
+        {t('common_loading')}
+      </output>
     );
   }
-  return <EmptyState compact icon={Users} title={t('no_groups')} />;
+  if (status === 'error') return <ErrorState compact onRetry={onRetry} />;
+  if (status === 'no-results') {
+    return (
+      <NoResultsState compact query={query} subject={t('no_results_subject')} onClear={onClear} />
+    );
+  }
+  return (
+    <EmptyState
+      compact
+      icon={Users}
+      title={t('no_groups')}
+      action={
+        canCreate ? (
+          <Button onClick={onCreate}>
+            <Plus className="w-4 h-4 mr-2" />
+            {t('new_group')}
+          </Button>
+        ) : undefined
+      }
+    />
+  );
 }
 
 function GroupForm({
