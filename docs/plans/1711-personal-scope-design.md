@@ -614,8 +614,9 @@ rows. No org card is counted, served or written. The migration
   rows. Per-card `log` and `getStatsForFlashcard` refuse a card the caller cannot
   read, and `batch` drops it, through one predicate
   (`flashcardService.loadVisible`). The student overview answers a personal
-  resume deck or none. The org scope keeps its answer. Still tracked elsewhere:
-  `stats/weak-points` (#1777). Personal `dueToday` is closed: the dashboard
+  resume deck or none. The org scope keeps its answer. `stats/weak-points` names
+  only the decks and topics of the active scope; the link rules stay in #1777.
+  Personal `dueToday` is closed: the dashboard
   count delegates to the practice rule, so `suspended_cards`, `suspended_decks`
   and leech rest apply (#1815).
 

@@ -482,11 +482,23 @@ export class StatsService {
 
     if (practiceError) return toDbFailure(practiceError);
 
+    // The answer names decks and topics, and RLS admits every membership plus the
+    // caller's own rows, so both reads are held to the active scope (#1777, #2084).
+    const orgId = ctx.activeOrgId;
+
     // Step 2: Build flashcard → deck lookup via direct deck_id
-    const { data: flashcardsWithDecks, error: daError } = await supabase
+    let cardsQuery = supabase
       .from('flashcards')
-      .select('id, deck_id, flashcard_decks(id, name)')
+      .select('id, deck_id, flashcard_decks!inner(id, name)')
       .not('deck_id', 'is', null);
+    cardsQuery =
+      orgId == null
+        ? cardsQuery
+            .eq('created_by', ctx.userId)
+            .is('organization_id', null)
+            .is('flashcard_decks.organization_id', null)
+        : cardsQuery.eq('organization_id', orgId).eq('flashcard_decks.organization_id', orgId);
+    const { data: flashcardsWithDecks, error: daError } = await cardsQuery;
 
     if (daError) return toDbFailure(daError);
 
@@ -526,13 +538,20 @@ export class StatsService {
       .slice(0, 5);
 
     // Step 3: Build flashcard → topic lookup
-    const { data: topicAssignments, error: taError } = await supabase.from(
-      'flashcard_topic_assignments',
-    ).select(`
+    let topicsQuery = supabase.from('flashcard_topic_assignments').select(`
         flashcard_id,
         topic_id,
-        topics(name)
+        topics!inner(name),
+        flashcards!inner(organization_id)
       `);
+    topicsQuery =
+      orgId == null
+        ? topicsQuery
+            .eq('flashcards.created_by', ctx.userId)
+            .is('topics.organization_id', null)
+            .is('flashcards.organization_id', null)
+        : topicsQuery.eq('topics.organization_id', orgId).eq('flashcards.organization_id', orgId);
+    const { data: topicAssignments, error: taError } = await topicsQuery;
 
     if (taError) return toDbFailure(taError);
 
@@ -540,8 +559,8 @@ export class StatsService {
     for (const a of dbRows(topicAssignments)) {
       const topics = cardToTopics.get(a.flashcard_id) ?? [];
       const topic = toOne(a.topics);
-      const topicName = typeof topic?.name === 'string' ? topic.name : 'Unknown';
-      topics.push({ topicId: a.topic_id, name: topicName });
+      if (typeof topic?.name !== 'string') continue;
+      topics.push({ topicId: a.topic_id, name: topic.name });
       cardToTopics.set(a.flashcard_id, topics);
     }
 

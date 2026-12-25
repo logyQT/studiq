@@ -75,6 +75,22 @@ function dueBreakdown(total: number) {
   return { data: { total, nextReviewAt: null, byTopic: [], byDeck: [] }, error: null };
 }
 
+/** The scope filters `getWeakPoints` puts on its card and topic reads. */
+async function weakPointFilters(mock: ReturnType<typeof mockSupabaseClient>, ctx: RequestContext) {
+  const cards = qb<unknown[]>([]);
+  const topics = qb<unknown[]>([]);
+  mock.from
+    .mockReturnValueOnce(qb<unknown[]>([]))
+    .mockReturnValueOnce(cards)
+    .mockReturnValueOnce(topics);
+
+  expectSuccess(await new StatsService(() => Promise.resolve(mock)).getWeakPoints(ctx));
+  return {
+    cards: [...cards.eq.mock.calls, ...cards.is.mock.calls],
+    topics: [...topics.eq.mock.calls, ...topics.is.mock.calls],
+  };
+}
+
 describe('StatsService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const ctx: RequestContext = {
@@ -986,6 +1002,54 @@ describe('StatsService', () => {
 
       expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
       expect(mock.from).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getWeakPoints scope (#1777)', () => {
+    it('lists no topic for an assignment whose topic is not readable', async () => {
+      mock = mockSupabaseClient();
+      const attempts = Array.from({ length: 5 }, () => ({ flashcard_id: 'c1', was_correct: true }));
+      mock.from
+        .mockReturnValueOnce(qb<unknown[]>(attempts))
+        .mockReturnValueOnce(qb<unknown[]>([]))
+        .mockReturnValueOnce(qb<unknown[]>([{ flashcard_id: 'c1', topic_id: 't1', topics: null }]));
+
+      const result = await new StatsService(() => Promise.resolve(mock)).getWeakPoints(ctx);
+
+      expectSuccess(result);
+      expect(result.data).toEqual({ weakDecks: [], weakTopics: [] });
+    });
+
+    it('names only the personal rows of the caller while the scope is personal', async () => {
+      mock = mockSupabaseClient();
+
+      await expect(weakPointFilters(mock, ctx)).resolves.toEqual({
+        cards: [
+          ['created_by', ctx.userId],
+          ['organization_id', null],
+          ['flashcard_decks.organization_id', null],
+        ],
+        topics: [
+          ['flashcards.created_by', ctx.userId],
+          ['topics.organization_id', null],
+          ['flashcards.organization_id', null],
+        ],
+      });
+    });
+
+    it('names only the rows of the active organization under an organization', async () => {
+      mock = mockSupabaseClient();
+
+      await expect(weakPointFilters(mock, { ...ctx, activeOrgId: 'org-1' })).resolves.toEqual({
+        cards: [
+          ['organization_id', 'org-1'],
+          ['flashcard_decks.organization_id', 'org-1'],
+        ],
+        topics: [
+          ['topics.organization_id', 'org-1'],
+          ['flashcards.organization_id', 'org-1'],
+        ],
+      });
     });
   });
 });

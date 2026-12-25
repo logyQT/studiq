@@ -67,6 +67,7 @@ import { POST as logCardPractice } from '@/app/(backend)/api/v1/flashcards/[id]/
 import { POST as batchFlashcardAction } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { GET as getStudentStats } from '@/app/(backend)/api/v1/stats/student/route';
 import { GET as getTeacherStats } from '@/app/(backend)/api/v1/stats/teacher/route';
+import { GET as getWeakPoints } from '@/app/(backend)/api/v1/stats/weak-points/route';
 
 /**
  * #1711 — the personal-scope invariant, discovered surface by surface.
@@ -267,6 +268,7 @@ const INVENTORY_ROUTES = new Set([
   'stats/student',
   'stats/student/overview',
   'stats/teacher',
+  'stats/weak-points',
   'topics',
   'topics/[id]',
 ]);
@@ -396,20 +398,13 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'teacher-only org aggregate',
     issue: '#1711',
   },
-  'stats/weak-points': {
-    // The aggregates are the caller's own practice rows, but the answer names the
-    // decks and topics they belong to. Same-org RLS lets a personal-scope call
-    // name an org deck and an org topic: that is the #1777 cross-scope link.
-    reason: 'own practice aggregates that name same-org deck and topic names',
-    issue: '#1777',
-  },
   'topics/batch/[action]': {
     reason: 'batch write path; the single-row write cases cover the scope guard',
     issue: '#1711',
   },
 };
 
-const EXPECTED_EXEMPTIONS = 31;
+const EXPECTED_EXEMPTIONS = 30;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 
@@ -1000,6 +995,55 @@ describe('personal scope invariant (#1711)', () => {
     const observed = await call(getStudentOverview, `${BASE_URL}/api/v1/stats/student/overview`);
     expect(observed.status, 'student stats status').toBe(200);
     expectBothSides('student stats', observed.body, fixture.personal.deckId, fixture.org.deckId);
+  });
+
+  it('personal scope — weak points — exclude+include', async () => {
+    // The endpoint is the paid `stats.insights` surface.
+    const { error: planError } = await service
+      .from('profiles')
+      .update({ personal_plan_key: 'max' })
+      .eq('id', memberUser.id);
+    if (planError) throw new Error(`[setup] plan update failed: ${planError.message}`);
+    // A deck or topic is listed from five attempts up.
+    for (const content of [fixture.personal, fixture.org]) {
+      const { error } = await service
+        .from('flashcard_topic_assignments')
+        .insert({ flashcard_id: content.cardId, topic_id: content.topicId });
+      if (error) throw new Error(`[setup] topic assignment failed: ${error.message}`);
+      for (let attempt = 0; attempt < 5; attempt++) await insertPractice(content.cardId);
+    }
+
+    const observed = await call(getWeakPoints, `${BASE_URL}/api/v1/stats/weak-points`);
+
+    expect(observed.status, 'weak points status').toBe(200);
+    const { personal, org } = fixture;
+    expectBothSides('weak decks', observed.body, personal.deckId, org.deckId);
+    expectBothSides('weak topics', observed.body, personal.topicId, org.topicId);
+
+    const underOrg = await call(getWeakPoints, `${BASE_URL}/api/v1/stats/weak-points`, undefined, {
+      active_org_id: fixture.orgId,
+    });
+    expect(underOrg.status, 'weak points status under the org').toBe(200);
+    expectBothSides('org weak decks', underOrg.body, org.deckId, personal.deckId);
+    expectBothSides('org weak topics', underOrg.body, org.topicId, personal.topicId);
+
+    // A personal card can sit in an org deck: the update does not check the target (#2084).
+    const moveTo = async (deckId: string) => {
+      const { error } = await service
+        .from('flashcards')
+        .update({ deck_id: deckId })
+        .eq('id', personal.cardId);
+      if (error) throw new Error(`[setup] card move failed: ${error.message}`);
+    };
+    await moveTo(org.deckId);
+    try {
+      const linked = await call(getWeakPoints, `${BASE_URL}/api/v1/stats/weak-points`);
+      expect(linked.body.includes(org.deckId), 'org deck named through a personal card').toBe(
+        false,
+      );
+    } finally {
+      await moveTo(personal.deckId);
+    }
   });
 
   it('personal scope — teacher stats — exclude+include', async () => {
