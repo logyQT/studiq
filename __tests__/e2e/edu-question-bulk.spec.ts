@@ -168,7 +168,7 @@ test.describe('bulk actions on questions', () => {
     // not editable, so the row authoring actions are absent and a selection has nothing to act on.
     await page.goto(`/app/questions/${tenant.ids.bank}`);
     await expect(
-      page.getByRole('note').filter({ hasText: t('QuestionBankDetail.read_only_notice') }),
+      page.getByRole('button', { name: t('QuestionBankDetail.read_only_label') }),
     ).toBeVisible();
     await expect(page.locator('tbody tr')).toHaveCount(5);
     await expect(

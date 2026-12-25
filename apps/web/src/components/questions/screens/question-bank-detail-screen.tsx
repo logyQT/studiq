@@ -5,13 +5,14 @@ import type { QuestionBank } from '@studiq/server/models/question-bank.model';
 import type { Topic } from '@studiq/server/models/topic.model';
 import { Button, Card, CardContent, Skeleton } from '@studiq/ui';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, Eye, Plus } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { type useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CreateFromQuestionDialog } from '@/components/flashcards/dialogs/create-from-question-dialog';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
+import { BankStateLine } from '@/components/questions/shared/bank-state-line';
 import { QuestionFormDialog } from '@/components/questions/shared/question-form-dialog';
 import { QuestionBulk } from '@/components/questions/shared/question-bulk';
 import { QuestionTable } from '@/components/questions/shared/question-table';
@@ -24,7 +25,6 @@ import { QuestionBankTransfer } from '@/components/questions/shared/question-tra
 import { QuestionStudySheet } from '@/components/questions/study/question-study-sheet';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
-import { HeldNotice } from '@/components/shared/held-notice';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useDebounce } from '@/hooks/use-debounce';
@@ -325,6 +325,12 @@ export function QuestionBankDetailScreen({
             {bank?.description && (
               <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
             )}
+            <BankStateLine
+              heldCount={bank?.heldCount ?? 0}
+              heldUntil={bank?.heldUntil ?? null}
+              readOnly={access.readOnly}
+              t={t}
+            />
           </div>
         </div>
         {(canExport || canImport || access.canCreateQuestion) && (
@@ -341,18 +347,6 @@ export function QuestionBankDetailScreen({
           </div>
         )}
       </div>
-
-      <HeldNotice heldCount={bank?.heldCount ?? 0} heldUntil={bank?.heldUntil ?? null} />
-
-      {access.readOnly && (
-        <p
-          role="note"
-          className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
-        >
-          <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {t('read_only_notice')}
-        </p>
-      )}
 
       <QuestionTable
         questions={questions}

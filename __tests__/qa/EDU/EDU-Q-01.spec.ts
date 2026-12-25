@@ -78,6 +78,7 @@ const COPY = {
   ownerMine: 'Moje',
   groups: 'Grupy',
   bankDetailTitle: 'Pytania',
+  readOnlyLabel: 'Tylko podgląd',
   readOnlyNotice: 'Podgląd banku. Pytania może dodawać i zmieniać tylko jego autor lub nauczyciel.',
   noQuestionsReadOnly: 'Brak pytań w tym banku.',
 } as const;
@@ -395,11 +396,13 @@ test.describe('@case:EDU-Q-01 @area:EDU @prio:P2 group question bank', () => {
         'the shared bank is in the student list',
       ).toContain(bankId);
 
-      // „Podgląd banku”: the detail is read-only — no create action, notice shown.
+      // „Podgląd banku”: the detail is read-only — no create action, state line with its notice.
       await studentPage.goto(`/app/questions/${bankId}`);
       await expect(
         studentPage.getByRole('heading', { name: BANKS.group, exact: true }),
       ).toBeVisible();
+      // The view-only state is one quiet line; its explanation opens on demand (#1189).
+      await studentPage.getByRole('button', { name: COPY.readOnlyLabel, exact: true }).click();
       await expect(studentPage.getByText(COPY.readOnlyNotice, { exact: true })).toBeVisible();
       await expect(
         studentPage.getByRole('button', { name: 'Utwórz pytanie' }),

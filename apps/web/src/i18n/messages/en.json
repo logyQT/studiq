@@ -3223,6 +3223,7 @@
     "actions": "Actions",
     "no_questions": "No questions in this bank. Create your first question!",
     "back_to_banks": "Back to Banks",
+    "read_only_label": "View only",
     "read_only_notice": "Bank preview. Only its author or a teacher can add and change questions.",
     "no_questions_read_only": "There are no questions in this bank.",
     "delete_title": "Delete question",
@@ -3244,7 +3245,9 @@
   },
   "HeldNotice": {
     "held_notice_until": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until {date}.",
-    "held_notice_released": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until it is released."
+    "held_notice_released": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until it is released.",
+    "held_line_until": "{count, plural, one {# question held} other {# questions held}} until {date}",
+    "held_line_released": "{count, plural, one {# question held} other {# questions held}} until released"
   },
   "CreateFlashcardFromQuestion": {
     "title": "Create Flashcard from Question",

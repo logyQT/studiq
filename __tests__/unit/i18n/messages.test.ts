@@ -182,7 +182,12 @@ const APP_QUIZ_REVIEW_KEYS = [
 ] as const;
 
 /** R14's held notice renders on the bank screen and the practice review through one component. */
-const HELD_NOTICE_KEYS = ['held_notice_until', 'held_notice_released'] as const;
+const HELD_NOTICE_KEYS = [
+  'held_notice_until',
+  'held_notice_released',
+  'held_line_until',
+  'held_line_released',
+] as const;
 
 /**
  * #367 — the student assignment list used to render its scheduled/closed
@@ -445,6 +450,7 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       expect(heldNotice[key], `HeldNotice.${key}`).toContain('{count');
     }
     expect(heldNotice.held_notice_until).toContain('{date}');
+    expect(heldNotice.held_line_until).toContain('{date}');
   });
 
   it('translates exactly the public status page keys', () => {
