@@ -323,6 +323,11 @@ describe('FlashcardSpacedRepetitionService', () => {
       expect(result.newRepetitions).toBe(1);
       expect(result.intervalUnit).toBe('days');
       expect(result.newEasinessFactor).toBe(2.36);
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(0, 0, 0, 0);
+      expect(result.nextReviewAt.getTime()).toBe(tomorrow.getTime());
     });
 
     it('Easy on a learning card graduates to review in 1 day from any step', () => {
