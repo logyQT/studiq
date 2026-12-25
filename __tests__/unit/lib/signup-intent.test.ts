@@ -67,18 +67,25 @@ describe('sign-up intent (#1192)', () => {
   });
 
   it('separates purchase intents from the other hints', () => {
-    for (const intent of ['premium-plan', 'university-plan', 'plan:plus']) {
+    for (const intent of ['premium-plan', 'university-plan', 'plan:plus', 'plan:pro']) {
       expect(isPurchaseIntent(intent), intent).toBe(true);
     }
     for (const intent of [
       'free-plan',
       'start-learning',
       'start-quiz',
+      'plan:free',
       'unknown',
       'plan:Ace',
       null,
     ]) {
       expect(isPurchaseIntent(intent), String(intent)).toBe(false);
     }
+  });
+
+  it('does not treat the personal Free plan row as a purchase', () => {
+    expect(planIntent({ key: 'free', scope: 'personal' })).toBe('plan:free');
+    expect(isPurchaseIntent(planIntent({ key: 'free', scope: 'personal' }))).toBe(false);
+    expect(isPurchaseIntent(planIntent({ key: 'plus', scope: 'personal' }))).toBe(true);
   });
 });

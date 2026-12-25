@@ -19,7 +19,8 @@ import { expect, test, type Page } from '@playwright/test';
  * anchors, the graded-question card under 01, the generated-card tiles under 02,
  * the problem-question card under 03, the seat-pool table under 04 (the page's
  * only table), and `/register` + `/pricing` + `/contact` reachable with nothing
- * linking into the signed-in app.
+ * linking into the signed-in app. The organization card links the institution
+ * intent.
  *
  * Mutation (proves this spec can fail): deleting the `organization` cluster's
  * `surface` **and** its import (removing only the JSX line fails the build on the
@@ -133,6 +134,10 @@ test.describe('@case:PUB-02 @area:PUB @prio:P2 features page', () => {
     for (const href of DESTINATIONS) {
       await expect(page.locator(`main a[href="${href}"]`).first(), href).toBeVisible();
     }
+    await expect(
+      page.locator('#organization a[href="/register?intent=university-plan"]').first(),
+      'the organization card links the institution intent',
+    ).toBeVisible();
     await expect(
       page.locator('footer a[href="/contact"]').first(),
       'the campus CTA stays reachable from the footer',

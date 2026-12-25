@@ -31,6 +31,8 @@ export function isSignupIntent(value: unknown): value is SignupIntent {
 
 /** A purchase intent lands the first Done on the persona's upgrade page. */
 export function isPurchaseIntent(value: unknown): value is SignupIntent {
+  // The Free plan row carries `plan:free`; it is not a purchase (#1192).
+  if (value === 'plan:free') return false;
   return (
     typeof value === 'string' &&
     (value === 'premium-plan' || value === 'university-plan' || PLAN_INTENT.test(value))

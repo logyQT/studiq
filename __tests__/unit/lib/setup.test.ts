@@ -707,11 +707,16 @@ describe('sign-up intent hint (#1192, addendum r1)', () => {
       },
     );
 
-    it.each(['free-plan', 'start-learning'])('keeps the home for %s', (signupIntent) => {
-      expect(
-        resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1, signupIntent })),
-      ).toMatchObject({ step: 'done', destination: '/app', doneDestination: '/app' });
-    });
+    it.each(['free-plan', 'start-learning', 'plan:free'])(
+      'keeps the home for %s',
+      (signupIntent) => {
+        expect(
+          resolveSetupState(
+            input({ accountType: AccountType.STUDENT, orgsCount: 1, signupIntent }),
+          ),
+        ).toMatchObject({ step: 'done', destination: '/app', doneDestination: '/app' });
+      },
+    );
 
     it('suppresses a purchase override when an invitation token is present', () => {
       expect(
@@ -754,51 +759,50 @@ describe('sign-up intent hint (#1192, addendum r1)', () => {
     };
 
     it.each([
-      ['premium-plan', AccountType.STUDENT, '/app', '/app/upgrade'],
-      ['plan:plus', AccountType.STUDENT, '/app', '/app/upgrade'],
-      ['university-plan', AccountType.EDUCATOR, '/edu', '/edu/upgrade'],
-      ['university-plan', AccountType.MANAGER, '/manage', '/manage/upgrade'],
-    ] as const)(
-      '%s on %s lands on the expected target',
-      (signupIntent, persona, destination, expected) => {
-        expect(
-          resolveFinalizeDoneTarget({
-            ...base,
-            destination,
-            persona,
-            action: persona === AccountType.STUDENT ? 'skip' : 'create',
-            signupIntent,
-          }),
-        ).toBe(expected);
+      [AccountType.STUDENT, 'premium-plan', '/app', '/app/upgrade'],
+      [AccountType.STUDENT, 'university-plan', '/app', '/app/upgrade'],
+      [AccountType.STUDENT, 'plan:plus', '/app', '/app/upgrade'],
+      [AccountType.EDUCATOR, 'premium-plan', '/edu', '/edu/upgrade'],
+      [AccountType.EDUCATOR, 'university-plan', '/edu', '/edu/upgrade'],
+      [AccountType.EDUCATOR, 'plan:plus', '/edu', '/edu/upgrade'],
+      [AccountType.MANAGER, 'premium-plan', '/manage', '/manage/upgrade'],
+      [AccountType.MANAGER, 'university-plan', '/manage', '/manage/upgrade'],
+      [AccountType.MANAGER, 'plan:plus', '/manage', '/manage/upgrade'],
+    ] as const)('%s with %s leaves %s for %s', (persona, signupIntent, destination, expected) => {
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          destination,
+          persona,
+          action: persona === AccountType.STUDENT ? 'skip' : 'create',
+          signupIntent,
+        }),
+        `${persona} ${signupIntent}`,
+      ).toBe(expected);
+    });
+
+    it.each([
+      [AccountType.STUDENT, '/app', '/app/study/quiz'],
+      [AccountType.EDUCATOR, '/edu', '/edu'],
+      [AccountType.MANAGER, '/manage', '/manage'],
+    ] as const)('with start-quiz, %s lands on %s', (persona, destination, expected) => {
+      expect(
+        resolveFinalizeDoneTarget({
+          ...base,
+          destination,
+          persona,
+          action: persona === AccountType.STUDENT ? 'skip' : 'create',
+          signupIntent: 'start-quiz',
+        }),
+      ).toBe(expected);
+    });
+
+    it.each(['free-plan', 'start-learning', 'plan:free'])(
+      'keeps the home for %s',
+      (signupIntent) => {
+        expect(resolveFinalizeDoneTarget({ ...base, signupIntent })).toBe('/app');
       },
     );
-
-    it('keeps the start-quiz target for a student skip and the home for other personas', () => {
-      expect(resolveFinalizeDoneTarget({ ...base, signupIntent: 'start-quiz' })).toBe(
-        '/app/study/quiz',
-      );
-      expect(
-        resolveFinalizeDoneTarget({
-          ...base,
-          destination: '/edu',
-          persona: AccountType.EDUCATOR,
-          action: 'create',
-          signupIntent: 'start-quiz',
-        }),
-      ).toBe('/edu');
-      // Only a written student takes the quiz target, never another persona.
-      expect(
-        resolveFinalizeDoneTarget({
-          ...base,
-          persona: AccountType.EDUCATOR,
-          signupIntent: 'start-quiz',
-        }),
-      ).toBe('/app');
-    });
-
-    it.each(['free-plan', 'start-learning'])('keeps the home for %s', (signupIntent) => {
-      expect(resolveFinalizeDoneTarget({ ...base, signupIntent })).toBe('/app');
-    });
 
     it('keeps the home for a join packet with a purchase intent', () => {
       expect(

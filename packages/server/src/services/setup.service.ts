@@ -285,7 +285,7 @@ export class SetupService {
     if (error) return toDbFailure(error);
     if (!data) return failure('NOT_FOUND');
 
-    const setupCompletedAt = data.setup_completed_at ?? null;
+    const setupCompletedAt = data.setup_completed_at;
     let signupIntent: SignupIntent | null = null;
 
     // The intent is a first-run hint only: once setup is complete the stored
